@@ -538,6 +538,37 @@ better resolves to the clicked element. The linter flags them, and
 of its generated faces, `face.edges` are a face's boundary edges, and
 `edge(f, g)` gives the edges two faces share. Either argument may be a set,
 so `edge(blk.top, pockets.sides)` gives every pocket's entry edge.
+Edges have no history of their own; they are always derived from resolved
+faces.
+
+### 8.1 Resolution rules
+
+These rules are informed by the kernel spike, `docs/research/kernel-spike.md`.
+
+- **Sets are deduplicated.** Two different references may resolve to the
+  same face.
+- **Single-face slots** (`hole on:`, `sketch on:`) accept a face set only
+  if every face in it is coplanar. Otherwise it is an error. A face split by
+  a slot is still a valid sketch plane.
+- **Empty is an error where it would be a silent no-op.** A `fillet` or
+  `chamfer` whose edge set resolves to nothing is an error, not an empty
+  operation. Upstream edits can change topology (for example a slot moved
+  onto a corner), and this is how they surface.
+- **Two distinct failure messages:**
+  - `… was never created`: the generator produced no face. For example,
+    a tool face that lay outside the body.
+  - `… no longer exists: removed by '<feature>' at line N`.
+- **The open face of a `shell`** keeps its name and afterwards means the
+  **rim** (the face's remaining ring). This is what OCCT reports, and it is
+  useful: `outer.top` after `shell open: outer.top` is the rim a lid sits
+  on.
+- **Primitive face names** are fixed world axes at creation:
+  - `left` / `right` = −X / +X
+  - `front` / `back` = −Y / +Y
+  - `bottom` / `top` = −Z / +Z
+- **Stability warning:** the evaluator warns when a reference's face or edge
+  count changes between two evaluations of the same program, since that
+  usually means an edit changed topology under it.
 
 ---
 

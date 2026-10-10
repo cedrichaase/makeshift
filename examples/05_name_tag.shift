@@ -1,0 +1,28 @@
+makeshift 0.1
+
+# Two-colour name tag / keyring. The letters are a separate body so slicers with
+# multi-material support (AMS, MMU) can assign them a second filament.
+# Shows: string params, text from a param, containment holes, sketch on an offset
+# plane, assertions on sketch geometry, multi-body 3MF export.
+
+param name = "MAKESHIFT"
+param text_size = 6mm
+param plate_t = 2mm
+param relief = 0.8mm
+
+sketch outline
+  tag = rect at: (0, 0) size: (60, 18) round: 4
+  ring = circle at: (-24, 0) d: 5  # inside the tag, so it becomes a hole
+
+sketch label on: xy.offset(plate_t)
+  t = text name at: (4, 0) size: text_size font: "Inter Bold" align: center valign: center
+
+assert label.t.bounds.w <= 44mm message: "name is too long for the tag; lower text_size"
+
+body tag
+  extrude outline by: plate_t
+
+body letters
+  extrude label by: relief
+
+export [tag, letters] file: "name_tag.3mf"

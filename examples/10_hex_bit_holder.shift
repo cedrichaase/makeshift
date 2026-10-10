@@ -1,0 +1,23 @@
+makeshift 0.1
+
+# Holder for 1/4" hex screwdriver bits.
+# Shows: imperial units, polygon across flats, broadcasting `at:` over a grid,
+# chamfering only the entry edges of the pockets.
+
+param cols = 6 min: 1 max: 20
+param rows = 2 min: 1 max: 6
+param pitch = 12mm
+param bit_af = 0.25in  # across flats
+param fit = 0.25mm
+param depth = 10mm
+
+body holder
+  blk = box size: (cols * pitch + 4mm, rows * pitch + 4mm, depth + 3mm)
+  fillet blk.edges.parallel(z) r: 3
+
+  sketch sockets on: blk.top
+    polygon sides: 6 at: grid(count: (cols, rows), pitch: pitch) d: bit_af + fit across: flats
+  pockets = cut sockets depth: depth
+  chamfer edge(blk.top, pockets.sides) d: 0.5
+
+export holder

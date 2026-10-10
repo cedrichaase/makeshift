@@ -1,0 +1,46 @@
+makeshift 0.1
+
+# Phone stand whose side profile is a constrained sketch, the way the GUI writes it
+# after you draw a rough outline and add dimensions.
+# Shows: solver hints (~), predicates and relations (spec §6.5), a fully
+# constrained sketch (12 unknowns, 12 constraints), extruding a sketch drawn on yz.
+
+param lean = 70deg
+param phone_t = 12mm  # phone plus case, with a little play
+param depth = 80mm
+param width = 70mm
+
+# yz plane: u = +y (front to back), v = +z. Lines chain end to start, so
+# coincidence is by construction; P0 = (0, 0) is the only fixed point.
+sketch side on: yz
+  base = line from: (0, 0) to: ~(80, 0)
+  strut = line from: base.end to: ~(42.5, 64.6)
+  cap = line from: strut.end to: ~(37.8, 66.3)
+  rest = line from: cap.end to: ~(17.3, 9.9)
+  seat = line from: rest.end to: ~(6, 14)
+  lip = line from: seat.end to: ~(0, 14)
+  front = line from: lip.end to: base.start
+
+  constrain horizontal(base)
+  constrain base.length == depth
+  constrain vertical(front)
+  constrain front.length == 14
+  constrain horizontal(lip)
+  constrain lip.length == 6
+  constrain angle(base, rest) == lean
+  constrain rest.length == 60
+  constrain perpendicular(rest, seat)
+  constrain seat.length == phone_t
+  constrain perpendicular(cap, rest)
+  constrain cap.length == 5
+
+body stand
+  s = extrude side by: width symmetric: true
+  fillet edge(s.side(base), s.side(strut)) r: 3
+
+  # Cable pass-through under the phone, cut down through the lip and the base.
+  sketch cable on: s.side(lip)
+    rect at: (0, 3) size: (14, 8) round: 2
+  cut cable depth: through
+
+export stand

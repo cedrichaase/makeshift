@@ -1,0 +1,27 @@
+makeshift 0.1
+
+# Snap-on cable clip with a screw tab.
+# Shows: region arithmetic to build a C-shape, faces named after the edges of
+# entities that were partly consumed by a union.
+
+param cable_d = 6mm
+param t = 1.6mm
+param width = 8mm
+param screw = m3
+
+ring_y = cable_d / 2 + t
+screw_x = cable_d / 2 + t + 4mm
+
+sketch clip on: xz
+  ring = circle at: (0, ring_y) d: cable_d + 2 * t
+  bore = circle at: (0, ring_y) d: cable_d
+  mouth = rect at: (0, ring_y + cable_d / 2) size: (cable_d * 0.75, 3 * t)
+  tab = rect at: (0, 0) size: (cable_d + 2 * t + 16, t) anchor: bottom
+  shape = ring + tab - bore - mouth
+
+body cable_clip
+  c = extrude clip by: width symmetric: true
+  # Tab top face (+z): u = +x, v = +y.
+  hole screw at: [(-screw_x, 0), (screw_x, 0)] on: c.side(tab.top)
+
+export cable_clip

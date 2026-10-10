@@ -1,0 +1,38 @@
+makeshift 0.1
+
+# Knurled knob for a 6 mm D-shaft potentiometer, with an engraved pointer.
+# Shows: polar(), through-cuts on a datum plane, region arithmetic (spec §6.4),
+# sketching on the bottom face (mirrored frame), chamfers on generated edges.
+
+param d = 30mm
+param h = 16mm
+param grips = 18
+param shaft_d = 6mm
+## Depth of the flat on the D-shaft
+param flat = 1.5mm
+param shaft_fit = 0.2mm
+param shaft_depth = 12mm
+
+sketch grooves on: xy
+  circle at: polar(count: grips, r: d / 2 + 0.6mm) d: 2.4
+
+body knob
+  k = cylinder d: d h: h
+  chamfer k.top.edges d: 2
+  cut grooves depth: through  # on a datum plane, `through` cuts both ways
+
+  # Bottom face (-z): v = +y, u = -x (seen from below).
+  sketch shaft on: k.bottom
+    c = circle at: (0, 0) d: shaft_d + shaft_fit
+    # Oversized rect whose top edge is the chord of the flat.
+    chord = shaft_d / 2 - flat + shaft_fit / 2
+    r = rect at: (0, chord) size: (2 * shaft_d, 2 * shaft_d) anchor: top
+    d_hole = intersect(c, r)
+  cut shaft depth: shaft_depth
+  chamfer edge(k.bottom, k.side) d: 0.4
+
+  sketch pointer on: k.top
+    slot from: (0, d / 2 - 7) to: (0, d / 2 - 3.5) w: 1.2
+  cut pointer depth: 0.6
+
+export knob

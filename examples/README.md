@@ -1,0 +1,41 @@
+# Example corpus
+
+Real maker parts written against [spec v0.1](../docs/language/spec.md).
+Nothing here can be rendered yet. They exist to stress-test the language
+design, and later they become the golden tests for the parser, formatter and
+evaluator.
+
+All files parse and pass the layout checks:
+
+```
+python3 -I tools/shiftcheck.py examples/*.shift
+```
+
+| File | Part | Language features exercised |
+|---|---|---|
+| `01_spacer` | M3 spacer | the minimum: param, primitive, fastener hole |
+| `02_calibration_cube` | calibration cube | sketches on primitive faces, face frames, text, blind cuts |
+| `03_shelf_bracket` | L bracket with gusset | union of overlapping rects, generator-named faces, fillet on a shared edge, slots, countersinks, continuation lines |
+| `04_enclosure` | PCB enclosure and lid | derived values, `def` macro, `for` over `grid()`, shell, heat-set inserts, two bodies |
+| `05_name_tag` | two-colour keyring | string params, text, containment holes, offset plane, `assert` on sketch bounds, multi-body 3MF |
+| `06_knob` | D-shaft knob | `polar()`, through-cuts on a datum plane, region arithmetic (`intersect`), mirrored bottom-face frame |
+| `07_gridfinity_bin` | gridfinity bin | macro with its own sketch, **extruding faces directly with draft**, `grid()` centred on a face, `if` blocks |
+| `08_cable_clip` | snap-on cable clip | region arithmetic (`ring + tab - bore - mouth`), faces of partially consumed entities |
+| `09_phone_stand` | phone stand | **constrained sketch with `~` hints**, fully constrained (12 unknowns, 12 constraints) |
+| `10_hex_bit_holder` | 1/4" bit holder | inch units, polygon across flats, broadcasting `at:`, `edge()` on sets |
+| `11_funnel` | funnel | `revolve`, multi-line lists, export orientation |
+| `12_wall_hook` | single or double hook | `if … then … else`, `mirror`, placing primitives at a face centre |
+
+## What writing the corpus changed in the spec
+
+- **Region arithmetic** (§6.4). The containment rule can't express a
+  D-shaft hole or a C-clip.
+- **Profiles can be planar faces** (§7). The gridfinity foot is three
+  stacked face extrusions. This is also the text form of Shapr3D's
+  push/pull.
+- **Cut direction on datum planes** (§7). Ambiguous without a rule.
+- **vec members, face `.center`, `.bounds`** (§4).
+- **`angle()` is undirected** (§6.5). Otherwise the phone stand's constraint
+  depends on which way a line was drawn.
+- **List line-breaking rule** (§12.6), from the funnel.
+- New open questions §15.11–13.

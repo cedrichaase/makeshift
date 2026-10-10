@@ -1,0 +1,28 @@
+makeshift 0.1
+
+# 20 mm calibration cube with the axis letters engraved on three faces.
+# Shows: sketching on primitive faces, face frames (spec §6.2), text, blind cuts.
+
+param size = 20mm
+param letter = 8mm
+param depth = 0.6mm
+
+body cube
+  c = box size: (size, size, size)
+
+  # Top face: u = +x, v = +y, origin at the face centre (projected world origin).
+  sketch z_label on: c.top
+    text "Z" at: (0, 0) size: letter align: center valign: center
+  cut z_label depth: depth
+
+  # Front face (-y): u = +x, v = +z, origin on the bottom edge.
+  sketch x_label on: c.front
+    text "X" at: (0, size / 2) size: letter align: center valign: center
+  cut x_label depth: depth
+
+  # Right face (+x): u = +y, v = +z.
+  sketch y_label on: c.right
+    text "Y" at: (0, size / 2) size: letter align: center valign: center
+  cut y_label depth: depth
+
+export cube

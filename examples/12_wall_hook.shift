@@ -1,0 +1,28 @@
+makeshift 0.1
+
+# Wall hook, single or double.
+# Shows: if-expressions, mirror, primitives placed at a face centre, countersunk
+# holes on an extruded cap.
+
+param double = true
+param arm = 30mm
+param screw = m4
+
+sketch back on: xz
+  p = rect at: (0, 0) size: (30, 60) anchor: bottom round: 4
+
+body hook
+  # The xz normal is -y, so the plate grows towards -y: start at y = 0 (wall),
+  # end at y = -5. On the end face u = +x, v = +z.
+  plate = extrude back by: 5
+  hole screw at: [(0, 10), (0, 50)] on: plate.end style: countersink
+
+  sketch peg on: plate.end
+    circle at: (if double then 8 else 0, 30) d: 8
+  a = extrude peg by: arm
+  sphere d: 12 at: a.end.center
+
+  if double
+    mirror plane: yz
+
+export hook

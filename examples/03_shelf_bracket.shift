@@ -1,0 +1,37 @@
+makeshift 0.1
+
+# Shelf bracket: an L profile with a triangular gusset, an adjustment slot in the
+# foot and countersunk screw holes in the upright.
+# Shows: profile union of overlapping rects, generator-named faces, fillet on a
+# shared edge, slots, countersinks, continuation lines.
+
+## Material thickness of both legs
+param wall = 4mm min: 2.4mm max: 8mm
+param width = 24mm
+param leg = 50mm
+param screw = m4
+
+sketch profile on: xz
+  foot = rect at: (0, 0) size: (leg, wall) anchor: bottom_left
+  upright = rect at: (0, 0) size: (wall, leg) anchor: bottom_left
+
+sketch gusset on: xz
+  rib = polyline points: [(wall, wall), (leg * 0.6, wall), (wall, leg * 0.6)] closed: true
+
+body bracket
+  l = extrude profile by: width symmetric: true
+  fillet edge(l.side(foot.top), l.side(upright.right)) r: wall
+  extrude gusset by: wall symmetric: true
+
+  # Foot top face (+z): u = +x, v = +y.
+  sketch adjust on: l.side(foot.top)
+    slot from: (leg - 18, 0) to: (leg - 8, 0) w: screw.clearance
+  cut adjust depth: through
+
+  # Upright back face (-x): u = -y, v = +z.
+  hole screw
+      at: [(-width / 4, leg - 12), (width / 4, leg - 12)]
+      on: l.side(upright.left)
+      style: countersink
+
+export bracket

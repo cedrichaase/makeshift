@@ -1,0 +1,63 @@
+makeshift 0.1
+
+# Electronics enclosure for a 70 x 50 mm PCB: a shelled base with heat-set insert
+# standoffs and a USB-C cutout, plus a press-fit lid with vent slots.
+# Shows: derived values, vec members, a feature macro (def), loops over grid(),
+# shell, sketching on a shelled face, two bodies in one file.
+
+param pcb = (70, 50)
+## Inset of the PCB mounting holes from the board corners
+param pcb_hole_inset = 3.5mm
+param wall = 2mm min: 1.2mm
+param height = 30mm
+## Gap between the PCB edge and the inner wall
+param clearance = 3mm
+param corner_r = 4mm
+param standoff_h = 5mm
+## Play for the lid lip; tune for your printer
+param fit = 0.15mm
+
+inner = (pcb.x + 2 * clearance, pcb.y + 2 * clearance)
+outer = (inner.x + 2 * wall, inner.y + 2 * wall)
+hole_pitch = (pcb.x - 2 * pcb_hole_inset, pcb.y - 2 * pcb_hole_inset)
+usb_z = wall + standoff_h + 1.6mm + 1.6mm  # floor + standoff + PCB + half the connector
+
+assert corner_r > wall message: "corner radius must exceed the wall so the inside stays rounded"
+
+## One PCB standoff with a heat-set insert, standing on the enclosure floor.
+def standoff at: vec2 h: standoff_h od: 7mm screw: m3
+  post = cylinder d: od h: h at: (at.x, at.y, wall)
+  hole screw at: at on: post.top style: insert
+
+body base
+  b = box size: (outer.x, outer.y, height)
+  fillet b.edges.parallel(z) r: corner_r
+  shell thickness: wall open: b.top
+
+  for p in grid(count: (2, 2), pitch: hole_pitch)
+    standoff at: p
+
+  # Front face (-y): u = +x, v = +z, origin on the bottom edge.
+  sketch usb on: b.front
+    rect at: (0, usb_z) size: (9.5, 3.5) round: 1.2
+  cut usb depth: wall
+
+# Modelled lip-up at the origin, which is also its print orientation. In the viewport
+# it overlaps the base; display placement is an open question (spec §15.8).
+body lid
+  plate = box size: (outer.x, outer.y, wall)
+  fillet plate.edges.parallel(z) r: corner_r
+
+  sketch vents on: plate.top
+    for i in -3..=3
+      slot from: (i * 6, -12) to: (i * 6, 12) w: 2
+  cut vents depth: through
+
+  # A ring: the inner rect is contained in the outer one, so it is a hole (spec §6.4).
+  sketch lip on: plate.top
+    rect at: (0, 0) size: (inner.x - fit, inner.y - fit) round: corner_r - wall
+    rect at: (0, 0) size: (inner.x - fit - 2 * wall, inner.y - fit - 2 * wall)
+  extrude lip by: 4
+
+export base
+export lid

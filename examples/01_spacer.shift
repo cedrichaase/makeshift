@@ -1,0 +1,13 @@
+makeshift 0.1
+
+# Round spacer for an M3 screw. The smallest useful makeshift file.
+
+## Spacer height
+param h = 5mm min: 1mm max: 40mm
+param od = 7mm
+
+body spacer
+  post = cylinder d: od h: h
+  hole m3 at: (0, 0) on: post.top
+
+export spacer

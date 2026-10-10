@@ -1,0 +1,27 @@
+makeshift 0.1
+
+# Small funnel, printed wide end down.
+# Shows: revolve around the sketch's v axis, export orientation.
+
+param top_d = 70mm
+param spout_d = 10mm
+param h = 60mm
+param spout_h = 20mm
+param t = 1.6mm
+
+sketch half on: xz
+  polyline
+      points: [
+        (top_d / 2, h),
+        (top_d / 2 + t, h),
+        (spout_d / 2 + t, spout_h),
+        (spout_d / 2 + t, 0),
+        (spout_d / 2, 0),
+        (spout_d / 2, spout_h),
+      ]
+      closed: true
+
+body funnel
+  revolve half axis: v
+
+export funnel rotate: (180, 0, 0)

@@ -1,0 +1,43 @@
+makeshift 0.1
+
+# Gridfinity-compatible bin (42 mm grid, 7 mm height units) with optional magnet
+# pockets. Stacking lip omitted for v0.
+# Shows: a macro containing its own sketch, extruding faces directly with draft
+# (Shapr3D-style push/pull, spec §7), grid() centred on a face, if-blocks.
+
+param units_x = 2 min: 1 max: 8
+param units_y = 1 min: 1 max: 8
+## Height in 7 mm Gridfinity units
+param units_z = 3 min: 2 max: 12
+param magnets = true
+param wall = 1.2mm
+param floor = 1.2mm
+
+pitch = 42mm
+foot_h = 4.75mm  # 0.8 + 1.8 + 2.15
+size = (units_x * pitch - 0.5mm, units_y * pitch - 0.5mm)
+height = units_z * 7mm
+
+## One base foot: 35.6 mm at the bottom, flaring 45° to 41.5 mm.
+def foot at: vec2
+  sketch s on: xy
+    rect at: at size: (35.6, 35.6) round: 0.8
+  a = extrude s by: 0.8 draft: -45deg
+  b = extrude a.end by: 1.8
+  extrude b.end by: 2.15 draft: -45deg
+  if magnets
+    hole 6.5mm at: grid(count: (2, 2), pitch: 26, at: a.start.center) on: a.start depth: 2.4
+
+body bin
+  for p in grid(count: (units_x, units_y), pitch: pitch)
+    foot at: p
+
+  tub = box size: (size.x, size.y, height - foot_h) at: (0, 0, foot_h)
+  fillet tub.edges.parallel(z) r: 3.75
+
+  sketch pocket on: tub.top
+    rect at: (0, 0) size: (size.x - 2 * wall, size.y - 2 * wall) round: 3.75 - wall
+  inside = cut pocket depth: height - foot_h - floor
+  fillet edge(inside.end, inside.sides) r: 2
+
+export bin

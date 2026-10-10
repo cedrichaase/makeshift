@@ -1,0 +1,760 @@
+# makeshift language — specification v0.1 (draft)
+
+Status: **draft**. Nothing here is implemented yet. Places marked
+**[open]** are undecided; see §15.
+
+File extension: `.shift` **[open]**. Encoding: UTF-8.
+
+---
+
+## 0. A taste
+
+```
+makeshift 0.1
+
+## Wall thickness of the bracket
+param wall = 4mm min: 2mm max: 8mm
+param screw = m4
+
+sketch profile on: xz
+  foot = rect at: (0, 0) size: (40, wall) anchor: bottom_left
+  upright = rect at: (0, 0) size: (wall, 30) anchor: bottom_left
+
+body bracket
+  l = extrude profile by: 20 symmetric: true
+  fillet edge(l.side(foot.top), l.side(upright.right)) r: 3
+  hole screw at: [(25, -5), (25, 5)] on: l.side(foot.top) style: countersink
+  hole screw at: [(-5, 20), (5, 20)] on: l.side(upright.left) style: countersink
+
+export bracket
+```
+
+The two overlapping rectangles merge into an L (§6.4). The fillet and both
+hole patterns refer to faces by the sketch edge that generated them (§8), so
+changing `wall` or the leg lengths keeps every reference valid. The sections
+below define each piece.
+
+---
+
+## 1. Design principles
+
+1. **Text is the source of truth.** The GUI never edits geometry directly.
+   Every gesture becomes an edit to the text, and the text is re-evaluated.
+   Undo is text undo.
+2. **One canonical form.** `makeshift fmt` gives every program exactly one
+   layout (§12). GUI edits, LLM output and hand edits converge on it, so
+   diffs stay small.
+3. **Few brackets.** Blocks are set by indentation. Commands take labelled
+   arguments without parentheses or commas. Brackets only appear for
+   tuples, lists and function calls inside expressions.
+4. **History-based and named.** A body is an ordered list of features. Faces
+   and edges are referenced through the feature that made them
+   (`plate.end`, `boss.side(c)`), not by index. That is how references
+   survive edits (§8).
+5. **Maker defaults.** Millimetres, Z up, parts sit on the build plate,
+   fastener presets (`m3`), heat-set insert holes, 3MF/STL export.
+6. **Readable by LLMs.** The grammar is regular, there is one way to write
+   each thing, labels say what they mean, and errors carry source spans and
+   suggestions.
+7. **Pure and deterministic.** No I/O beyond declared exports and fonts.
+   The same text gives the same geometry.
+
+---
+
+## 2. Lexical structure
+
+**Comments.** `#` to end of line. `##` comments directly above a `param`,
+`def` or `body` are *doc comments*. Customizer UIs and the language server
+show them.
+
+**Indentation.** Spaces only; a tab in indentation is a syntax error.
+Indentation is significant, as in Python: the lexer emits `INDENT`/`DEDENT`
+tokens. Blank lines and comment-only lines are ignored for indentation.
+Inside `()` and `[]` newlines and indentation are ignored (implicit line
+joining).
+
+**Identifiers.** `[A-Za-z_][A-Za-z0-9_]*`. Convention: `snake_case`.
+
+**Keywords** (reserved, cannot be identifiers):
+`makeshift param sketch body def for in if else then constrain assert
+export and or not true false none through`
+
+**Numbers.** Decimal: `12`, `0.4`, `1e-3`. An optional unit suffix follows
+with no space:
+
+| Kind | Suffixes | Default for a bare number |
+|---|---|---|
+| length | `mm` `cm` `m` `in` | `mm` |
+| angle | `deg` `rad` `turn` | `deg` |
+
+`2mm`, `0.5in`, `45deg`, `0.25turn`. A leading `.` (`.5`) is not allowed;
+write `0.5`.
+
+**Strings.** Double-quoted, with `\"`, `\\`, `\n` escapes. `{expr}`
+interpolates; `{{` and `}}` are literal braces. Lengths interpolate as their
+value in mm with no unit: `"{w}x{d}"` → `"60x40"`.
+
+**Operators and punctuation.**
+`+ - * / % ^ == != < <= > >= .. ..= = : , . ~ ( ) [ ]`
+
+---
+
+## 3. Syntax
+
+### 3.1 Statements
+
+A file is a sequence of statements. One statement per line, except where a
+statement continues onto later lines (§3.3) or opens a block.
+
+| Form | Example |
+|---|---|
+| version header | `makeshift 0.1` (optional; first statement if present) |
+| parameter | `param wall = 2mm min: 1mm max: 4mm` |
+| binding | `gap = wall / 2` · `c = circle at: (0, 0) d: 5` |
+| command | `fillet plate.end.edges r: 1` |
+| sketch block | `sketch base on: xy` + indented block |
+| body block | `body bracket` + indented block |
+| definition | `def standoff h: 6mm screw: m3` + indented block |
+| loop | `for i in 0..4` + indented block |
+| conditional | `if lid` + block, then optional `else if cond` / `else` blocks |
+| constraint | `constrain a.length == 40` |
+| assertion | `assert wall >= 1.2mm message: "too thin to print"` |
+| export | `export bracket file: "bracket.3mf"` |
+
+### 3.2 Commands
+
+```
+command  := IDENT [subject] {label}
+subject  := expr      -- must start with IDENT, NUMBER, STRING, true/false/none/through
+label    := IDENT ":" expr
+```
+
+- **At most one positional argument**, the *subject*. It comes first:
+  `extrude base`, `hole m3`, `text "hi"`.
+- Everything else is labelled. Labels can be given in any order; the
+  formatter sorts them (§12).
+- **The subject cannot start with `(`, `[`, `-`, `+` or `~`.** This keeps
+  parsing unambiguous: `a - b` is always an expression, never the command
+  `a` with subject `-b`. Wrap such values in a label instead
+  (`move by: (-5, 0, 0)`).
+- A label's expression runs until the next `IDENT :` or the end of the
+  line. That needs no commas, because `:` is never an operator.
+- Commands are statement-level only. In expressions, use call syntax with
+  parentheses and commas: `grid(count: (3, 2), pitch: 20)`.
+  The labels are the same in both forms.
+- On the right of `=`, a single identifier such as `x = foo` is resolved
+  semantically. If `foo` names a command or `def`, it is invoked with no
+  arguments; otherwise it is a value.
+
+### 3.3 Continuation lines
+
+When a command is too long, its labels continue on following lines indented
+**4 spaces deeper**. A continuation line is recognised by starting with
+`IDENT :`, which no statement can start with:
+
+```
+hole m3
+    at: [(-20, 15), (20, 15), (-20, -15), (20, -15)]
+    on: plate.end
+    style: insert
+```
+
+After any continuation lines, an indented **block** may follow, 2 spaces
+deeper than the command.
+
+### 3.4 Expressions
+
+Precedence, from lowest to highest:
+
+| Level | Operators | Associativity |
+|---|---|---|
+| 1 | `if c then a else b` | — |
+| 2 | `or` | left |
+| 3 | `and` | left |
+| 4 | `not` | prefix |
+| 5 | `== != < <= > >=` | none (no chaining) |
+| 6 | `..` `..=` (ranges) | none |
+| 7 | `+ -` | left |
+| 8 | `* / %` | left |
+| 9 | unary `-` `+` `~` | prefix |
+| 10 | `^` | right |
+| 11 | call `f(…)`, member `.name`, index `[i]` | postfix |
+
+Atoms:
+- number (with optional unit), string, `true` `false` `none` `through`
+- identifier
+- tuple `(a, b[, c])`, a parenthesised expression `(a)`
+- list `[a, b, …]` (a trailing comma is allowed)
+
+`~expr` marks a **solver hint** (§6.5). It is only meaningful inside a
+sketch.
+
+### 3.5 Grammar (EBNF)
+
+```ebnf
+file        = { NEWLINE } [ "makeshift" version NEWLINE ] { statement } ;
+statement   = ( simple | compound ) ;
+simple      = ( param | binding | command | constrain | assert | export ) NEWLINE ;
+compound    = sketch | body | def | for | if ;
+
+param       = "param" IDENT "=" expr { label } ;
+binding     = IDENT "=" ( command | expr ) ;
+command     = IDENT [ subject ] { label } [ continuation ] ;
+constrain   = "constrain" expr ;
+assert      = "assert" expr { label } ;
+export      = "export" expr { label } ;
+
+sketch      = "sketch" [ IDENT ] { label } NEWLINE block ;
+body        = "body" IDENT { label } NEWLINE block ;
+def         = "def" IDENT { param_decl } ( NEWLINE block | "=" expr NEWLINE ) ;
+param_decl  = IDENT ":" ( type | expr ) ;              (* `h: length` required, `h: 6mm` default *)
+for         = "for" IDENT "in" expr NEWLINE block ;
+if          = "if" expr NEWLINE block
+              { "else" "if" expr NEWLINE block } [ "else" NEWLINE block ] ;
+
+block       = INDENT statement { statement } DEDENT ;
+continuation= NEWLINE CONT_INDENT label { label } { NEWLINE label { label } } DEDENT ;
+label       = IDENT ":" expr ;
+subject     = expr ;            (* first token ∈ IDENT NUMBER STRING true false none through *)
+```
+
+A command line with a block (for example a call to a block-taking `def`)
+uses `command NEWLINE block`. Command and `def` heads are bare identifiers,
+never dotted paths.
+
+---
+
+## 4. Types and units
+
+| Type | Literals and examples |
+|---|---|
+| `number` | `3`, `0.5` (unitless) |
+| `length` | `2mm`, `1in`; a bare number in a length slot means mm |
+| `angle` | `45deg`; a bare number in an angle slot means degrees |
+| `bool` | `true`, `false` |
+| `string` | `"PLA"` |
+| `vec2` / `vec3` | `(10, 5)` / `(10, 5, 2)`; components are lengths |
+| `list` | `[1, 2, 3]` |
+| `range` | `0..4` (half-open), `0..=4` (inclusive) |
+| `dir` | built-ins `x` `y` `z` (unit axes), with `-z` and so on; any `vec3` |
+| `plane` | `xy`, `xz`, `yz`, `xy.offset(10)`, a planar face |
+| `fastener` | `m2` `m2_5` `m3` `m4` `m5` `m6` (§10.2) |
+| `sketch`, `entity` | sketch results (§6) |
+| `body`, `feature` | body results (§7) |
+| `face`, `edge`, `faces`, `edges` | topology references (§8) |
+
+**Unit rules:**
+- Arithmetic is dimension-checked. `length ± length` → length.
+  `length * number` → length. `length / length` → number.
+  `length * length` is allowed only as an intermediate value; it is an error
+  if it reaches a length slot.
+- A bare number combined with a length (`wall + 2`) takes the unit `mm`.
+  The same applies to angles and `deg`.
+- `sin`, `cos` and `tan` take angles. `asin` and similar return angles.
+
+**Members:**
+- `vec2` and `vec3` expose `.x .y .z`.
+- A face exposes `.center` (a vec3, the centroid) and `.normal` (a dir).
+  Planar faces also expose `.bounds`.
+- `bounds` exposes `.w .h .min .max`. Sketch entities expose `.bounds` in
+  their sketch frame.
+
+**Comparisons** of lengths use exact values. Kernel tolerances only apply
+inside the kernel.
+
+---
+
+## 5. Program structure and evaluation
+
+- Evaluation runs **top to bottom**. A name must be bound before it is used,
+  except `def`s, which are hoisted within their file.
+- Bindings are **immutable** in their scope. Re-binding a name in the same
+  scope is an error. Inner scopes (blocks, loop bodies) may shadow outer
+  names and built-ins, which earns a lint warning.
+- Top level may contain `param`s, value bindings, `def`s, `sketch`es,
+  `body`s, `assert`s and `export`s.
+- **Parameters** (`param`) are top-level values a UI can override (the
+  customizer, the CLI `-D wall=3mm`, an LLM). They take optional labels
+  `min:` `max:` `step:` `options: [...]`.
+- **Exports** say what gets written out (§11). Without any `export`, the
+  CLI exports every top-level body. The viewport always shows every body.
+- A `for` loop over a list or range runs its block once per element. Names
+  bound inside a loop become **lists** outside it: `h` bound in a 4-pass
+  loop is visible afterwards as `h[0]` … `h[3]`.
+- An `if` block runs at most one of its branches. Names bound in only some
+  branches are not visible after the `if`.
+
+---
+
+## 6. Sketches
+
+### 6.1 Sketch blocks
+
+```
+sketch base on: xy
+  r = rect at: (0, 0) size: (60, 40) round: 4
+  holes = circle at: r.inset(5).corners d: 3.4
+```
+
+- `on:` takes a plane or a planar face. The default is `xy`.
+- `sketch` can be used at top level (a shared sketch) or inside a body.
+- A sketch block may be **anonymous** (`sketch on: plate.end`). Its entity
+  names are then bound directly in the enclosing scope. A named sketch's
+  entities are reached as `base.r`.
+- The value of a sketch is its **profile**: the closed regions of its
+  non-construction entities (§6.4).
+
+### 6.2 Sketch frame
+
+Every sketch has a 2D frame (u, v) and a normal n:
+
+| `on:` | u | v | n |
+|---|---|---|---|
+| `xy` | +x | +y | +z |
+| `xz` | +x | +z | −y (seen from the front) |
+| `yz` | +y | +z | +x (seen from the right) |
+| planar face | `v × n` | world +z projected onto the plane (world +y if the face is horizontal) | outward normal |
+
+The origin is the world origin projected onto the plane. For a face this is
+deterministic and does not depend on the face's shape. Use `face.center`
+for centre-relative placement. Sketches see the face as from outside, so
+`(10, 0)` on a top face is +x, and on a front face it is +x seen from the
+front.
+
+3D points used inside a sketch (such as `plate.end.center`) are projected
+into the sketch frame automatically.
+
+### 6.3 Entities (v0)
+
+Placement always uses `at:`. Sizes use `size:` for two-dimensional extent,
+and `d:` / `r:` / `w:` for single dimensions.
+
+| Command | Labels | Exposes |
+|---|---|---|
+| `point` | `at:` | `.x` `.y` |
+| `line` | `from:` `to:` | `.start` `.end` `.mid` `.length` `.angle` |
+| `arc` | `from:` `to:` and one of `through:` / `r:`; or `at:` `r:` `start:` `end:` (angles) | `.start` `.end` `.center` `.r` |
+| `circle` | `at:` and `d:` or `r:` | `.center` `.d` `.r` |
+| `rect` | `at:` `size:` `anchor:` (default `center`) `round:` `angle:` | `.left` `.right` `.top` `.bottom` (edges), `.corners` (bl, br, tr, tl), `.center` `.w` `.h`, `.inset(d)` |
+| `slot` | `from:` `to:` `w:` | `.start` `.end` |
+| `polygon` | `sides:` `at:` `d:` `across:` (`corners` default, or `flats`) `angle:` | `.corners` `.edges` |
+| `polyline` | `points:` `closed:` `round:` | `.segments` `.points` |
+| `text` | subject string; `at:` `size:` `font:` `align:` (`left` / `center` / `right`) `valign:` (`baseline` / `center` / `top` / `bottom`) | `.bounds` |
+| `offset` | subject entity; `by:` (negative goes inward) | — |
+
+Every entity accepts `construction: true`, which makes it reference geometry
+only. `anchor:` takes the 9 compass points of the entity's bounds:
+`center top bottom left right top_left top_right bottom_left bottom_right`.
+
+**Broadcasting.** When a placement label such as `at:` receives a list of
+points, the entity is created once per point, and the binding is a list:
+`holes = circle at: r.corners d: 3` creates four circles.
+
+### 6.4 Profiles (which regions are material)
+
+The closed loops of non-construction entities are classified by
+**containment depth**. A loop's depth is the number of other loops that
+fully contain it.
+
+- Depth 0, 2, 4, … loops are **material**. Depth 1, 3, … loops are **holes**.
+- Loops at the same depth that overlap are **unioned**.
+
+So circles inside a plate are holes, two overlapping rectangles make an L,
+and letter counters (the inside of "O") stay solid when text sits inside a
+rectangle. `s.only(a, b)` restricts a profile to some entities, and
+`s.region_near(p)` picks one region (the GUI uses this when the user clicks
+a region).
+
+**Region arithmetic.** When containment isn't enough (a D-shaped hole, a
+C-clip), combine entities explicitly. `a + b` is union, `a - b` is
+difference, and `intersect(a, b)` is intersection:
+
+```
+d_hole = intersect(c, r)
+shape = ring + tab - bore - mouth
+```
+
+Entities used as operands are **consumed**: they no longer contribute to
+the profile themselves, only through the result. Edges of the result keep
+their generator, so `extrude`'s `.side(tab.top)` still names the face swept
+from whatever part of `tab.top` survived.
+
+### 6.5 Constraints and solver hints
+
+Plain values in a sketch are **fixed**. A value written with `~` is a
+**hint**: an unknown the solver may move, starting from that value.
+
+```
+sketch clip on: xz
+  a = line from: (0, 0) to: ~(30, 0.4)
+  b = line from: a.end to: ~(31, 12)
+  c = arc from: b.end to: ~(10, 14) r: ~8
+  constrain horizontal(a)
+  constrain a.length == 30
+  constrain perpendicular(a, b)
+  constrain tangent(b, c)
+  constrain c.r == 8
+```
+
+- `constrain` takes either a **relation** `expr == expr` on lengths, angles
+  or points, or a **predicate**:
+  - `horizontal(l)`, `vertical(l)`
+  - `parallel(a, b)`, `perpendicular(a, b)`, `tangent(a, b)`
+  - `coincident(p, q)`, `on(p, curve)`, `equal(a, b)`, `concentric(a, b)`
+  - `midpoint(p, l)`, `symmetric(a, b, about: l)`
+  - `distance(p, q) == 10`, `angle(a, b) == 30deg`. `angle` is the
+    unsigned angle between the undirected lines, in [0°, 90°]. Hints
+    decide which of the mirror-image solutions is chosen.
+- **Determinism:** the solver satisfies all constraints and, among the
+  solutions, picks the one closest to the hints (least squares on hinted
+  unknowns). An under-constrained sketch is therefore still deterministic.
+  The editor shows the remaining degrees of freedom.
+- A constraint that would move a fixed value is **over-constrained** and is
+  an error that names every conflicting constraint. When the GUI adds a
+  constraint, it turns the values that constraint drives into hints.
+- When you drag a point in the GUI, the editor rewrites the corresponding
+  hint (§13).
+- Solver choice is [open]: PlaneGCS (LGPL), SolveSpace (GPL), or our own.
+
+---
+
+## 7. Bodies and features
+
+```
+body tray
+  outer = box size: (80, 60, 40)
+  shell thickness: 2 open: outer.top
+```
+
+- A body block is an ordered list of **features**, each applied to the
+  body's current state. The first additive feature creates the solid.
+  A subtractive feature before any material is an error.
+- Bind a feature (`plate = extrude …`) to refer to its faces and edges
+  later. The GUI introduces names only when it needs one (§13).
+- A body may end up as several disjoint solids. That is allowed, with a
+  warning.
+- Inside its own block, the body's name means **the current state**:
+  `bracket.faces`.
+
+### 7.1 Feature reference (v0)
+
+| Feature | Subject | Labels | Generated references |
+|---|---|---|---|
+| `extrude` | profile | `by:` (signed length along the sketch normal) `symmetric:` `draft:` | `.start` `.end` `.side(edge_or_entity)` `.sides` |
+| `cut` | profile | `depth:` (length or `through`, into the material, against the sketch normal) `draft:` | `.end` (floor; blind cuts only), `.side(e)` `.sides` |
+| `revolve` | profile | `axis:` (sketch line or `u` / `v`) `angle:` (default 360deg) | `.start` `.end` `.side(e)` |
+| `box` | — | `size:` `at:` `anchor:` (default `bottom`) | `.top` `.bottom` `.left` `.right` `.front` `.back` |
+| `cylinder` | — | `d:`/`r:` `h:` `at:` `axis:` (default `z`) `anchor:` (default `bottom`) | `.top` `.bottom` `.side` |
+| `sphere` | — | `d:`/`r:` `at:` | `.surface` |
+| `fillet` | edges | `r:` | `.faces` |
+| `chamfer` | edges | `d:` | `.faces` |
+| `shell` | — | `thickness:` `open:` (faces to remove) | `.inner` |
+| `hole` | fastener or diameter | `at:` (point or list) `on:` (planar face) `depth:` (default `through`) `style:` `fit:` | `.walls` `.floors` |
+| `push` | face(s) | `by:` | — (direct edit, §13) |
+| `mirror` | — | `plane:` `keep:` (default `true`, union with the original) | — |
+| `join` / `subtract` / `intersect` | body | — | — |
+| `move` | — | `by:` (vec3) | — |
+| `rotate` | — | `by:` (vec3 of angles, applied x then y then z) or `axis:` `angle:` | — |
+
+- **Profiles.** A *profile* subject may be:
+  - a sketch
+  - an entity, or a list of entities
+  - a region (§6.4)
+  - **a planar face or face set**
+
+  Extruding a face directly (`extrude a.end by: 1.8`) is the text form of
+  Shapr3D's "pull a face". The new material follows the face's outline, and
+  the extrude direction is the face's outward normal.
+- **Directions:**
+  - `extrude` goes along the sketch normal; a negative `by:` reverses it.
+  - `cut` goes *against* the sketch normal, which for a sketch on a face
+    means into the material.
+  - On a datum plane (`xy`, `xz`, `yz`, `….offset(d)`), `cut … depth:
+    through` cuts through everything in **both** directions. A blind cut
+    there still goes against the normal.
+- **Draft:** positive `draft:` tapers inward as the extrusion grows;
+  negative flares outward.
+- **Anchors** for primitives: `bottom` means centred in x and y and
+  resting on `at:`, which is what you want for parts on a print bed. Other
+  anchors are `center` and the box's face and corner names
+  (`bottom_left_front` and so on).
+- **`hole` placement:** `at:` coordinates are 2D, in the frame of the
+  `on:` face (§6.2). The hole is drilled along the face's inward normal.
+- **`hole` styles:**
+  - `clearance` (default)
+  - `tap` (a tap drill, for screws threading into plastic)
+  - `insert` (a heat-set insert pocket)
+  - `counterbore`, `countersink`
+  - `nut` (a hex nut trap on the far side)
+
+  `fit:` adds diametral clearance (for example `fit: 0.2mm`).
+- `loft` and `sweep` come later (v0.2).
+
+---
+
+## 8. References: faces and edges
+
+GUI round-tripping depends on this section. There are three kinds of
+reference, from most to least stable. The GUI always writes the most stable
+reference it can.
+
+**1. Generator names (stable).** These are faces named by the feature that
+created them and the sketch element that generated them: `plate.end`,
+`plate.side(r.left)`, `post.side`, `lid.top`. They are resolved through the
+kernel's history map **at the point of use**:
+- If later features split the face, the reference means all of its
+  descendants (a face set).
+- If a later feature modifies the face (a fillet trims it), the reference
+  follows the modified face.
+- If a later feature consumes it completely, the reference is an **error**
+  that names the consuming feature and line, for example: `plate.end no
+  longer exists: removed by 'cut' at line 14`.
+
+**2. Selectors (semi-stable).** These are queries on the current state:
+
+```
+bracket.faces.where(normal: z).max(z)     # highest upward-facing face
+plate.edges.parallel(z)                   # vertical edges of a feature
+edge(plate.end, plate.side(r.left))       # edges shared by two faces
+plate.end.edges + boss.side.edges         # union of sets
+plate.edges.except(plate.start.edges)
+```
+
+Collections (`faces`, `edges`) support:
+- `.where(normal: dir)` and `.where(type: plane | cylinder | …)`
+- `.parallel(dir)`
+- `.max(dir)` / `.min(dir)`, the extreme element by centroid
+- `.near(point)`, the nearest element
+- `.except(set)`
+- `+` (union)
+- `[i]`, by index, which earns a lint warning because it is unstable
+
+**3. Picks (fragile).** `bracket.face_near((x, y, z))` and
+`bracket.edge_near(…)` are the last resort, used by the GUI when nothing
+better resolves to the clicked element. The linter flags them, and
+`makeshift fmt --suggest-refs` proposes replacements.
+
+**Edge naming** follows the same scheme: a feature's `.edges` are all edges
+of its generated faces, `face.edges` are a face's boundary edges, and
+`edge(f, g)` gives the edges two faces share. Either argument may be a set,
+so `edge(blk.top, pockets.sides)` gives every pocket's entry edge.
+
+---
+
+## 9. Definitions (`def`)
+
+Definitions are reusable, parameterised pieces. Parameters use the same
+`label: default` syntax as calls. A type name instead of a value makes the
+parameter required.
+
+```
+def standoff at: vec2 h: 6mm od: 7mm screw: m3
+  post = cylinder at: (at.x, at.y, 0) d: od h: h
+  hole screw at: at on: post.top depth: screw.insert_depth style: insert
+```
+
+- A `def` with a block is a **macro**. Calling it inlines its statements at
+  the call site, so it must be called in a matching context: features in a
+  body, entities in a sketch.
+- Names bound inside it are reachable through the call's binding:
+  `s = standoff at: (10, 10)` makes `s.post.top` available.
+- A `def` with `= expr` is a **function**, called in expressions:
+  `def lerp a: number b: number t: number = a + (b - a) * t`, then
+  `lerp(a: 0, b: 10, t: 0.25)`.
+- Recursion is allowed for functions, with a depth limit. Macros cannot
+  recurse.
+- Modules and imports (`use "lib/fasteners.shift"`) come later [open].
+
+---
+
+## 10. Standard library (v0)
+
+### 10.1 Functions
+
+- Arithmetic: `abs min max floor ceil round clamp sqrt`
+- Trigonometry: `sin cos tan asin acos atan2`
+- Lists: `len sum range`
+- `grid(count: (cols, rows), pitch: len | (px, py), at: (0, 0))` returns
+  the points of a centred grid.
+- `polar(count: n, r: len, start: angle)` returns points on a circle.
+- `lerp`
+- `str(x, digits: n)`
+
+### 10.2 Fastener presets
+
+Values in mm. **To be verified against ISO tables and common insert
+vendors before v0 ships.**
+
+| Preset | clearance | tap | head_d (socket) | head_h | csk_d (90°) | nut_af | nut_h | insert_d | insert_depth |
+|---|---|---|---|---|---|---|---|---|---|
+| `m2` | 2.4 | 1.6 | 3.8 | 2 | 4.4 | 4 | 1.6 | 3.2 | 4 |
+| `m2_5` | 2.9 | 2.05 | 4.5 | 2.5 | 5.5 | 5 | 2 | 3.5 | 5 |
+| `m3` | 3.4 | 2.5 | 5.5 | 3 | 6.72 | 5.5 | 2.4 | 4.0 | 5.7 |
+| `m4` | 4.5 | 3.3 | 7 | 4 | 8.96 | 7 | 3.2 | 5.6 | 8.1 |
+| `m5` | 5.5 | 4.2 | 8.5 | 5 | 11.2 | 8 | 4.7 | 6.4 | 9.5 |
+| `m6` | 6.6 | 5 | 10 | 6 | 13.44 | 10 | 5.2 | 8 | 12.7 |
+
+Fields are reached as `m3.clearance`, `m3.insert_depth` and so on.
+
+---
+
+## 11. Export
+
+```
+export bracket                                    # bracket.3mf next to the source
+export lid file: "lid.stl" rotate: (180, 0, 0)    # flip for printing
+export [base, lid] file: "set.3mf"                # several bodies, one plate
+```
+
+- Formats come from the extension: `.3mf` (the default), `.stl`, `.step`.
+- `rotate:` / `move:` change only the exported orientation, not the model.
+- Exports are resting on z = 0 by default (`on_bed: true`).
+
+---
+
+## 12. Canonical formatting (`makeshift fmt`)
+
+The formatter works on the lossless syntax tree, so comments survive. Its
+output is a fixed point: formatting twice gives the same result.
+
+1. **Indentation:** 2 spaces per block level, and continuation lines are
+   indented +4 from their command. No tabs and no trailing whitespace. The
+   file ends with exactly one newline.
+2. **Header:** `makeshift <version>` is the first line. The formatter adds
+   it if missing, using the toolchain's language version.
+3. **Blank lines:**
+   - exactly one blank line before and after top-level `sketch`, `body` and
+     `def` blocks
+   - inside blocks, runs of blank lines collapse to one
+   - no blank line right after a block opener
+4. **Spacing:**
+   - one space around binary operators and `=`
+   - none around `^`, `..` and `..=`
+   - none after unary `-` `+` `~`, or inside brackets
+   - `label: value`, with no space before the colon and one after
+   - `, ` between elements
+   - no space before `(` in calls
+5. **Label order:** labels of known commands and `def`s are sorted into
+   their **signature order**, the order listed in §6–§11 (for example `at:`
+   before `size:` before `anchor:`). Unknown labels keep their relative
+   order after the known ones.
+6. **Line width 100.** A command longer than that puts each label on its
+   own continuation line (+4). A list or tuple that is still too long breaks
+   one element per line, indented +2 from the line holding the opening
+   bracket, with a trailing comma. The closing bracket goes on its own line
+   at that line's indent. Example: `examples/11_funnel.shift`.
+7. **Numbers:**
+   - written in the shortest form that preserves the value (`2.50mm` →
+     `2.5mm`, `1.0` → `1`)
+   - leading `0` required (`0.5`)
+   - exponent form only when the plain form would need more than 6
+     leading or trailing zeros
+   - **units are kept as written:** the formatter never converts `1in` to
+     `25.4mm`
+
+   Rounding GUI-written values is the editor's job, not the formatter's
+   (§13).
+8. **Comments:** `# text`, with one space after `#`. Trailing comments are
+   separated from code by two spaces. Comments stay attached to the
+   following statement, or to their line if trailing.
+9. **Strings:** double quotes, with escapes normalised to minimal form.
+
+The formatter never changes meaning. It may only reorder labels (which are
+order-independent) and re-layout.
+
+---
+
+## 13. GUI ↔ text edit mapping
+
+Every gesture is a text edit followed by re-evaluation. The rules below are
+normative for the editor and are what makes "text is the source of truth"
+work.
+
+| Gesture | Text edit |
+|---|---|
+| Draw a shape on a plane, outside any body | Append a top-level `sketch sketchN on: <plane>` (or add an entity to the open sketch on that plane), with plain values snapped and rounded |
+| Draw a shape on a face | Add an anonymous or named `sketch on: <ref>` inside that face's body, using the most stable reference (§8) |
+| Drag a sketch region out of nothing | Wrap it in a new `body bodyN` with `extrude <profile> by: <d>` |
+| Drag a region **out of** a face | `extrude` (join) in the face's body |
+| Drag a region **into** a solid | `cut … depth: <d>`; passing all material snaps to `depth: through` |
+| Drag an `extrude` cap (`.end` / `.start`) | Edit that feature's `by:` |
+| Drag a primitive's face | Edit the matching `size:` component, and `at:` so the opposite face stays put |
+| Drag a side face driven by a single sketch dimension | Edit that dimension (`size:`, `d:`, a `line` endpoint), keeping the opposite side fixed |
+| Drag any other face | Append `push <ref> by: <d>`. Repeated drags of the same face edit the same `push` line |
+| Select edges, then Fillet / Chamfer | Append `fillet <edges> r: <r>`. Adjusting the radius edits that line |
+| Add a sketch constraint | Append `constrain …`, and turn the values it drives into `~` hints |
+| Drag a sketch point | Rewrite the hint (or plain value) that controls it |
+| Rename in the GUI | Rename the binding and every reference (a language-server rename) |
+| Delete a feature | Remove its line. References to it become errors shown in place, which the user can fix or accept with "delete dependants" |
+
+Editor rules:
+- **Rounding:** the GUI writes values snapped to the active grid, or
+  rounded to 0.01 mm and 0.1°. It never writes `12.48291`.
+- **Minimal edits:** change only the tokens that need to change, then run
+  the formatter on the touched statements only.
+- **Lazy naming:** when a gesture needs to refer to an unnamed feature, the
+  GUI first adds a binding (`cut1 = cut …`), choosing a name from the
+  feature kind.
+- **Errors do not blank the viewport.** It shows the last good model,
+  dimmed, with the error located in both the text and the 3D view.
+
+---
+
+## 14. Diagnostics
+
+Every error has a primary source span, a message in plain terms, and, where
+possible, a fix:
+
+```
+error: reference `plate.end` no longer exists
+  --> enclosure.shift:18:13
+   |
+18 |   hole m3 at: (0, 0) on: plate.end
+   |                          ^^^^^^^^^ removed by `shell` at line 12 (open: plate.end)
+help: use the inner floor instead: `walls.inner.min(z)`
+```
+
+Classes of error:
+- syntax errors
+- name errors (with "did you mean")
+- unit errors (`expected length, found angle`)
+- reference errors (§8)
+- solver errors (over- or under-constrained, with the constraints listed)
+- kernel errors: the feature and its line, plus the kernel's reason, for
+  example `fillet r: 3 is too large for edge (max ≈ 2.4mm)`
+- print lints (warnings): a wall thinner than `min_wall`, overhangs over
+  45° (later)
+
+---
+
+## 15. Open questions
+
+1. **File extension:** `.shift` vs `.ms` (`.ms` collides with groff) vs
+   `.mks`.
+2. **Label reordering by the formatter.** It's good for diffs, but surprising
+   when hand-editing. The alternative is to keep author order and only lint.
+3. **The `push` direct-modeling feature in v0:** which OCCT operation
+   implements it (`BRepOffsetAPI` local offset? `BRepFeat_MakeDPrism`?).
+4. **Printer compensation:** a global `fit` / `xy_compensation` setting,
+   and where it lives (a file-level `settings` statement? a per-user printer
+   profile?).
+5. **Modules and imports:** `use` syntax, a package story, and a standard
+   parts library (gridfinity, threads).
+6. **Threads:** real helical geometry or modelled clearance? Probably a
+   `thread` feature that is cosmetic by default.
+7. **Default font** shipped for `text` (OFL-licensed) and how fonts are
+   referenced deterministically.
+8. **Assemblies / multi-part placement** for display (`place lid at: …`)
+   versus export-only orientation.
+9. **Constraint solver** choice and licence (§6.5).
+10. **Selector tolerance:** how close to `z` a normal must be for
+    `.where(normal: z)` (proposed: 0.01 rad).
+11. **`intersect` means two things:** region intersection in sketches
+    (an expression) and body intersection (a feature). Keep the
+    overloading, or rename one (`common`)?
+12. **Origin for sketches on side faces:** the projected world origin puts
+    (0, 0) on the bottom edge of a front face (see
+    `examples/02_calibration_cube.shift`, which needs `size / 2`). Should
+    there be an `origin: center` label on `sketch`?
+13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
+    only `.side(e)`. Is that enough?

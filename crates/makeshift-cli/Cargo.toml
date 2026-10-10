@@ -12,4 +12,6 @@ path = "src/main.rs"
 [dependencies]
 makeshift-syntax = { path = "../makeshift-syntax" }
 makeshift-fmt = { path = "../makeshift-fmt" }
+makeshift-eval = { path = "../makeshift-eval" }
+makeshift-kernel = { path = "../makeshift-kernel" }
 codespan-reporting = "0.13"

@@ -1,0 +1,10 @@
+[package]
+name = "makeshift-eval"
+description = "Evaluator for the makeshift language: values, units, sketches, features, references, export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+makeshift-syntax = { path = "../makeshift-syntax" }
+makeshift-kernel = { path = "../makeshift-kernel" }

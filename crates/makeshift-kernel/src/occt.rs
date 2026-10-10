@@ -14,6 +14,10 @@ pub struct OcctKernel {
     /// turn an invalid result into an error. OCCT sometimes reports success
     /// for garbage (e.g. a fillet radius larger than the adjacent faces).
     pub validate: bool,
+    /// Face/edge queries per shape. Shapes never change once created, so
+    /// the cache is always valid (evaluation queries the same shape often).
+    face_cache: std::cell::RefCell<std::collections::HashMap<u32, Vec<FaceInfo>>>,
+    edge_cache: std::cell::RefCell<std::collections::HashMap<u32, Vec<EdgeInfo>>>,
 }
 
 impl Default for OcctKernel {
@@ -21,6 +25,8 @@ impl Default for OcctKernel {
         OcctKernel {
             shapes: Vec::new(),
             validate: true,
+            face_cache: Default::default(),
+            edge_cache: Default::default(),
         }
     }
 }
@@ -41,6 +47,70 @@ fn err(op: &'static str) -> impl Fn(cxx::Exception) -> KernelError {
         op,
         message: e.what().to_string(),
     }
+}
+
+fn region_ffi(r: &Region) -> (Vec<ffi::Seg2>, Vec<ffi::RegionOp>) {
+    let mut segs = Vec::new();
+    for (lid, l) in r.loops.iter().enumerate() {
+        let loop_id = lid as u32;
+        match l {
+            RegionLoop::Circle {
+                center,
+                radius,
+                tag,
+            } => segs.push(ffi::Seg2 {
+                loop_id,
+                kind: 1,
+                x0: center[0],
+                y0: center[1],
+                x1: *radius,
+                y1: 0.0,
+                xm: 0.0,
+                ym: 0.0,
+                tag: tag.clone(),
+            }),
+            RegionLoop::Path(p) => {
+                for s in p {
+                    segs.push(match s {
+                        Seg::Line { a, b, tag } => ffi::Seg2 {
+                            loop_id,
+                            kind: 0,
+                            x0: a[0],
+                            y0: a[1],
+                            x1: b[0],
+                            y1: b[1],
+                            xm: 0.0,
+                            ym: 0.0,
+                            tag: tag.clone(),
+                        },
+                        Seg::Arc { a, m, b, tag } => ffi::Seg2 {
+                            loop_id,
+                            kind: 2,
+                            x0: a[0],
+                            y0: a[1],
+                            x1: b[0],
+                            y1: b[1],
+                            xm: m[0],
+                            ym: m[1],
+                            tag: tag.clone(),
+                        },
+                    })
+                }
+            }
+        }
+    }
+    let program = r
+        .program
+        .iter()
+        .map(|op| match *op {
+            RegionOp::Loop(i) => ffi::RegionOp { op: 0, arg: i },
+            RegionOp::Union => ffi::RegionOp { op: 1, arg: 0 },
+            RegionOp::Difference => ffi::RegionOp { op: 2, arg: 0 },
+            RegionOp::Intersection => ffi::RegionOp { op: 3, arg: 0 },
+            RegionOp::Disjoint => ffi::RegionOp { op: 4, arg: 0 },
+        })
+        .collect();
+    (segs, program)
 }
 
 fn named(n: Vec<ffi::NamedFaces>) -> Vec<(String, Vec<FaceIdx>)> {
@@ -308,9 +378,201 @@ impl Kernel for OcctKernel {
         })
     }
 
+    fn extrude_region(
+        &mut self,
+        plane: &Plane,
+        region: &Region,
+        distance: f64,
+        draft: f64,
+    ) -> KResult<OpResult> {
+        let (segs, program) = region_ffi(region);
+        let (mut n, mut notes) = (Vec::new(), Vec::new());
+        let s = ffi::extrude_profile(
+            v3(plane.origin),
+            v3(plane.normal),
+            v3(plane.u_axis),
+            &segs,
+            &program,
+            distance,
+            draft,
+            &mut n,
+            &mut notes,
+        )
+        .map_err(err("extrude"))?;
+        self.check("extrude", &s)?;
+        Ok(OpResult {
+            shape: self.insert(s),
+            history: History {
+                operands: vec![],
+                diagnostics: notes,
+            },
+            named: named(n),
+        })
+    }
+
+    fn revolve_region(
+        &mut self,
+        plane: &Plane,
+        region: &Region,
+        axis_origin: Vec2,
+        axis_dir: Vec2,
+        angle: f64,
+    ) -> KResult<OpResult> {
+        let (segs, program) = region_ffi(region);
+        let (mut n, mut notes) = (Vec::new(), Vec::new());
+        let s = ffi::revolve_profile(
+            v3(plane.origin),
+            v3(plane.normal),
+            v3(plane.u_axis),
+            &segs,
+            &program,
+            v3([axis_origin[0], axis_origin[1], 0.0]),
+            v3([axis_dir[0], axis_dir[1], 0.0]),
+            angle,
+            &mut n,
+            &mut notes,
+        )
+        .map_err(err("revolve"))?;
+        self.check("revolve", &s)?;
+        Ok(OpResult {
+            shape: self.insert(s),
+            history: History {
+                operands: vec![],
+                diagnostics: notes,
+            },
+            named: named(n),
+        })
+    }
+
+    fn extrude_faces(
+        &mut self,
+        s: ShapeId,
+        faces: &[FaceIdx],
+        distance: f64,
+        draft: f64,
+    ) -> KResult<OpResult> {
+        let mut n = Vec::new();
+        let out = ffi::extrude_faces(self.get(s, "extrude")?, faces, distance, draft, &mut n)
+            .map_err(err("extrude"))?;
+        self.check("extrude", &out)?;
+        Ok(OpResult {
+            shape: self.insert(out),
+            history: History::default(),
+            named: named(n),
+        })
+    }
+
+    fn sphere(&mut self, center: Vec3, radius: f64) -> KResult<OpResult> {
+        let mut n = Vec::new();
+        let s = ffi::make_sphere(v3(center), radius, &mut n).map_err(err("sphere"))?;
+        Ok(OpResult {
+            shape: self.insert(s),
+            history: History::default(),
+            named: named(n),
+        })
+    }
+
+    fn chamfer(&mut self, s: ShapeId, edges: &[EdgeIdx], distance: f64) -> KResult<OpResult> {
+        let mut raw = Vec::new();
+        let out = ffi::chamfer(self.get(s, "chamfer")?, edges, distance, &mut raw)
+            .map_err(err("chamfer"))?;
+        self.check("chamfer", &out)?;
+        let history = self.history(raw, &[s]);
+        let mut faces: Vec<FaceIdx> = edges
+            .iter()
+            .flat_map(|&e| {
+                history.operands[0].edges[e as usize]
+                    .generated_faces
+                    .iter()
+                    .copied()
+            })
+            .collect();
+        faces.sort_unstable();
+        faces.dedup();
+        Ok(OpResult {
+            shape: self.insert(out),
+            history,
+            named: vec![("faces".into(), faces)],
+        })
+    }
+
+    fn transform(&mut self, s: ShapeId, t: Transform) -> KResult<OpResult> {
+        let (kind, a, b, angle) = match t {
+            Transform::Translate(d) => (0, d, [0.0; 3], 0.0),
+            Transform::Rotate {
+                origin,
+                axis,
+                angle,
+            } => (1, origin, axis, angle),
+            Transform::Mirror { origin, normal } => (2, origin, normal, 0.0),
+        };
+        let mut raw = Vec::new();
+        let out = ffi::transform_shape(
+            self.get(s, "transform")?,
+            kind,
+            v3(a),
+            v3(b),
+            angle,
+            &mut raw,
+        )
+        .map_err(err("transform"))?;
+        let history = self.history(raw, &[s]);
+        Ok(OpResult {
+            shape: self.insert(out),
+            history,
+            named: vec![],
+        })
+    }
+
+    fn unify(&mut self, s: ShapeId) -> KResult<OpResult> {
+        let mut raw = Vec::new();
+        let out = ffi::unify(self.get(s, "unify")?, &mut raw).map_err(err("unify"))?;
+        self.check("unify", &out)?;
+        let history = self.history(raw, &[s]);
+        Ok(OpResult {
+            shape: self.insert(out),
+            history,
+            named: vec![],
+        })
+    }
+
+    fn bbox(&self, s: ShapeId) -> KResult<(Vec3, Vec3)> {
+        let b = ffi::bbox(self.get(s, "bbox")?);
+        Ok((a3(b.min), a3(b.max)))
+    }
+
+    fn compound(&mut self, parts: &[ShapeId]) -> KResult<OpResult> {
+        let mut list = ffi::new_shape_list();
+        for &p in parts {
+            ffi::shape_list_push(list.pin_mut(), self.get(p, "compound")?);
+        }
+        let mut raw = Vec::new();
+        let out = ffi::make_compound(&list, &mut raw).map_err(err("compound"))?;
+        let history = self.history(raw, parts);
+        Ok(OpResult {
+            shape: self.insert(out),
+            history,
+            named: vec![],
+        })
+    }
+
+    fn mesh_with(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Mesh> {
+        let mut out = ffi::MeshOut::default();
+        ffi::tessellate(self.get(s, "mesh")?, linear, angular, &mut out).map_err(err("mesh"))?;
+        Ok(Mesh::weld(
+            &out.positions,
+            &out.indices,
+            &out.face_of_tri,
+            1e-6,
+        ))
+    }
+
     fn faces(&self, s: ShapeId) -> KResult<Vec<FaceInfo>> {
+        if let Some(v) = self.face_cache.borrow().get(&s.0) {
+            return Ok(v.clone());
+        }
         let sh = self.get(s, "faces")?;
-        Ok(ffi::face_infos(sh)
+        let v: Vec<FaceInfo> = ffi::face_infos(sh)
             .into_iter()
             .map(|f| FaceInfo {
                 surface: match f.surface {
@@ -326,12 +588,17 @@ impl Kernel for OcctKernel {
                 area: f.area,
                 bbox: (a3(f.bb_min), a3(f.bb_max)),
             })
-            .collect())
+            .collect();
+        self.face_cache.borrow_mut().insert(s.0, v.clone());
+        Ok(v)
     }
 
     fn edges(&self, s: ShapeId) -> KResult<Vec<EdgeInfo>> {
+        if let Some(v) = self.edge_cache.borrow().get(&s.0) {
+            return Ok(v.clone());
+        }
         let sh = self.get(s, "edges")?;
-        Ok(ffi::edge_infos(sh)
+        let v: Vec<EdgeInfo> = ffi::edge_infos(sh)
             .into_iter()
             .map(|e| EdgeInfo {
                 curve: match e.curve {
@@ -345,7 +612,9 @@ impl Kernel for OcctKernel {
                 mid: a3(e.mid),
                 length: e.length,
             })
-            .collect())
+            .collect();
+        self.edge_cache.borrow_mut().insert(s.0, v.clone());
+        Ok(v)
     }
 
     fn face_edges(&self, s: ShapeId, face: FaceIdx) -> KResult<Vec<EdgeIdx>> {
@@ -379,5 +648,7 @@ impl Kernel for OcctKernel {
         if let Some(slot) = self.shapes.get_mut(s.0 as usize) {
             *slot = None;
         }
+        self.face_cache.borrow_mut().remove(&s.0);
+        self.edge_cache.borrow_mut().remove(&s.0);
     }
 }

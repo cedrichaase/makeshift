@@ -1,0 +1,1035 @@
+//! Sketch entities and profiles (spec §6). Kernel-independent: entities are
+//! 2D loops with generator tags; [`assemble`] classifies loops by
+//! containment depth (§6.4) and turns them, plus explicit region
+//! arithmetic, into a kernel [`Region`] program.
+
+use std::cell::Cell;
+use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
+
+use makeshift_kernel::{Region, RegionLoop, RegionOp, Seg, Vec2};
+
+use crate::geom::{Frame, circle3, rot2};
+
+/// One segment of an entity's geometry, in sketch coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PSeg {
+    Line {
+        a: Vec2,
+        b: Vec2,
+        tag: String,
+    },
+    Arc {
+        a: Vec2,
+        m: Vec2,
+        b: Vec2,
+        tag: String,
+    },
+}
+
+impl PSeg {
+    pub fn start(&self) -> Vec2 {
+        match self {
+            PSeg::Line { a, .. } | PSeg::Arc { a, .. } => *a,
+        }
+    }
+    pub fn end(&self) -> Vec2 {
+        match self {
+            PSeg::Line { b, .. } | PSeg::Arc { b, .. } => *b,
+        }
+    }
+    pub fn tag(&self) -> &str {
+        match self {
+            PSeg::Line { tag, .. } | PSeg::Arc { tag, .. } => tag,
+        }
+    }
+    fn reversed(&self) -> PSeg {
+        match self {
+            PSeg::Line { a, b, tag } => PSeg::Line {
+                a: *b,
+                b: *a,
+                tag: tag.clone(),
+            },
+            PSeg::Arc { a, m, b, tag } => PSeg::Arc {
+                a: *b,
+                m: *m,
+                b: *a,
+                tag: tag.clone(),
+            },
+        }
+    }
+    /// Sample points from the start (excluding the end).
+    fn samples(&self, out: &mut Vec<Vec2>) {
+        match self {
+            PSeg::Line { a, .. } => out.push(*a),
+            PSeg::Arc { a, m, b, .. } => {
+                let Some((c, r)) = circle3(*a, *m, *b) else {
+                    out.push(*a);
+                    out.push(*m);
+                    return;
+                };
+                let ang = |p: Vec2| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let (ta, tm, tb) = (ang(*a), ang(*m), ang(*b));
+                let ccw = |from: f64, to: f64| (to - from).rem_euclid(TAU);
+                let mut sweep = ccw(ta, tb);
+                if ccw(ta, tm) > sweep {
+                    sweep -= TAU;
+                }
+                let n = 12;
+                for i in 0..n {
+                    let t = ta + sweep * (i as f64) / (n as f64);
+                    out.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                }
+            }
+        }
+    }
+}
+
+/// A closed loop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Loop {
+    Path(Vec<PSeg>),
+    Circle { c: Vec2, r: f64, tag: String },
+}
+
+impl Loop {
+    pub fn samples(&self) -> Vec<Vec2> {
+        let mut out = Vec::new();
+        match self {
+            Loop::Path(segs) => segs.iter().for_each(|s| s.samples(&mut out)),
+            Loop::Circle { c, r, .. } => {
+                let n = 48;
+                for i in 0..n {
+                    let t = TAU * i as f64 / n as f64;
+                    out.push([c[0] + r * t.cos(), c[1] + r * t.sin()]);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn tags(&self) -> Vec<String> {
+        match self {
+            Loop::Path(segs) => segs.iter().map(|s| s.tag().to_string()).collect(),
+            Loop::Circle { tag, .. } => vec![tag.clone()],
+        }
+    }
+
+    /// The same loop, counter-clockwise.
+    fn ccw(&self) -> Loop {
+        match self {
+            Loop::Circle { .. } => self.clone(),
+            Loop::Path(segs) => {
+                if signed_area(&self.samples()) >= 0.0 {
+                    self.clone()
+                } else {
+                    Loop::Path(segs.iter().rev().map(PSeg::reversed).collect())
+                }
+            }
+        }
+    }
+
+    fn to_kernel(&self) -> RegionLoop {
+        match self.ccw() {
+            Loop::Circle { c, r, tag } => RegionLoop::Circle {
+                center: c,
+                radius: r,
+                tag,
+            },
+            Loop::Path(segs) => RegionLoop::Path(
+                segs.into_iter()
+                    .map(|s| match s {
+                        PSeg::Line { a, b, tag } => Seg::Line { a, b, tag },
+                        PSeg::Arc { a, m, b, tag } => Seg::Arc { a, m, b, tag },
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+pub fn signed_area(p: &[Vec2]) -> f64 {
+    let n = p.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>()
+        / 2.0
+}
+
+/// Even-odd point in polygon; points within `eps` of the boundary count as
+/// inside.
+fn point_in(poly: &[Vec2], p: Vec2) -> bool {
+    let n = poly.len();
+    let eps = 1e-7;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dy * dy;
+        let t = if l2 > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (qx, qy) = (a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+        if qx * qx + qy * qy < eps * eps {
+            return true;
+        }
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0];
+            if p[0] < x {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Per-kind data for members (`r.corners`, `c.center`, ...).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Props {
+    Point {
+        p: Vec2,
+    },
+    Line {
+        a: Vec2,
+        b: Vec2,
+    },
+    Arc {
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        r: f64,
+    },
+    Circle {
+        c: Vec2,
+        r: f64,
+    },
+    Rect {
+        corners: [Vec2; 4],
+        center: Vec2,
+        w: f64,
+        h: f64,
+        angle: f64,
+    },
+    Slot {
+        a: Vec2,
+        b: Vec2,
+        w: f64,
+    },
+    Polygon {
+        corners: Vec<Vec2>,
+    },
+    Polyline {
+        points: Vec<Vec2>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Entity {
+    pub id: u32,
+    pub kind: &'static str,
+    pub frame: Frame,
+    pub construction: bool,
+    /// Set when the entity is an operand of region arithmetic (§6.4).
+    pub consumed: Cell<bool>,
+    /// Drawn in a sketch on a face (see [`SketchVal::on_face`]).
+    pub on_face: Cell<bool>,
+    pub closed: Option<Loop>,
+    pub open: Vec<PSeg>,
+    pub props: Props,
+}
+
+impl Entity {
+    pub fn tag(id: u32, part: &str) -> String {
+        format!("{id}.{part}")
+    }
+
+    /// Every generator tag of this entity.
+    pub fn tags(&self) -> Vec<String> {
+        let mut t = self.closed.as_ref().map(Loop::tags).unwrap_or_default();
+        t.extend(self.open.iter().map(|s| s.tag().to_string()));
+        t
+    }
+
+    pub fn samples(&self) -> Vec<Vec2> {
+        match &self.closed {
+            Some(l) => l.samples(),
+            None => {
+                let mut out = Vec::new();
+                for s in &self.open {
+                    s.samples(&mut out);
+                    out.push(s.end());
+                }
+                if let Props::Point { p } = self.props {
+                    out.push(p);
+                }
+                out
+            }
+        }
+    }
+
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        bounds_of(&self.samples())
+    }
+}
+
+pub fn bounds_of(pts: &[Vec2]) -> (Vec2, Vec2) {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in pts {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (lo, hi)
+}
+
+/// `r.left`, `foot.top`: one edge of an entity, or a whole entity used as
+/// a generator (`boss.side(c)`).
+#[derive(Debug)]
+pub struct EdgeRef {
+    pub entity: Rc<Entity>,
+    pub part: String,
+}
+
+impl EdgeRef {
+    pub fn tags(&self) -> Vec<String> {
+        vec![Entity::tag(self.entity.id, &self.part)]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionKind {
+    Union,
+    Difference,
+    Intersection,
+}
+
+#[derive(Debug)]
+pub enum RegionNode {
+    Leaf(Rc<Entity>),
+    Op(RegionKind, Rc<RegionNode>, Rc<RegionNode>),
+}
+
+impl RegionNode {
+    fn contains(&self, p: Vec2) -> bool {
+        match self {
+            RegionNode::Leaf(e) => e.closed.as_ref().is_some_and(|l| point_in(&l.samples(), p)),
+            RegionNode::Op(k, a, b) => match k {
+                RegionKind::Union => a.contains(p) || b.contains(p),
+                RegionKind::Difference => a.contains(p) && !b.contains(p),
+                RegionKind::Intersection => a.contains(p) && b.contains(p),
+            },
+        }
+    }
+
+    fn positive_samples(&self, out: &mut Vec<Vec2>) {
+        match self {
+            RegionNode::Leaf(e) => out.extend(e.samples()),
+            RegionNode::Op(RegionKind::Difference, a, _) => a.positive_samples(out),
+            RegionNode::Op(_, a, b) => {
+                a.positive_samples(out);
+                b.positive_samples(out);
+            }
+        }
+    }
+}
+
+/// The result of region arithmetic in a sketch.
+#[derive(Debug)]
+pub struct RegionVal {
+    pub node: Rc<RegionNode>,
+    pub frame: Frame,
+    pub on_face: bool,
+    pub consumed: Cell<bool>,
+}
+
+/// Something that contributes to a sketch's profile.
+#[derive(Debug, Clone)]
+pub enum Item {
+    Entity(Rc<Entity>),
+    Region(Rc<RegionVal>),
+}
+
+#[derive(Debug)]
+pub struct SketchVal {
+    pub name: Option<String>,
+    pub frame: Frame,
+    /// Drawn on a face (cuts there go one way; on a datum plane `through`
+    /// goes both ways, §7.1).
+    pub on_face: bool,
+    pub items: Vec<Item>,
+    pub names: Vec<(String, crate::value::Value)>,
+}
+
+impl SketchVal {
+    /// Items that make up the profile: non-construction, not consumed.
+    pub fn profile_items(&self) -> Vec<Item> {
+        self.items
+            .iter()
+            .filter(|i| match i {
+                Item::Entity(e) => !e.construction && !e.consumed.get(),
+                Item::Region(r) => !r.consumed.get(),
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+// ------------------------------------------------------------ entities --
+
+pub struct Ids(pub u32);
+
+impl Ids {
+    pub fn fresh(&mut self) -> u32 {
+        self.0 += 1;
+        self.0
+    }
+}
+
+fn entity(
+    id: u32,
+    kind: &'static str,
+    frame: Frame,
+    closed: Option<Loop>,
+    open: Vec<PSeg>,
+    props: Props,
+) -> Entity {
+    Entity {
+        id,
+        kind,
+        frame,
+        construction: false,
+        consumed: Cell::new(false),
+        on_face: Cell::new(false),
+        closed,
+        open,
+        props,
+    }
+}
+
+fn add2(a: Vec2, b: Vec2) -> Vec2 {
+    [a[0] + b[0], a[1] + b[1]]
+}
+fn sub2(a: Vec2, b: Vec2) -> Vec2 {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn mul2(a: Vec2, s: f64) -> Vec2 {
+    [a[0] * s, a[1] * s]
+}
+fn len2(a: Vec2) -> f64 {
+    (a[0] * a[0] + a[1] * a[1]).sqrt()
+}
+
+pub fn point(id: u32, frame: Frame, p: Vec2) -> Entity {
+    entity(id, "point", frame, None, vec![], Props::Point { p })
+}
+
+pub fn line(id: u32, frame: Frame, a: Vec2, b: Vec2) -> Result<Entity, String> {
+    if len2(sub2(b, a)) < 1e-9 {
+        return Err("line has zero length".into());
+    }
+    let seg = PSeg::Line {
+        a,
+        b,
+        tag: Entity::tag(id, "line"),
+    };
+    Ok(entity(
+        id,
+        "line",
+        frame,
+        None,
+        vec![seg],
+        Props::Line { a, b },
+    ))
+}
+
+/// Arc from `a` to `b` through `m`.
+pub fn arc3(id: u32, frame: Frame, a: Vec2, m: Vec2, b: Vec2) -> Result<Entity, String> {
+    let (c, r) = circle3(a, m, b).ok_or("arc points are collinear")?;
+    let seg = PSeg::Arc {
+        a,
+        m,
+        b,
+        tag: Entity::tag(id, "arc"),
+    };
+    Ok(entity(
+        id,
+        "arc",
+        frame,
+        None,
+        vec![seg],
+        Props::Arc { a, b, c, r },
+    ))
+}
+
+/// Arc by centre, radius and start/end angles (counter-clockwise).
+pub fn arc_center(
+    id: u32,
+    frame: Frame,
+    c: Vec2,
+    r: f64,
+    start: f64,
+    end: f64,
+) -> Result<Entity, String> {
+    if r <= 0.0 {
+        return Err("arc radius must be positive".into());
+    }
+    let mut sweep = end - start;
+    if sweep.abs() < 1e-12 {
+        return Err("arc has zero sweep".into());
+    }
+    if sweep.abs() > TAU {
+        sweep = sweep.signum() * TAU;
+    }
+    let at = |t: f64| [c[0] + r * t.cos(), c[1] + r * t.sin()];
+    arc3(
+        id,
+        frame,
+        at(start),
+        at(start + sweep / 2.0),
+        at(start + sweep),
+    )
+}
+
+/// Arc from `a` to `b` with radius `r`; the centre is to the left of a→b
+/// for positive `r` (the shorter arc, counter-clockwise).
+pub fn arc_radius(id: u32, frame: Frame, a: Vec2, b: Vec2, r: f64) -> Result<Entity, String> {
+    let d = sub2(b, a);
+    let l = len2(d);
+    if l < 1e-9 || r.abs() < l / 2.0 - 1e-9 {
+        return Err(format!("no arc of radius {r} joins these points"));
+    }
+    let h = (r * r - l * l / 4.0).max(0.0).sqrt();
+    let mid = mul2(add2(a, b), 0.5);
+    let left = [-d[1] / l, d[0] / l];
+    let c = add2(mid, mul2(left, h * r.signum()));
+    // the arc's midpoint is on the far side of the chord from the centre
+    let m = sub2(mid, mul2(left, (r.abs() - h) * r.signum()));
+    let _ = c;
+    arc3(id, frame, a, m, b)
+}
+
+pub fn circle(id: u32, frame: Frame, c: Vec2, r: f64) -> Result<Entity, String> {
+    if r <= 0.0 {
+        return Err("circle diameter must be positive".into());
+    }
+    let l = Loop::Circle {
+        c,
+        r,
+        tag: Entity::tag(id, "circle"),
+    };
+    Ok(entity(
+        id,
+        "circle",
+        frame,
+        Some(l),
+        vec![],
+        Props::Circle { c, r },
+    ))
+}
+
+/// `anchor` is the compass position of `at` within the rect, each in −1..1.
+pub fn rect(
+    id: u32,
+    frame: Frame,
+    at: Vec2,
+    size: Vec2,
+    anchor: Vec2,
+    round: f64,
+    angle: f64,
+) -> Result<Entity, String> {
+    let (w, h) = (size[0], size[1]);
+    if w <= 0.0 || h <= 0.0 {
+        return Err(format!("rect size must be positive, got ({w}, {h})"));
+    }
+    if round < 0.0 || round > w.min(h) / 2.0 + 1e-9 {
+        return Err(format!(
+            "rect round: {round} is larger than half the smaller side ({})",
+            w.min(h) / 2.0
+        ));
+    }
+    let local_center = [-anchor[0] * w / 2.0, -anchor[1] * h / 2.0];
+    let place = |p: Vec2| add2(at, rot2(add2(local_center, p), angle));
+    let (hw, hh) = (w / 2.0, h / 2.0);
+    let corners = [
+        place([-hw, -hh]),
+        place([hw, -hh]),
+        place([hw, hh]),
+        place([-hw, hh]),
+    ];
+    let center = place([0.0, 0.0]);
+    let t = |p: &str| Entity::tag(id, p);
+    let segs = if round <= 1e-12 {
+        vec![
+            PSeg::Line {
+                a: corners[0],
+                b: corners[1],
+                tag: t("bottom"),
+            },
+            PSeg::Line {
+                a: corners[1],
+                b: corners[2],
+                tag: t("right"),
+            },
+            PSeg::Line {
+                a: corners[2],
+                b: corners[3],
+                tag: t("top"),
+            },
+            PSeg::Line {
+                a: corners[3],
+                b: corners[0],
+                tag: t("left"),
+            },
+        ]
+    } else {
+        let r = round;
+        let k = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        // (edge name, start, end) in local coords, then the corner arc after it
+        let edges = [
+            (
+                "bottom",
+                [-hw + r, -hh],
+                [hw - r, -hh],
+                "corner_br",
+                [hw - k, -hh + k],
+                [hw, -hh + r],
+            ),
+            (
+                "right",
+                [hw, -hh + r],
+                [hw, hh - r],
+                "corner_tr",
+                [hw - k, hh - k],
+                [hw - r, hh],
+            ),
+            (
+                "top",
+                [hw - r, hh],
+                [-hw + r, hh],
+                "corner_tl",
+                [-hw + k, hh - k],
+                [-hw, hh - r],
+            ),
+            (
+                "left",
+                [-hw, hh - r],
+                [-hw, -hh + r],
+                "corner_bl",
+                [-hw + k, -hh + k],
+                [-hw + r, -hh],
+            ),
+        ];
+        let mut segs = Vec::new();
+        for (name, a, b, cname, m, c_end) in edges {
+            if len2(sub2(b, a)) > 1e-9 {
+                segs.push(PSeg::Line {
+                    a: place(a),
+                    b: place(b),
+                    tag: t(name),
+                });
+            }
+            segs.push(PSeg::Arc {
+                a: place(b),
+                m: place(m),
+                b: place(c_end),
+                tag: t(cname),
+            });
+        }
+        segs
+    };
+    Ok(entity(
+        id,
+        "rect",
+        frame,
+        Some(Loop::Path(segs)),
+        vec![],
+        Props::Rect {
+            corners,
+            center,
+            w,
+            h,
+            angle,
+        },
+    ))
+}
+
+pub fn slot(id: u32, frame: Frame, a: Vec2, b: Vec2, w: f64) -> Result<Entity, String> {
+    if w <= 0.0 {
+        return Err("slot width must be positive".into());
+    }
+    let r = w / 2.0;
+    let d = sub2(b, a);
+    let l = len2(d);
+    let props = Props::Slot { a, b, w };
+    if l < 1e-9 {
+        let mut e = circle(id, frame, a, r)?;
+        e.kind = "slot";
+        e.props = props;
+        return Ok(e);
+    }
+    let dir = mul2(d, 1.0 / l);
+    let left = [-dir[1], dir[0]];
+    let t = |p: &str| Entity::tag(id, p);
+    let p = |base: Vec2, s: f64, v: Vec2| add2(base, mul2(v, s));
+    let segs = vec![
+        PSeg::Line {
+            a: p(a, -r, left),
+            b: p(b, -r, left),
+            tag: t("right"),
+        },
+        PSeg::Arc {
+            a: p(b, -r, left),
+            m: p(b, r, dir),
+            b: p(b, r, left),
+            tag: t("end"),
+        },
+        PSeg::Line {
+            a: p(b, r, left),
+            b: p(a, r, left),
+            tag: t("left"),
+        },
+        PSeg::Arc {
+            a: p(a, r, left),
+            m: p(a, -r, dir),
+            b: p(a, -r, left),
+            tag: t("start"),
+        },
+    ];
+    Ok(entity(
+        id,
+        "slot",
+        frame,
+        Some(Loop::Path(segs)),
+        vec![],
+        props,
+    ))
+}
+
+pub fn polygon(
+    id: u32,
+    frame: Frame,
+    sides: usize,
+    at: Vec2,
+    d: f64,
+    flats: bool,
+    angle: f64,
+) -> Result<Entity, String> {
+    if sides < 3 {
+        return Err(format!("a polygon needs at least 3 sides, got {sides}"));
+    }
+    if d <= 0.0 {
+        return Err("polygon size must be positive".into());
+    }
+    let n = sides as f64;
+    let r = if flats {
+        d / 2.0 / (PI / n).cos()
+    } else {
+        d / 2.0
+    };
+    let corners: Vec<Vec2> = (0..sides)
+        .map(|k| {
+            let t = angle + TAU * k as f64 / n;
+            [at[0] + r * t.cos(), at[1] + r * t.sin()]
+        })
+        .collect();
+    let segs = (0..sides)
+        .map(|k| PSeg::Line {
+            a: corners[k],
+            b: corners[(k + 1) % sides],
+            tag: Entity::tag(id, &format!("edge{k}")),
+        })
+        .collect();
+    Ok(entity(
+        id,
+        "polygon",
+        frame,
+        Some(Loop::Path(segs)),
+        vec![],
+        Props::Polygon { corners },
+    ))
+}
+
+pub fn polyline(id: u32, frame: Frame, points: Vec<Vec2>, closed: bool) -> Result<Entity, String> {
+    if points.len() < 2 || (closed && points.len() < 3) {
+        return Err("polyline needs at least 2 points (3 when closed)".into());
+    }
+    let n = points.len();
+    let count = if closed { n } else { n - 1 };
+    let mut segs = Vec::new();
+    for k in 0..count {
+        let (a, b) = (points[k], points[(k + 1) % n]);
+        if len2(sub2(b, a)) < 1e-9 {
+            return Err(format!("polyline segment {k} has zero length"));
+        }
+        segs.push(PSeg::Line {
+            a,
+            b,
+            tag: Entity::tag(id, &format!("segment{k}")),
+        });
+    }
+    let props = Props::Polyline { points };
+    Ok(if closed {
+        entity(id, "polyline", frame, Some(Loop::Path(segs)), vec![], props)
+    } else {
+        entity(id, "polyline", frame, None, segs, props)
+    })
+}
+
+// ------------------------------------------------------------- profile --
+
+/// Chains open segments (lines, arcs, open polylines) into closed loops.
+fn chain(mut segs: Vec<PSeg>) -> Result<Vec<Loop>, String> {
+    let close = |a: Vec2, b: Vec2| len2(sub2(a, b)) < 1e-6;
+    let mut loops = Vec::new();
+    while !segs.is_empty() {
+        let first = segs.remove(0);
+        let start = first.start();
+        let mut path = vec![first];
+        loop {
+            let end = path.last().expect("non-empty").end();
+            if close(end, start) {
+                break;
+            }
+            let Some(i) = segs
+                .iter()
+                .position(|s| close(s.start(), end) || close(s.end(), end))
+            else {
+                return Err(format!(
+                    "open outline: the chain of lines ends at ({:.3}, {:.3}) without closing",
+                    end[0], end[1]
+                ));
+            };
+            let s = segs.remove(i);
+            path.push(if close(s.start(), end) {
+                s
+            } else {
+                s.reversed()
+            });
+        }
+        // snap the joints exactly, so the kernel sees shared vertices
+        let n = path.len();
+        for i in 0..n {
+            let e = path[i].end();
+            match &mut path[(i + 1) % n] {
+                PSeg::Line { a, .. } | PSeg::Arc { a, .. } => *a = e,
+            }
+        }
+        loops.push(Loop::Path(path));
+    }
+    Ok(loops)
+}
+
+enum Piece {
+    Loop(Loop),
+    Region(Rc<RegionNode>),
+}
+
+impl Piece {
+    fn samples(&self) -> Vec<Vec2> {
+        match self {
+            Piece::Loop(l) => l.samples(),
+            Piece::Region(r) => {
+                let mut out = Vec::new();
+                r.positive_samples(&mut out);
+                out
+            }
+        }
+    }
+    fn contains(&self, p: Vec2) -> bool {
+        match self {
+            Piece::Loop(l) => point_in(&l.samples(), p),
+            Piece::Region(r) => r.contains(p),
+        }
+    }
+    fn area(&self) -> f64 {
+        signed_area(&self.samples()).abs()
+    }
+}
+
+fn emit(
+    node: &RegionNode,
+    loops: &mut Vec<RegionLoop>,
+    prog: &mut Vec<RegionOp>,
+) -> Result<(), String> {
+    match node {
+        RegionNode::Leaf(e) => {
+            let l = e
+                .closed
+                .as_ref()
+                .ok_or_else(|| format!("a {} is not a closed region", e.kind))?;
+            loops.push(l.to_kernel());
+            prog.push(RegionOp::Loop(loops.len() as u32 - 1));
+        }
+        RegionNode::Op(k, a, b) => {
+            emit(a, loops, prog)?;
+            emit(b, loops, prog)?;
+            prog.push(match k {
+                RegionKind::Union => RegionOp::Union,
+                RegionKind::Difference => RegionOp::Difference,
+                RegionKind::Intersection => RegionOp::Intersection,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Builds the kernel region for a set of profile items (§6.4): loops at
+/// even containment depth are material, odd depth are holes, same-depth
+/// overlaps are unioned.
+pub fn assemble(items: &[Item]) -> Result<Region, String> {
+    let mut pieces = Vec::new();
+    let mut open = Vec::new();
+    for it in items {
+        match it {
+            Item::Entity(e) => {
+                if let Some(l) = &e.closed {
+                    pieces.push(Piece::Loop(l.clone()));
+                } else {
+                    open.extend(e.open.iter().cloned());
+                }
+            }
+            Item::Region(r) => pieces.push(Piece::Region(r.node.clone())),
+        }
+    }
+    for l in chain(open)? {
+        pieces.push(Piece::Loop(l));
+    }
+    if pieces.is_empty() {
+        return Err("the profile has no closed region".into());
+    }
+    let samples: Vec<Vec<Vec2>> = pieces.iter().map(Piece::samples).collect();
+    let areas: Vec<f64> = pieces.iter().map(Piece::area).collect();
+    let depth: Vec<usize> = (0..pieces.len())
+        .map(|i| {
+            (0..pieces.len())
+                .filter(|&j| {
+                    j != i
+                        && areas[j] > areas[i] + 1e-9
+                        && samples[i].iter().all(|&p| pieces[j].contains(p))
+                })
+                .count()
+        })
+        .collect();
+    let mut region = Region::default();
+    let max_depth = depth.iter().copied().max().unwrap_or(0);
+    let mut have_acc = false;
+    let boxes: Vec<(Vec2, Vec2)> = samples.iter().map(|s| bounds_of(s)).collect();
+    let apart = |a: usize, b: usize| {
+        let (p, q) = (boxes[a], boxes[b]);
+        (0..2).any(|k| p.1[k] < q.0[k] - 1e-9 || q.1[k] < p.0[k] - 1e-9)
+    };
+    for d in 0..=max_depth {
+        let mut level = false;
+        let mut seen: Vec<usize> = Vec::new();
+        for (i, p) in pieces.iter().enumerate().filter(|(i, _)| depth[*i] == d) {
+            // pieces whose bounds are apart from every earlier one at this
+            // depth need no boolean (a big speed-up for patterns)
+            let disjoint = seen.iter().all(|&j| apart(i, j));
+            seen.push(i);
+            match p {
+                Piece::Loop(l) => {
+                    region.loops.push(l.to_kernel());
+                    region
+                        .program
+                        .push(RegionOp::Loop(region.loops.len() as u32 - 1));
+                }
+                Piece::Region(n) => emit(n, &mut region.loops, &mut region.program)?,
+            }
+            if level {
+                region.program.push(if disjoint {
+                    RegionOp::Disjoint
+                } else {
+                    RegionOp::Union
+                });
+            }
+            level = true;
+        }
+        if level && have_acc {
+            region.program.push(if d % 2 == 1 {
+                RegionOp::Difference
+            } else {
+                RegionOp::Union
+            });
+        }
+        have_acc |= level;
+    }
+    Ok(region)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f() -> Frame {
+        Frame::XY
+    }
+
+    #[test]
+    fn nested_loops_become_holes() {
+        let outer = Rc::new(rect(1, f(), [0.0, 0.0], [20.0, 10.0], [0.0, 0.0], 0.0, 0.0).unwrap());
+        let hole = Rc::new(circle(2, f(), [0.0, 0.0], 2.0).unwrap());
+        let island = Rc::new(circle(3, f(), [0.0, 0.0], 1.0).unwrap());
+        let r = assemble(&[
+            Item::Entity(outer),
+            Item::Entity(hole),
+            Item::Entity(island),
+        ])
+        .unwrap();
+        assert_eq!(
+            r.program,
+            vec![
+                RegionOp::Loop(0),
+                RegionOp::Loop(1),
+                RegionOp::Difference,
+                RegionOp::Loop(2),
+                RegionOp::Union
+            ]
+        );
+    }
+
+    #[test]
+    fn overlapping_rects_union() {
+        let a = Rc::new(rect(1, f(), [0.0, 0.0], [40.0, 4.0], [-1.0, -1.0], 0.0, 0.0).unwrap());
+        let b = Rc::new(rect(2, f(), [0.0, 0.0], [4.0, 40.0], [-1.0, -1.0], 0.0, 0.0).unwrap());
+        let r = assemble(&[Item::Entity(a), Item::Entity(b)]).unwrap();
+        assert_eq!(
+            r.program,
+            vec![RegionOp::Loop(0), RegionOp::Loop(1), RegionOp::Union]
+        );
+    }
+
+    #[test]
+    fn rounded_rect_is_closed_and_ccw() {
+        let e = rect(1, f(), [0.0, 0.0], [10.0, 6.0], [0.0, 0.0], 1.0, 0.0).unwrap();
+        let Some(Loop::Path(segs)) = &e.closed else {
+            panic!()
+        };
+        assert_eq!(segs.len(), 8);
+        for i in 0..segs.len() {
+            let (a, b) = (segs[i].end(), segs[(i + 1) % segs.len()].start());
+            assert!(len2(sub2(a, b)) < 1e-12);
+        }
+        assert!(signed_area(&e.closed.as_ref().unwrap().samples()) > 0.0);
+    }
+
+    #[test]
+    fn lines_chain_into_a_loop() {
+        let l1 = Rc::new(line(1, f(), [0.0, 0.0], [10.0, 0.0]).unwrap());
+        let l2 = Rc::new(line(2, f(), [10.0, 0.0], [0.0, 5.0]).unwrap());
+        let l3 = Rc::new(line(3, f(), [0.0, 0.0], [0.0, 5.0]).unwrap());
+        let r = assemble(&[Item::Entity(l1), Item::Entity(l2), Item::Entity(l3)]).unwrap();
+        assert_eq!(r.loops.len(), 1);
+    }
+}

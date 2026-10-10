@@ -1,0 +1,250 @@
+//! Sketch entity commands (spec §6.3), with `at:` broadcasting.
+
+use makeshift_kernel::Vec2;
+
+use crate::diag::{Diagnostic, EResult, err};
+use crate::eval::{Args, Evaluator};
+use crate::sketch::{self, Entity};
+use crate::value::Value;
+
+/// Compass anchor → position of `at:` within the bounds, each in −1..1.
+pub(crate) fn anchor2(s: &str) -> Option<Vec2> {
+    let mut a = [0.0, 0.0];
+    if s == "center" {
+        return Some(a);
+    }
+    for p in s.split('_') {
+        match p {
+            "left" => a[0] = -1.0,
+            "right" => a[0] = 1.0,
+            "bottom" => a[1] = -1.0,
+            "top" => a[1] = 1.0,
+            _ => return None,
+        }
+    }
+    Some(a)
+}
+
+impl Evaluator<'_> {
+    pub(crate) fn entity(&mut self, args: Args) -> EResult<Value> {
+        let frame = self.sketch_frame().expect("sketch context");
+        let construction = match args.get("construction") {
+            Some((v, r)) => self.to_bool(v, r)?,
+            None => false,
+        };
+        // broadcasting: a list of points in `at:` creates one entity each (§6.3)
+        let ats: Option<Vec<(Value, makeshift_syntax::TextRange)>> = match args.get("at") {
+            Some((Value::List(l), r)) => Some(l.iter().map(|v| (v.clone(), r)).collect()),
+            Some((v, r)) => Some(vec![(v.clone(), r)]),
+            None => None,
+        };
+        let broadcast = matches!(args.get("at"), Some((Value::List(_), _)));
+        let mut out = Vec::new();
+        let count = ats.as_ref().map_or(1, |a| a.len());
+        for i in 0..count {
+            let at = ats.as_ref().map(|a| a[i].clone());
+            let id = self.ids.fresh();
+            let e = self.one_entity(&args, id, frame, at)?;
+            let mut e = e;
+            e.construction = construction;
+            out.push(Value::Entity(self.add_entity(e)));
+        }
+        Ok(if broadcast {
+            Value::list(out)
+        } else {
+            out.pop().unwrap_or(Value::None)
+        })
+    }
+
+    fn one_entity(
+        &mut self,
+        args: &Args,
+        id: u32,
+        frame: crate::geom::Frame,
+        at: Option<(Value, makeshift_syntax::TextRange)>,
+    ) -> EResult<Entity> {
+        let range = args.range;
+        let pt = |s: &Self, name: &str| -> EResult<Option<Vec2>> {
+            match args.get(name) {
+                Some((v, r)) => Ok(Some(s.to_point2(v, r, Some(&frame))?)),
+                None => Ok(None),
+            }
+        };
+        let need_pt = |s: &Self, name: &str| -> EResult<Vec2> {
+            pt(s, name)?.ok_or_else(|| {
+                Box::new(Diagnostic::error(
+                    format!("`{}` needs `{name}:`", args.head),
+                    args.head_range,
+                ))
+            })
+        };
+        let len = |s: &Self, name: &str| -> EResult<Option<f64>> {
+            match args.get(name) {
+                Some((v, r)) => Ok(Some(s.to_length(v, r)?)),
+                None => Ok(None),
+            }
+        };
+        let ang = |s: &Self, name: &str| -> EResult<Option<f64>> {
+            match args.get(name) {
+                Some((v, r)) => Ok(Some(s.to_angle(v, r)?)),
+                None => Ok(None),
+            }
+        };
+        let at_pt = match &at {
+            Some((v, r)) => Some(self.to_point2(v, *r, Some(&frame))?),
+            None => None,
+        };
+        let size_err = |m: String| Box::new(Diagnostic::error(m, range));
+        let radius = |s: &Self| -> EResult<f64> {
+            match (len(s, "d")?, len(s, "r")?) {
+                (Some(d), None) => Ok(d / 2.0),
+                (None, Some(r)) => Ok(r),
+                (Some(_), Some(_)) => err("give either `d:` or `r:`, not both", range),
+                (None, None) => err(
+                    format!("`{}` needs `d:` or `r:`", args.head),
+                    args.head_range,
+                ),
+            }
+        };
+        let e = match args.head.as_str() {
+            "point" => sketch::point(id, frame, at_pt.unwrap_or([0.0, 0.0])),
+            "line" => sketch::line(id, frame, need_pt(self, "from")?, need_pt(self, "to")?)
+                .map_err(size_err)?,
+            "arc" => {
+                if let (Some(a), Some(b)) = (pt(self, "from")?, pt(self, "to")?) {
+                    if let Some(m) = pt(self, "through")? {
+                        sketch::arc3(id, frame, a, m, b).map_err(size_err)?
+                    } else if let Some(r) = len(self, "r")? {
+                        sketch::arc_radius(id, frame, a, b, r).map_err(size_err)?
+                    } else {
+                        return err("`arc from: to:` needs `through:` or `r:`", args.head_range);
+                    }
+                } else {
+                    let c = at_pt
+                        .ok_or_else(|| size_err("`arc` needs `from:`/`to:` or `at:`".into()))?;
+                    let r =
+                        len(self, "r")?.ok_or_else(|| size_err("`arc at:` needs `r:`".into()))?;
+                    let s = ang(self, "start")?.unwrap_or(0.0);
+                    let e = ang(self, "end")?
+                        .ok_or_else(|| size_err("`arc at:` needs `end:`".into()))?;
+                    sketch::arc_center(id, frame, c, r, s, e).map_err(size_err)?
+                }
+            }
+            "circle" => sketch::circle(id, frame, at_pt.unwrap_or([0.0, 0.0]), radius(self)?)
+                .map_err(size_err)?,
+            "rect" => {
+                let (sv, sr) = args
+                    .get("size")
+                    .ok_or_else(|| size_err("`rect` needs `size:`".into()))?;
+                let st = self.tuple_n(sv, 2, sr, "size:")?;
+                let size = [self.to_length(&st[0], sr)?, self.to_length(&st[1], sr)?];
+                let anchor = match args.get("anchor") {
+                    Some((v, r)) => {
+                        let s = self.to_symbol(
+                            v,
+                            r,
+                            &[
+                                "center",
+                                "top",
+                                "bottom",
+                                "left",
+                                "right",
+                                "top_left",
+                                "top_right",
+                                "bottom_left",
+                                "bottom_right",
+                            ],
+                        )?;
+                        anchor2(s).ok_or_else(|| size_err(format!("unknown anchor `{s}`")))?
+                    }
+                    None => [0.0, 0.0],
+                };
+                let round = len(self, "round")?.unwrap_or(0.0);
+                let angle = ang(self, "angle")?.unwrap_or(0.0);
+                sketch::rect(
+                    id,
+                    frame,
+                    at_pt.unwrap_or([0.0, 0.0]),
+                    size,
+                    anchor,
+                    round,
+                    angle,
+                )
+                .map_err(size_err)?
+            }
+            "slot" => {
+                let w = len(self, "w")?.ok_or_else(|| size_err("`slot` needs `w:`".into()))?;
+                sketch::slot(id, frame, need_pt(self, "from")?, need_pt(self, "to")?, w)
+                    .map_err(size_err)?
+            }
+            "polygon" => {
+                let (sv, sr) = args
+                    .get("sides")
+                    .ok_or_else(|| size_err("`polygon` needs `sides:`".into()))?;
+                let sides = self.to_count(sv, sr)?;
+                let d = len(self, "d")?.ok_or_else(|| size_err("`polygon` needs `d:`".into()))?;
+                let flats = match args.get("across") {
+                    Some((v, r)) => self.to_symbol(v, r, &["corners", "flats"])? == "flats",
+                    None => false,
+                };
+                let angle = ang(self, "angle")?.unwrap_or(0.0);
+                sketch::polygon(
+                    id,
+                    frame,
+                    sides,
+                    at_pt.unwrap_or([0.0, 0.0]),
+                    d,
+                    flats,
+                    angle,
+                )
+                .map_err(size_err)?
+            }
+            "polyline" => {
+                let (pv, pr) = args
+                    .get("points")
+                    .ok_or_else(|| size_err("`polyline` needs `points:`".into()))?;
+                let Value::List(l) = pv else {
+                    return err(
+                        format!(
+                            "`points:` expected a list of points, found {}",
+                            pv.type_name()
+                        ),
+                        pr,
+                    );
+                };
+                let mut pts = Vec::new();
+                for p in l.iter() {
+                    pts.push(self.to_point2(p, pr, Some(&frame))?);
+                }
+                let closed = match args.get("closed") {
+                    Some((v, r)) => self.to_bool(v, r)?,
+                    None => false,
+                };
+                if len(self, "round")?.is_some_and(|r| r > 0.0) {
+                    return err(
+                        "unsupported: `polyline round:` is not implemented yet",
+                        args.get("round").expect("round").1,
+                    );
+                }
+                sketch::polyline(id, frame, pts, closed).map_err(size_err)?
+            }
+            "text" => {
+                return Err(Box::new(
+                    Diagnostic::error(
+                        "unsupported: `text` (font outlines are not implemented yet; the default font is spec §15.7)",
+                        args.head_range,
+                    )
+                    .with_label("text is not supported by this evaluator"),
+                ));
+            }
+            "offset" => {
+                return err(
+                    "unsupported: `offset` entities are not implemented yet",
+                    args.head_range,
+                );
+            }
+            other => return err(format!("unknown entity `{other}`"), args.head_range),
+        };
+        Ok(e)
+    }
+}

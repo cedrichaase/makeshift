@@ -89,6 +89,39 @@ impl Reporter {
         }
     }
 
+    /// Evaluator diagnostics (§14). A diagnostic without a real span (for
+    /// example a bad `-D` override) is printed without source context.
+    pub fn eval_diagnostics(&mut self, name: &str, src: &str, ds: &[makeshift_eval::Diagnostic]) {
+        for d in ds {
+            if d.range.is_empty() && d.range.start() == 0.into() {
+                let kind = if d.is_error() { "error" } else { "warning" };
+                eprintln!("{kind}: {}", d.message);
+                if let Some(h) = &d.help {
+                    eprintln!("help: {h}");
+                }
+                continue;
+            }
+            let mut label = Label::primary((), d.range);
+            if let Some(l) = &d.label {
+                label = label.with_message(l);
+            }
+            let mut labels = vec![label];
+            for (r, m) in &d.secondary {
+                labels.push(Label::secondary((), *r).with_message(m));
+            }
+            let base = if d.is_error() {
+                Diagnostic::error()
+            } else {
+                Diagnostic::new(Severity::Warning)
+            };
+            let mut cd = base.with_message(&d.message).with_labels(labels);
+            if let Some(h) = &d.help {
+                cd = cd.with_notes(vec![format!("help: {h}")]);
+            }
+            self.emit(name, src, &cd);
+        }
+    }
+
     pub fn plain_error(&mut self, msg: &str) {
         eprintln!("error: {msg}");
     }

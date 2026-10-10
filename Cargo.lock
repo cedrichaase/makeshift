@@ -177,7 +177,17 @@ name = "makeshift-cli"
 version = "0.0.1"
 dependencies = [
  "codespan-reporting",
+ "makeshift-eval",
  "makeshift-fmt",
+ "makeshift-kernel",
+ "makeshift-syntax",
+]
+
+[[package]]
+name = "makeshift-eval"
+version = "0.0.1"
+dependencies = [
+ "makeshift-kernel",
  "makeshift-syntax",
 ]
 

@@ -43,42 +43,64 @@ const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// The `3D/3dmodel.model` document for one object.
 pub fn model_xml(mesh: &Mesh, name: &str) -> String {
-    let mut s = String::with_capacity(64 * (mesh.positions.len() + mesh.triangles.len()) + 512);
+    model_xml_objects(&[(name, mesh)])
+}
+
+/// The `3D/3dmodel.model` document for several objects on one build plate
+/// (one `<object>` and one build `<item>` each, ids from 1).
+pub fn model_xml_objects(objects: &[(&str, &Mesh)]) -> String {
+    let size: usize = objects
+        .iter()
+        .map(|(_, m)| 64 * (m.positions.len() + m.triangles.len()))
+        .sum();
+    let mut s = String::with_capacity(size + 512);
     s.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s.push_str("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n");
     let _ = writeln!(s, "  <metadata name=\"Application\">makeshift</metadata>");
     s.push_str("  <resources>\n");
-    let _ = writeln!(
-        s,
-        "    <object id=\"1\" type=\"model\" name=\"{}\">",
-        xml_escape(name)
-    );
-    s.push_str("      <mesh>\n        <vertices>\n");
-    for p in &mesh.positions {
+    for (i, (name, mesh)) in objects.iter().enumerate() {
         let _ = writeln!(
             s,
-            "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
-            fmt_num(p[0]),
-            fmt_num(p[1]),
-            fmt_num(p[2])
+            "    <object id=\"{}\" type=\"model\" name=\"{}\">",
+            i + 1,
+            xml_escape(name)
         );
+        s.push_str("      <mesh>\n        <vertices>\n");
+        for p in &mesh.positions {
+            let _ = writeln!(
+                s,
+                "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
+                fmt_num(p[0]),
+                fmt_num(p[1]),
+                fmt_num(p[2])
+            );
+        }
+        s.push_str("        </vertices>\n        <triangles>\n");
+        for t in &mesh.triangles {
+            let _ = writeln!(
+                s,
+                "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
+                t[0], t[1], t[2]
+            );
+        }
+        s.push_str("        </triangles>\n      </mesh>\n    </object>\n");
     }
-    s.push_str("        </vertices>\n        <triangles>\n");
-    for t in &mesh.triangles {
-        let _ = writeln!(
-            s,
-            "          <triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
-            t[0], t[1], t[2]
-        );
+    s.push_str("  </resources>\n  <build>\n");
+    for i in 0..objects.len() {
+        let _ = writeln!(s, "    <item objectid=\"{}\"/>", i + 1);
     }
-    s.push_str("        </triangles>\n      </mesh>\n    </object>\n  </resources>\n");
-    s.push_str("  <build>\n    <item objectid=\"1\"/>\n  </build>\n</model>\n");
+    s.push_str("  </build>\n</model>\n");
     s
 }
 
 /// 3MF package (a zip with stored entries; 3MF allows uncompressed parts).
 pub fn write_3mf<W: Write>(mesh: &Mesh, name: &str, w: W) -> io::Result<()> {
-    let model = model_xml(mesh, name);
+    write_3mf_objects(&[(name, mesh)], w)
+}
+
+/// 3MF package with several objects (e.g. a two-colour part, spec §11).
+pub fn write_3mf_objects<W: Write>(objects: &[(&str, &Mesh)], w: W) -> io::Result<()> {
+    let model = model_xml_objects(objects);
     write_zip(
         w,
         &[

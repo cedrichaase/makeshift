@@ -85,6 +85,75 @@ impl Profile {
     }
 }
 
+/// One segment of a [`Region`] loop. Consecutive segments must chain
+/// (`b` of one is `a` of the next, and the last closes onto the first).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seg {
+    Line {
+        a: Vec2,
+        b: Vec2,
+        tag: String,
+    },
+    /// Circular arc from `a` to `b` through `m`.
+    Arc {
+        a: Vec2,
+        m: Vec2,
+        b: Vec2,
+        tag: String,
+    },
+}
+
+/// A closed loop of a [`Region`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum RegionLoop {
+    Path(Vec<Seg>),
+    Circle {
+        center: Vec2,
+        radius: f64,
+        tag: String,
+    },
+}
+
+/// A region program instruction (postfix): push a loop's face, or combine
+/// the top two entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegionOp {
+    Loop(u32),
+    Union,
+    /// second-from-top minus top
+    Difference,
+    Intersection,
+    /// The top two are known to be disjoint: combine without a boolean.
+    Disjoint,
+}
+
+/// A general planar profile: loops plus a region program that says how
+/// their faces combine (spec §6.4). Edge tags survive the booleans, so the
+/// faces an extrude sweeps from them are named by tag.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Region {
+    pub loops: Vec<RegionLoop>,
+    pub program: Vec<RegionOp>,
+}
+
+/// A rigid transform or reflection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Transform {
+    Translate(Vec3),
+    /// Right-handed rotation by `angle` (radians) about the axis through
+    /// `origin` along `axis`.
+    Rotate {
+        origin: Vec3,
+        axis: Vec3,
+        angle: f64,
+    },
+    /// Reflection in the plane through `origin` with normal `normal`.
+    Mirror {
+        origin: Vec3,
+        normal: Vec3,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoolOp {
     Fuse,
@@ -239,6 +308,55 @@ pub trait Kernel {
     fn fillet(&mut self, s: ShapeId, edges: &[EdgeIdx], radius: f64) -> KResult<OpResult>;
     /// Hollow the solid inwards, removing `open` faces.
     fn shell(&mut self, s: ShapeId, open: &[FaceIdx], thickness: f64) -> KResult<OpResult>;
+
+    /// Extrude a [`Region`] on `plane` along its normal by `distance`
+    /// (negative goes the other way). `draft` (radians) tapers the sides
+    /// inwards as the extrusion grows; negative flares outwards.
+    /// Named faces: `start`, `end`, and one entry per edge tag.
+    fn extrude_region(
+        &mut self,
+        plane: &Plane,
+        region: &Region,
+        distance: f64,
+        draft: f64,
+    ) -> KResult<OpResult>;
+    /// Revolve a [`Region`] about the in-plane axis through `axis_origin`
+    /// along `axis_dir` (sketch coordinates) by `angle` radians.
+    /// Named faces: `start`/`end` (partial revolves only) and one per tag.
+    fn revolve_region(
+        &mut self,
+        plane: &Plane,
+        region: &Region,
+        axis_origin: Vec2,
+        axis_dir: Vec2,
+        angle: f64,
+    ) -> KResult<OpResult>;
+    /// Extrude coplanar planar faces of `s` along their outward normal
+    /// ("pull a face"). The result is a new tool shape, not fused.
+    /// Named faces: `start`, `end`, and `edge<i>` per boundary edge `i` of `s`.
+    fn extrude_faces(
+        &mut self,
+        s: ShapeId,
+        faces: &[FaceIdx],
+        distance: f64,
+        draft: f64,
+    ) -> KResult<OpResult>;
+    /// Named faces: `surface`.
+    fn sphere(&mut self, center: Vec3, radius: f64) -> KResult<OpResult>;
+    /// Equal-distance chamfer. Named faces: `faces`.
+    fn chamfer(&mut self, s: ShapeId, edges: &[EdgeIdx], distance: f64) -> KResult<OpResult>;
+    /// A transformed copy. History operand 0 maps every face to its image.
+    fn transform(&mut self, s: ShapeId, t: Transform) -> KResult<OpResult>;
+    /// Merge coplanar faces and collinear edges (history operand 0).
+    fn unify(&mut self, s: ShapeId) -> KResult<OpResult>;
+    /// Axis-aligned bounding box.
+    fn bbox(&self, s: ShapeId) -> KResult<(Vec3, Vec3)>;
+    /// Several shapes as one compound (e.g. the tools of a multi-hole
+    /// feature, cut in one boolean). History operand `k` maps part `k`'s
+    /// faces and edges to the compound (all `Kept`).
+    fn compound(&mut self, parts: &[ShapeId]) -> KResult<OpResult>;
+    /// Triangulate with an explicit angular deflection (radians).
+    fn mesh_with(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Mesh>;
 
     fn faces(&self, s: ShapeId) -> KResult<Vec<FaceInfo>>;
     fn edges(&self, s: ShapeId) -> KResult<Vec<EdgeInfo>>;

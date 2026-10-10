@@ -29,6 +29,38 @@ pub(crate) mod bridge {
         tag: String,
     }
 
+    /// A 2D segment for the general profile builder (`extrude_profile`,
+    /// `revolve_profile`). kind 0 = line (x0,y0)->(x1,y1); 1 = full circle
+    /// centre (x0,y0) radius x1; 2 = arc (x0,y0)->(x1,y1) through (xm,ym).
+    /// Segments with the same `loop_id` form one closed loop, in order.
+    #[derive(Debug, Clone)]
+    struct Seg2 {
+        loop_id: u32,
+        kind: u8,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        xm: f64,
+        ym: f64,
+        tag: String,
+    }
+
+    /// One instruction of a postfix region program over the loops:
+    /// op 0 = push the face of loop `arg`; 1 = union; 2 = difference
+    /// (second-from-top minus top); 3 = intersection.
+    #[derive(Debug, Clone, Copy)]
+    struct RegionOp {
+        op: u8,
+        arg: u32,
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    struct BBox {
+        min: V3,
+        max: V3,
+    }
+
     /// Faces of the op's output that carry a generator name / role.
     #[derive(Debug, Clone)]
     struct NamedFaces {
@@ -95,6 +127,13 @@ pub(crate) mod bridge {
         include!("facade.h");
 
         type Shape;
+        /// A list of shapes, for ops that take any number of them.
+        type ShapeList;
+
+        fn new_shape_list() -> UniquePtr<ShapeList>;
+        fn shape_list_push(list: Pin<&mut ShapeList>, s: &Shape);
+        /// History operand k = the k-th shape pushed.
+        fn make_compound(list: &ShapeList, hist: &mut Vec<SubHist>) -> Result<UniquePtr<Shape>>;
 
         fn make_box(origin: V3, size: V3, named: &mut Vec<NamedFaces>) -> Result<UniquePtr<Shape>>;
         fn make_cylinder(
@@ -132,6 +171,63 @@ pub(crate) mod bridge {
             thickness: f64,
             hist: &mut Vec<SubHist>,
         ) -> Result<UniquePtr<Shape>>;
+
+        #[allow(clippy::too_many_arguments)]
+        fn extrude_profile(
+            origin: V3,
+            normal: V3,
+            u_axis: V3,
+            segs: &[Seg2],
+            program: &[RegionOp],
+            distance: f64,
+            draft: f64,
+            named: &mut Vec<NamedFaces>,
+            notes: &mut Vec<String>,
+        ) -> Result<UniquePtr<Shape>>;
+        #[allow(clippy::too_many_arguments)]
+        fn revolve_profile(
+            origin: V3,
+            normal: V3,
+            u_axis: V3,
+            segs: &[Seg2],
+            program: &[RegionOp],
+            axis_origin: V3,
+            axis_dir: V3,
+            angle: f64,
+            named: &mut Vec<NamedFaces>,
+            notes: &mut Vec<String>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn extrude_faces(
+            s: &Shape,
+            faces: &[u32],
+            distance: f64,
+            draft: f64,
+            named: &mut Vec<NamedFaces>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn make_sphere(
+            center: V3,
+            radius: f64,
+            named: &mut Vec<NamedFaces>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn chamfer(
+            s: &Shape,
+            edges: &[u32],
+            dist: f64,
+            hist: &mut Vec<SubHist>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// kind 0 = translate by a; 1 = rotate about axis (a, b) by angle;
+        /// 2 = mirror in the plane through a with normal b.
+        fn transform_shape(
+            s: &Shape,
+            kind: u8,
+            a: V3,
+            b: V3,
+            angle: f64,
+            hist: &mut Vec<SubHist>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// ShapeUpgrade_UnifySameDomain (merge coplanar faces / collinear edges).
+        fn unify(s: &Shape, hist: &mut Vec<SubHist>) -> Result<UniquePtr<Shape>>;
+        fn bbox(s: &Shape) -> BBox;
 
         fn face_count(s: &Shape) -> u32;
         fn edge_count(s: &Shape) -> u32;

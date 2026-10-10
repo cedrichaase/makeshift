@@ -3,9 +3,11 @@
 //! ```text
 //! makeshift fmt [--check] [--stdout] FILES...
 //! makeshift check FILES...
+//! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! ```
 
 mod check;
+mod render;
 mod report;
 
 use std::io::{IsTerminal, Read, Write};
@@ -24,6 +26,11 @@ Usage:
       writing it. `-` reads standard input and writes standard output.
   makeshift check FILES...
       Report syntax errors and undefined names.
+  makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
+      Evaluate FILE and write its exports (spec §11). With -o, every
+      exported body goes into OUT (.3mf or .stl); otherwise each `export`
+      names its file, written next to FILE or into --out-dir. -D overrides
+      a parameter, e.g. `-D wall=3mm`.
 
 Directories are searched for *.shift files. Exit status: 0 when everything
 is fine, 1 when there are problems, 2 for usage errors.";
@@ -38,6 +45,7 @@ fn main() -> ExitCode {
     let result = match cmd.as_str() {
         "fmt" => fmt(rest, &mut reporter),
         "check" => check(rest, &mut reporter),
+        "render" => render::render(rest, &mut reporter),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;

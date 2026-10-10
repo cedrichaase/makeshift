@@ -9,8 +9,9 @@ source of truth, and the GUI only ever edits the text. Read `README.md`, then
 The Rust workspace is `crates/*`:
 - `makeshift-syntax`: lexer, lossless syntax tree (rowan), parser
 - `makeshift-fmt`: the canonical formatter (spec §12)
-- `makeshift-cli`: the `makeshift` binary (`fmt`, `check`, and later
-  `render`)
+- `makeshift-eval`: the evaluator (syntax tree → values, units, sketches,
+  features, references → `Kernel` calls). It is kernel-independent.
+- `makeshift-cli`: the `makeshift` binary (`fmt`, `check`, `render`)
 - `makeshift-kernel`: the `Kernel` trait plus the OCCT backend (C++ facade in
   `cpp/`, bridged with `cxx`)
 

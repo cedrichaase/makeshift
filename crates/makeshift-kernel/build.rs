@@ -21,6 +21,7 @@ const OCCT_LIBS: &[&str] = &[
     "TKOffset",
     "TKMesh",
     "TKShHealing",
+    "TKFeat",
 ];
 
 fn main() {

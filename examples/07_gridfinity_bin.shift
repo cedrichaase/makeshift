@@ -29,11 +29,13 @@ def foot at: vec2
     hole 6.5mm at: grid(count: (2, 2), pitch: 26, at: a.start.center) on: a.start depth: 2.4
 
 body bin
-  for p in grid(count: (units_x, units_y), pitch: pitch)
-    foot at: p
-
+  # Round the tub before the feet join it: filleting afterwards would put the
+  # fillet's arcs right on top of the feet's identical r = 3.75 corners.
   tub = box size: (size.x, size.y, height - foot_h) at: (0, 0, foot_h)
   fillet tub.edges.parallel(z) r: 3.75
+
+  for p in grid(count: (units_x, units_y), pitch: pitch)
+    foot at: p
 
   sketch pocket on: tub.top
     rect at: (0, 0) size: (size.x - 2 * wall, size.y - 2 * wall) round: 3.75 - wall

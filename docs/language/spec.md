@@ -1,6 +1,7 @@
 # makeshift language — specification v0.1 (draft)
 
-Status: **draft**. Nothing here is implemented yet. Places marked
+Status: **draft**. The v0 evaluator (`makeshift render`) implements most of
+it; `docs/research/evaluator-notes.md` lists the gaps. Places marked
 **[open]** are undecided; see §15.
 
 File extension: `.shift`. Encoding: UTF-8.
@@ -479,7 +480,9 @@ body tray
     through` cuts through everything in **both** directions. A blind cut
     there still goes against the normal.
 - **Draft:** positive `draft:` tapers inward as the extrusion grows;
-  negative flares outward.
+  negative flares outward. `by:` stays the height along the normal, not
+  the length of the slanted side. The sides are an offset of the outline,
+  so sharp convex corners round over as they flare.
 - **Anchors** for primitives: `bottom` means centred in x and y and
   resting on `at:`, which is what you want for parts on a print bed. Other
   anchors are `center` and the box's face and corner names
@@ -494,6 +497,12 @@ body tray
   - `nut` (a hex nut trap on the far side)
 
   `fit:` adds diametral clearance (for example `fit: 0.2mm`).
+- **`hole` sizes** come from the fastener (§10.2): `clearance` and `tap`
+  use those diameters; `insert` uses `insert_d`; `counterbore` adds a
+  `head_d` × `head_h` bore and `countersink` a 90° cone from `csk_d`, both
+  over the clearance hole. `depth:` defaults to `through`, except for
+  `insert`, which defaults to the fastener's `insert_depth` (a blind
+  pocket). A plain diameter subject (`hole 6.5mm`) is a plain hole.
 - `loft` and `sweep` come later (v0.2).
 
 ---
@@ -528,8 +537,10 @@ plate.edges.except(plate.start.edges)
 
 Collections (`faces`, `edges`) support:
 - `.where(normal: dir)` and `.where(type: plane | cylinder | …)`
-- `.parallel(dir)`
-- `.max(dir)` / `.min(dir)`, the extreme element by centroid
+- `.parallel(dir)`, on edges: the straight edges along `dir` (for faces
+  use `.where(normal: dir)`)
+- `.max(dir)` / `.min(dir)`, the extreme element by centroid; elements
+  tied with it (within 1e-6 mm) are kept, so a split face stays whole
 - `.near(point)`, the nearest element
 - `.except(set)`
 - `+` (union)
@@ -612,7 +623,9 @@ def standoff at: vec2 h: 6mm od: 7mm screw: m3
 - Trigonometry: `sin cos tan asin acos atan2`
 - Lists: `len sum range`
 - `grid(count: (cols, rows), pitch: len | (px, py), at: (0, 0))` returns
-  the points of a centred grid.
+  the points of a centred grid. With a vec3 `at:` (such as a face's
+  `.center`) the points are vec3s, offset in world x and y; a sketch or
+  `hole` projects them into its frame (§6.2).
 - `polar(count: n, r: len, start: angle)` returns points on a circle.
 - `lerp`
 - `str(x, digits: n)`
@@ -805,7 +818,9 @@ Classes of error:
    referenced deterministically.
 8. **Assemblies / multi-part placement** for display (`place lid at: …`)
    versus export-only orientation.
-9. **Constraint solver** choice and licence (§6.5).
+9. **Constraint solver** choice and licence (§6.5). The v0 evaluator uses
+   its own: Levenberg–Marquardt over the `~` hints, started at the hints,
+   by re-evaluating the sketch block.
 10. **Selector tolerance:** how close to `z` a normal must be for
     `.where(normal: z)` (proposed: 0.01 rad).
 11. **`intersect` means two things:** region intersection in sketches

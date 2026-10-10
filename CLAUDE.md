@@ -1,41 +1,115 @@
 # makeshift — notes for Claude
 
-Text-first CAD for makers and 3D printing. The text (`.shift` files) is the
-source of truth, and the GUI only ever edits the text. Read `README.md`, then
-`docs/language/spec.md`, before changing language behaviour.
+Text-first CAD for makers and 3D printing, inspired by OpenSCAD (code) and
+Shapr3D (push/pull, sketch on faces). `.shift` files are the **source of
+truth**: the GUI never edits geometry, only text, which is then
+re-evaluated. Targets: macOS, Linux, iPadOS with Apple Pencil. The text
+format is meant to be easy for LLMs to read and write.
+
+Read before changing behaviour:
+1. `docs/language/spec.md` (normative)
+2. `CHANGELOG.md` (what exists and what is missing)
+3. The `docs/research/` note for the area you're touching
 
 ## Layout
 
-The Rust workspace is `crates/*`:
-- `makeshift-syntax`: lexer, lossless syntax tree (rowan), parser
-- `makeshift-fmt`: the canonical formatter (spec §12)
-- `makeshift-eval`: the evaluator (syntax tree → values, units, sketches,
-  features, references → `Kernel` calls). It is kernel-independent.
-- `makeshift-cli`: the `makeshift` binary (`fmt`, `check`, `render`)
-- `makeshift-kernel`: the `Kernel` trait plus the OCCT backend (C++ facade in
-  `cpp/`, bridged with `cxx`)
+| Path | What |
+|---|---|
+| `crates/makeshift-syntax` | lexer, lossless rowan syntax tree, parser with error recovery, typed AST, label signature table (`signatures.rs`) |
+| `crates/makeshift-fmt` | canonical formatter (spec §12) |
+| `crates/makeshift-eval` | evaluator: values and units, scopes and macros, sketches and profiles, constraint solver, features, references → `Kernel` calls. Kernel-independent |
+| `crates/makeshift-kernel` | `Kernel` trait, OCCT backend (C++ facade in `cpp/`, bridged with `cxx`), history-based naming (`naming.rs`), mesh and STL/3MF export |
+| `crates/makeshift-cli` | `makeshift` binary: `fmt`, `check`, `render` |
+| `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace. Its renderer is still a **stub** (`stub.rs`) |
+| `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
+| `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
+| `docs/research/` | kernel comparison and spike, fasteners, evaluator notes, UI spike |
+| `tools/shiftcheck.py` | original Python checker, superseded by `makeshift check`; kept for reference |
 
-Other paths:
-- `examples/*.shift`: the corpus. It doubles as the golden tests and must
-  always parse and be fmt-clean.
-- `docs/decisions/`: ADRs. Add one for any decision that's hard to reverse.
-- `tools/shiftcheck.py`: the original Python syntax checker, superseded once
-  `makeshift check` exists.
+## Commands
 
-## Toolchain
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH   # cargo is not on PATH otherwise
+export CARGO_BUILD_JOBS=4                         # see "Machine" below
 
-- cargo is installed through Homebrew rustup:
-  `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`
-- OCCT on macOS: Homebrew `opencascade` 7.9.3 at `/opt/homebrew/opt/opencascade`.
-  The ADR targets 8.0.x; 7.9 is fine for the macOS spike.
+cargo test --workspace                            # all crates; needs OCCT
+cargo run -p makeshift-cli -- fmt --check examples
+cargo run -p makeshift-cli -- check examples
+cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/spacer.3mf
+cargo run --release -p makeshift-cli -- render examples/04_enclosure.shift --out-dir /tmp -D wall=3mm
+
+cd app && npm install && npm run tauri dev        # desktop app
+npm --prefix app test                             # frontend unit tests
+(cd app/src-tauri && cargo test)                  # app Rust side
+app/scripts/with-xcode.sh npx tauri ios build --target aarch64-sim --ci   # iPad simulator, see app/README.md
+```
+
+## Toolchain gotchas
+
+- **OCCT:** Homebrew `opencascade` 7.9.3 at `/opt/homebrew/opt/opencascade`.
+  Override it with `OCCT_DIR`. ADR 0001 targets OCCT 8.0.x, which is not
+  built yet (it will be needed for iOS).
+- **Xcode 27** is installed, but `xcode-select` points at the Command Line
+  Tools, and changing it needs sudo, which agents don't have. Tauri's iOS
+  tooling drops `DEVELOPER_DIR`, so **wrap every iOS command in
+  `app/scripts/with-xcode.sh`**.
+- **iOS builds:**
+  - Use release builds for the simulator. Debug builds load the Vite dev
+    server and show a blank page without it.
+  - Don't set `CARGO_TARGET_DIR` for iOS builds; the Xcode build phase
+    can't find the library then.
+  - On iOS, app logs go to `tmp/makeshift.log` in the app container,
+    because stderr doesn't reach the simulator console.
+
+## Machine
+
+An 8 GB, fanless M1 MacBook Air. Keep it usable:
+- Always set `CARGO_BUILD_JOBS=4`.
+- Don't run more than one heavy build (or build-heavy agent) at a time.
+- Shut the simulator down when you're done (`xcrun simctl shutdown all`).
+- Treat performance numbers from the simulator, or from a run while another
+  build is going, as not representative.
 
 ## Conventions
 
-- The spec is normative. If code and spec disagree, fix one of them in the
-  same change and say which.
-- The language decisions are fixed (2026-10-10): extension `.shift`, and the
-  formatter reorders labels into signature order.
-- Kernel types never leak past the `Kernel` trait. Every operation returns
-  `Result` plus a history map (spec §8, ADR 0001).
-- Tests: `cargo test --workspace`. The corpus tests run every file in
-  `examples/`.
+- **The spec is normative.** If code and spec disagree, fix one of them in
+  the same change and say which. Keep spec edits minimal and dated where
+  they record a decision.
+- **Kernel types never leak past the `Kernel` trait.** Every operation
+  returns `Result` plus a history map (spec §8, ADR 0001).
+- **OCCT pitfalls** (`docs/research/kernel-spike.md`):
+  - Validate every result with BRepCheck: `IsDone()` doesn't mean valid.
+  - Don't trust `IsDeleted` alone; check the output topology.
+  - Copy history lists immediately.
+  - Keep meshing single-threaded so output stays deterministic.
+- **Determinism:** the same input must give byte-identical output files.
+- **Errors are diagnostics with source spans,** never panics. Unsupported
+  features report `unsupported: <what>` at their line.
+- **Corpus:** `examples/` must stay parseable and fmt-clean. If you change an
+  example's geometry, give the reason in the commit and in `CHANGELOG.md`.
+- Add an entry under **Unreleased** in `CHANGELOG.md` for every
+  user-visible change.
+
+## Fixed decisions
+
+Don't reopen these without the user:
+- extension `.shift`
+- the formatter reorders labels into signature order
+- OCCT is the kernel
+- sketch entity names are usable unqualified unless ambiguous (§6.1)
+- the fastener table (§10.2)
+- the UI stack is Tauri 2 + CodeMirror 6 + three.js
+
+**Ask the user** before deciding any of these:
+- the default font for `text`
+- the counterbore print allowance
+- print-fit variants (§10.2)
+- device signing / the bundle id (`org.makeshift.app` needs renaming)
+- the OCCT LGPL / App Store question
+- anything else in spec §15
+
+## Git workflow
+
+Work on a branch, commit with descriptive messages, and push the branch to
+`origin` (`git@github.com:cedrichaase/makeshift.git`, private). The user
+merges into `main`; don't push to `main`.

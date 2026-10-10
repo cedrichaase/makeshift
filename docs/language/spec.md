@@ -3,7 +3,7 @@
 Status: **draft**. Nothing here is implemented yet. Places marked
 **[open]** are undecided; see §15.
 
-File extension: `.shift` **[open]**. Encoding: UTF-8.
+File extension: `.shift`. Encoding: UTF-8.
 
 ---
 
@@ -729,10 +729,9 @@ Classes of error:
 
 ## 15. Open questions
 
-1. **File extension:** `.shift` vs `.ms` (`.ms` collides with groff) vs
-   `.mks`.
-2. **Label reordering by the formatter.** It's good for diffs, but surprising
-   when hand-editing. The alternative is to keep author order and only lint.
+1. ~~File extension~~ **Decided 2026-10-10:** `.shift`.
+2. ~~Label reordering by the formatter~~ **Decided 2026-10-10:** the
+   formatter reorders labels into signature order (§12.5).
 3. **The `push` direct-modeling feature in v0:** which OCCT operation
    implements it (`BRepOffsetAPI` local offset? `BRepFeat_MakeDPrism`?).
 4. **Printer compensation:** a global `fit` / `xy_compensation` setting,

@@ -41,6 +41,14 @@ yet, so changes are grouped by date until 0.1.0.
     `by:` rewrite and the new geometry, then undoes it with Cmd+Z.
 - **Spec §13:** a row for dragging a blind cut's floor, which edits
   `depth:`.
+- **File → Open… (⌘O), Save (⌘S) and Save As… (⇧⌘S)** in the app, also as
+  toolbar buttons. They use native dialogs (`tauri-plugin-dialog`) and are
+  desktop only.
+  - Save writes back to the opened file, atomically (a temporary file, then
+    a rename).
+  - The file name shows in the toolbar and the window title, with `•` when
+    there are unsaved changes.
+  - There is no "discard unsaved changes?" prompt yet.
 
 ### Changed
 - The IPC and viewport benchmarks get their synthetic torus from a

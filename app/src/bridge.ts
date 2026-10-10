@@ -1,6 +1,7 @@
 // Frontend side of the Tauri IPC bridge.
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { decodeMesh, encodeMesh, type MeshData } from "./mesh";
 
 export const inTauri = isTauri();
@@ -38,6 +39,44 @@ export async function benchMeshJson(triangles: number): Promise<MeshData> {
     meta: r.meta,
     byteLength: 0,
   };
+}
+
+export interface OpenedFile {
+  path: string;
+  name: string;
+  text: string;
+}
+
+/** File → Open…: native picker for `.shift` files. Null if cancelled. Throws a message on failure. */
+export async function openFile(): Promise<OpenedFile | null> {
+  if (!inTauri) return null;
+  return invoke<OpenedFile | null>("open_file");
+}
+
+export interface SavedFile {
+  path: string;
+  name: string;
+}
+
+/**
+ * File → Save (`saveAs` false) or Save As… (true). Save writes to the file
+ * last opened or saved (the Rust side keeps that path); with none yet, or
+ * for Save As, a native dialog asks, suggesting `suggestedName`. Null if
+ * cancelled. Throws a message on failure.
+ */
+export async function saveFile(text: string, saveAs: boolean, suggestedName: string): Promise<SavedFile | null> {
+  if (!inTauri) throw new Error("not running inside Tauri: cannot save");
+  return invoke<SavedFile | null>("save_file", { text, saveAs, suggestedName });
+}
+
+/** The editor now holds text that is not a file (an example): Save must ask where. */
+export async function forgetFile(): Promise<void> {
+  if (inTauri) await invoke("forget_file");
+}
+
+/** Calls `f` with `open`, `save` or `save-as` when that File menu item is chosen. */
+export async function onMenuFile(f: (id: string) => void): Promise<void> {
+  if (inTauri) await listen<string>("menu-file", (e) => f(e.payload));
 }
 
 export function log(msg: string): void {

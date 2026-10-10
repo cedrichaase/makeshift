@@ -1,5 +1,17 @@
 import "./style.css";
-import { appReady, benchConfig, benchMesh, inTauri, log, quit, renderMesh } from "./bridge";
+import {
+  appReady,
+  benchConfig,
+  benchMesh,
+  forgetFile,
+  inTauri,
+  log,
+  onMenuFile,
+  openFile,
+  quit,
+  renderMesh,
+  saveFile,
+} from "./bridge";
 import { gpuInfo, runBench } from "./bench";
 import { createEditor, type ChangeTracker } from "./editor";
 import { attachPointerLog } from "./pointer-log";
@@ -131,19 +143,71 @@ async function main(): Promise<void> {
   };
 
   // --- editor ----------------------------------------------------------------
-  const editor = createEditor($("editor"), EXAMPLES[DEFAULT_EXAMPLE], (_text, fromViewport) => {
+  const editor = createEditor($("editor"), EXAMPLES[DEFAULT_EXAMPLE], (text, fromViewport) => {
     // Typing is debounced; a viewport gesture already finished, so render now.
     schedule(fromViewport);
+    updateTitle(text);
   });
+
+  // --- document: which file the text belongs to, and unsaved changes ------
+  const fileName = $("file-name");
+  // `savedText`: the text as last opened or saved; any other text is unsaved
+  // (so undoing back to it clears the mark).
+  const docState = { name: DEFAULT_EXAMPLE, path: "", savedText: EXAMPLES[DEFAULT_EXAMPLE] };
+  const updateTitle = (text = editor.view.state.doc.toString()) => {
+    const dirty = text !== docState.savedText;
+    fileName.textContent = `${docState.name}${dirty ? " •" : ""}`;
+    fileName.title = docState.path || "not saved to a file";
+    document.title = `${dirty ? "• " : ""}${docState.name} — makeshift`;
+  };
+  const loadDocument = (name: string, path: string, text: string) => {
+    Object.assign(docState, { name, path, savedText: text });
+    exampleSwitched = true;
+    editor.setText(text);
+    updateTitle(text);
+  };
 
   // --- toolbar -----------------------------------------------------------
   const select = $<HTMLSelectElement>("example");
   for (const name of Object.keys(EXAMPLES)) select.add(new Option(name, name));
   select.value = DEFAULT_EXAMPLE;
+  updateTitle();
   select.addEventListener("change", () => {
-    exampleSwitched = true;
-    editor.setText(EXAMPLES[select.value]);
+    void forgetFile();
+    loadDocument(select.value, "", EXAMPLES[select.value]);
   });
+  // File → Open… / Save / Save As… (toolbar or the native File menu).
+  // Loading a file replaces the text like picking an example: one undoable edit.
+  let busy = false;
+  const fileAction = async (what: string) => {
+    if (busy) return;
+    busy = true;
+    try {
+      if (what === "open") {
+        const f = await openFile();
+        if (!f) return;
+        select.selectedIndex = -1;
+        loadDocument(f.name, f.path, f.text);
+        setStatus(`opened ${f.path}`);
+      } else if (what === "save" || what === "save-as") {
+        const text = editor.view.state.doc.toString();
+        const suggested = docState.name.replace(/\.shift$/, "").replace(/[^\w.-]+/g, "_");
+        const f = await saveFile(text, what === "save-as", suggested);
+        if (!f) return;
+        Object.assign(docState, { name: f.name, path: f.path, savedText: text });
+        select.selectedIndex = -1;
+        updateTitle();
+        setStatus(`saved ${f.path}`);
+      }
+    } catch (e) {
+      setStatus(`${what} failed: ${String(e)}`, true);
+    } finally {
+      busy = false;
+    }
+  };
+  $("open").addEventListener("click", () => fileAction("open"));
+  $("save").addEventListener("click", (e) => fileAction(e.shiftKey ? "save-as" : "save"));
+  await onMenuFile(fileAction);
   $("fit").addEventListener("click", () => viewport.fit());
   $("bench").addEventListener("click", async () => {
     setStatus("benchmark running… (see console / terminal)");

@@ -5,11 +5,14 @@
 //!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`).
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
+//! - `open_file`, `save_file`, `forget_file`: File → Open… / Save / Save
+//!   As… (`files.rs`). The File menu's items emit `menu-file`.
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
 //!   measurements can be collected from the terminal without looking at the
 //!   window.
 
 pub mod bench_mesh;
+pub mod files;
 pub mod mesh;
 #[cfg(not(target_os = "ios"))]
 pub mod model;
@@ -145,9 +148,15 @@ fn quit(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     START.get_or_init(Instant::now);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(desktop)]
+    let builder = builder.menu(files::menu).on_menu_event(files::on_menu_event);
+    builder
         .invoke_handler(tauri::generate_handler![
             render,
+            files::open_file,
+            files::save_file,
+            files::forget_file,
             bench_mesh,
             bench_mesh_json,
             log,

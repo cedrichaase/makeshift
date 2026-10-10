@@ -87,3 +87,4 @@ button, select {
 
 /* Brief highlight on text the viewport just rewrote. */
 .cm-viewport-edit { background: rgba(255, 159, 60, 0.35); border-radius: 2px; }
+#file-name { color: var(--muted); max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

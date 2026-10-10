@@ -1,0 +1,4 @@
+.DS_Store
+/target/
+/.claude/worktrees/
+__pycache__/

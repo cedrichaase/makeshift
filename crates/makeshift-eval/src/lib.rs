@@ -18,6 +18,7 @@ pub mod fastener;
 mod features;
 pub mod geom;
 mod members;
+pub mod provenance;
 pub mod render;
 pub mod sketch;
 mod solver;
@@ -26,9 +27,11 @@ pub mod value;
 use std::time::{Duration, Instant};
 
 pub use diag::{Diagnostic, Level};
-pub use eval::{ExportReq, Options};
+pub use eval::{ExportReq, LabelSource, Lit, Options, StepMeta};
+use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;
+use std::collections::HashMap;
 
 /// One evaluated body.
 #[derive(Clone, Debug)]
@@ -39,6 +42,10 @@ pub struct Body {
     pub range: TextRange,
     /// Number of features (timeline steps).
     pub steps: usize,
+    /// The body's steps with their history, for face provenance.
+    pub timeline: Timeline,
+    /// Source facts per step (same indices as `timeline.steps`).
+    pub meta: Vec<StepMeta>,
 }
 
 #[derive(Debug)]
@@ -47,6 +54,8 @@ pub struct Outcome {
     pub exports: Vec<ExportReq>,
     pub warnings: Vec<Diagnostic>,
     pub elapsed: Duration,
+    /// Sketch entity id → name, for printing `.side(r.left)` references.
+    pub entity_names: HashMap<u32, String>,
 }
 
 /// The evaluation failed: syntax errors, or the first evaluation error,
@@ -88,19 +97,21 @@ pub fn evaluate(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Outcome
     let mut warnings = ev.warnings.take();
     match r {
         Ok(()) => Ok(Outcome {
-            bodies: ev
-                .bodies
-                .iter()
+            bodies: std::mem::take(&mut ev.bodies)
+                .into_iter()
                 .map(|b| Body {
-                    name: b.name.clone(),
+                    name: b.name,
                     shape: b.timeline.current(),
                     range: b.range,
                     steps: b.timeline.steps.len(),
+                    timeline: b.timeline,
+                    meta: b.meta,
                 })
                 .collect(),
             exports: ev.exports,
             warnings,
             elapsed: start.elapsed(),
+            entity_names: ev.entity_names,
         }),
         Err(e) => {
             warnings.push(*e);

@@ -1,40 +1,95 @@
 //! makeshift desktop shell (Tauri 2). The frontend lives in `app/src/`.
 //!
 //! Commands:
-//! - `render(source)` → binary mesh payload (see `mesh.rs`). Stubbed by
-//!   `stub.rs` until the evaluator and kernel exist.
-//! - `render_json(source)` → the same mesh as JSON arrays (benchmark only).
+//! - `render(source)` → binary mesh payload (see `mesh.rs`): the source
+//!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`).
+//! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
+//!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
 //!   measurements can be collected from the terminal without looking at the
 //!   window.
 
+pub mod bench_mesh;
 pub mod mesh;
-pub mod stub;
+#[cfg(not(target_os = "ios"))]
+pub mod model;
 
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use tauri::ipc::Response;
 
 static START: OnceLock<Instant> = OnceLock::new();
 
-/// Render the source and return the binary mesh payload.
+/// The newest render request. Evaluation can take a second (06_knob), so
+/// requests queue behind [`EVAL`]; one that is no longer the newest when
+/// its turn comes is skipped instead of evaluated.
+static LATEST: AtomicU64 = AtomicU64::new(0);
+/// One evaluation at a time: they are CPU-bound, and the machine has 8 GB.
+static EVAL: Mutex<()> = Mutex::new(());
+
+/// Evaluate the source and return the binary mesh payload.
 ///
-/// `async` so it runs on Tauri's thread pool instead of the main (UI) thread.
+/// The work runs on a blocking worker thread, never on the main (UI) thread.
 #[tauri::command]
 async fn render(source: String) -> Response {
-    Response::new(render_bytes(&source))
+    let generation = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        if LATEST.load(Ordering::SeqCst) != generation {
+            return stale_bytes();
+        }
+        render_bytes(&source)
+    })
+    .await
+    .unwrap_or_else(|e| failed_bytes(&format!("render worker failed: {e}")));
+    Response::new(bytes)
 }
 
+#[cfg(not(target_os = "ios"))]
 pub fn render_bytes(source: &str) -> Vec<u8> {
-    let (mesh, meta) = stub::render(source);
+    let (mesh, meta) = model::render(source);
     mesh.encode(&meta)
+}
+
+#[cfg(target_os = "ios")]
+pub fn render_bytes(_source: &str) -> Vec<u8> {
+    failed_bytes("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)")
+}
+
+fn stale_bytes() -> Vec<u8> {
+    let meta = mesh::Meta { source_kind: "eval".into(), stale: true, ..Default::default() };
+    mesh::Mesh::default().encode(&meta)
+}
+
+fn failed_bytes(msg: &str) -> Vec<u8> {
+    let meta = mesh::Meta {
+        source_kind: "eval".into(),
+        diagnostics: vec![mesh::DiagInfo {
+            severity: "error".into(),
+            from: 0,
+            to: 0,
+            message: msg.into(),
+            label: None,
+            help: None,
+        }],
+        ..Default::default()
+    };
+    mesh::Mesh::default().encode(&meta)
+}
+
+/// A synthetic mesh of about `triangles` triangles (benchmark).
+#[tauri::command]
+async fn bench_mesh(triangles: usize) -> Response {
+    let (mesh, meta) = bench_mesh::render(triangles);
+    Response::new(mesh.encode(&meta))
 }
 
 /// The same mesh as JSON number arrays, to compare against the binary path.
 #[tauri::command]
-async fn render_json(source: String) -> mesh::MeshJson {
-    let (mesh, meta) = stub::render(&source);
+async fn bench_mesh_json(triangles: usize) -> mesh::MeshJson {
+    let (mesh, meta) = bench_mesh::render(triangles);
     mesh::MeshJson {
         positions: mesh.positions,
         normals: mesh.normals,
@@ -91,7 +146,15 @@ fn quit(app: tauri::AppHandle) {
 pub fn run() {
     START.get_or_init(Instant::now);
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![render, render_json, log, bench_config, app_ready, quit])
+        .invoke_handler(tauri::generate_handler![
+            render,
+            bench_mesh,
+            bench_mesh_json,
+            log,
+            bench_config,
+            app_ready,
+            quit
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

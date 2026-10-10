@@ -20,7 +20,7 @@ Read before changing behaviour:
 | `crates/makeshift-eval` | evaluator: values and units, scopes and macros, sketches and profiles, constraint solver, features, references → `Kernel` calls. Kernel-independent |
 | `crates/makeshift-kernel` | `Kernel` trait, OCCT backend (C++ facade in `cpp/`, bridged with `cxx`), history-based naming (`naming.rs`), mesh and STL/3MF export |
 | `crates/makeshift-cli` | `makeshift` binary: `fmt`, `check`, `render` |
-| `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace. Its renderer is still a **stub** (`stub.rs`) |
+| `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace; it renders with `makeshift-eval` (`model.rs`, macOS only) |
 | `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
 | `docs/research/` | kernel comparison and spike, fasteners, evaluator notes, UI spike |

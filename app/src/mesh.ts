@@ -1,27 +1,67 @@
 // Decoder for the binary mesh payload produced by `src-tauri/src/mesh.rs`.
 // The typed arrays are zero-copy views into the IPC ArrayBuffer.
 
-export interface FaceEdit {
-  /** UTF-16 span of the numeric literal (no unit) in the rendered source. */
+/** A number that moves with a face edit (e.g. a box's `at:`). */
+export interface LinkedEdit {
+  /** UTF-16 span of the literal; `from === to` with `insert` set means "insert here". */
   from: number;
   to: number;
   value_mm: number;
   unit_mm: number;
   /** Change of the value per mm of face travel. */
   scale: number;
+  insert: { prefix: string; suffix: string } | null;
+}
+
+export interface FaceEdit {
+  /** UTF-16 span of the numeric literal (sign included, no unit) in the rendered source. */
+  from: number;
+  to: number;
+  value_mm: number;
+  unit_mm: number;
+  /** Change of the value per mm of face travel (negative when it shrinks). */
+  scale: number;
+  /** Other numbers rewritten in the same edit. */
+  linked: LinkedEdit[];
+}
+
+export interface Span {
+  from: number;
+  to: number;
 }
 
 export interface FaceInfo {
   id: number;
   normal: [number, number, number];
+  /** Generator reference, e.g. `plate.end` (spec §8). */
   name: string;
+  body: string;
+  /** The statement of the feature that generated the face. */
+  feature: Span | null;
   edit: FaceEdit | null;
+  /** Why the face is not draggable. */
+  note: string | null;
+}
+
+export interface Diag {
+  severity: "error" | "warning";
+  /** UTF-16 span in the rendered source. */
+  from: number;
+  to: number;
+  message: string;
+  label: string | null;
+  help: string | null;
 }
 
 export interface MeshMeta {
   source_kind: string;
+  /** False: evaluation failed and the mesh is empty; keep showing the last good one. */
+  ok: boolean;
+  /** Skipped because a newer request was waiting; drop it. */
+  stale: boolean;
   faces: FaceInfo[];
-  diagnostics: string[];
+  diagnostics: Diag[];
+  eval_us: number;
   render_us: number;
 }
 

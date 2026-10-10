@@ -751,6 +751,7 @@ work.
 | Drag a region **out of** a face | `extrude` (join) in the face's body |
 | Drag a region **into** a solid | `cut … depth: <d>`; passing all material snaps to `depth: through` |
 | Drag an `extrude` cap (`.end` / `.start`) | Edit that feature's `by:` |
+| Drag a blind `cut`'s floor (`.end`) | Edit that feature's `depth:` (added 2026-10-11) |
 | Drag a primitive's face | Edit the matching `size:` component, and `at:` so the opposite face stays put |
 | Drag a side face driven by a single sketch dimension | Edit that dimension (`size:`, `d:`, a `line` endpoint), keeping the opposite side fixed |
 | Drag any other face | Append `push <ref> by: <d>`. Repeated drags of the same face edit the same `push` line |

@@ -5,22 +5,31 @@ import { decodeMesh, encodeMesh, type MeshData } from "./mesh";
 
 export const inTauri = isTauri();
 
-/** `render(source)` → decoded mesh. Binary payload (see `src-tauri/src/mesh.rs`). */
+/**
+ * `render(source)` → decoded mesh: the source evaluated by makeshift-eval on
+ * the OCCT kernel. Binary payload (see `src-tauri/src/mesh.rs`). Check
+ * `meta.stale` (superseded, drop it) and `meta.ok` (evaluation failed).
+ */
 export async function renderMesh(source: string): Promise<MeshData> {
   if (!inTauri) return decodeMesh(browserFallback());
   const buf = await invoke<ArrayBuffer>("render", { source });
   return decodeMesh(buf);
 }
 
-/** The JSON variant, only for the IPC benchmark. */
-export async function renderMeshJson(source: string): Promise<MeshData> {
+/** A synthetic torus of about `triangles` triangles (IPC / viewport benchmark). */
+export async function benchMesh(triangles: number): Promise<MeshData> {
+  return decodeMesh(await invoke<ArrayBuffer>("bench_mesh", { triangles }));
+}
+
+/** The JSON variant of `benchMesh`, only for the IPC benchmark. */
+export async function benchMeshJson(triangles: number): Promise<MeshData> {
   const r = await invoke<{
     positions: number[];
     normals: number[];
     indices: number[];
     face_ids: number[];
     meta: MeshData["meta"];
-  }>("render_json", { source });
+  }>("bench_mesh_json", { triangles });
   return {
     positions: new Float32Array(r.positions),
     normals: new Float32Array(r.normals),
@@ -78,8 +87,19 @@ function browserFallback(): ArrayBuffer {
     faceIds: new Uint32Array(fid),
     meta: {
       source_kind: "browser-fallback",
-      faces: quads.map(([n], id) => ({ id, normal: n as [number, number, number], name: `cube.face${id}`, edit: null })),
-      diagnostics: ["not running inside Tauri: showing a fixed cube"],
+      ok: true,
+      stale: false,
+      faces: quads.map(([n], id) => ({
+        id,
+        normal: n as [number, number, number],
+        name: `cube.face${id}`,
+        body: "cube",
+        feature: null,
+        edit: null,
+        note: "not running inside Tauri: no evaluator",
+      })),
+      diagnostics: [],
+      eval_us: 0,
       render_us: 0,
     },
   });

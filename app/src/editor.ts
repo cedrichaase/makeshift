@@ -7,6 +7,7 @@ import { ChangeSet, EditorState, StateEffect, StateField, type Extension } from 
 import {
   Decoration,
   EditorView,
+  WidgetType,
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -14,8 +15,8 @@ import {
   lineNumbers,
   type DecorationSet,
 } from "@codemirror/view";
-import type { FaceEdit } from "./mesh";
-import { formatLiteral, parseLiteral } from "./numbers";
+import type { Diag, FaceEdit, Span } from "./mesh";
+import { formatLiteral, linkedValue, parseLiteral } from "./numbers";
 import { shiftHighlight, shiftLanguage } from "./shift-lang";
 
 /**
@@ -30,45 +31,117 @@ export class ChangeTracker {
   }
 }
 
+export interface TextChange {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+const STALE = "the source changed under this face; try again after it re-renders";
+
 /**
- * Work out the text change for a push/pull: map the literal's span from the
- * rendered revision onto `state` and format the new value. Returns `null`
- * when nothing changes, or an error message when the span is stale (the user
- * edited inside the literal since the render). Pure, for testing.
+ * Work out the text changes for a push/pull: map the driving literal's span
+ * (and those of any linked numbers, such as a box's `at:`) from the rendered
+ * revision onto `state` and format the new values. Returns `null` when
+ * nothing changes, or an error message when a span is stale (the user edited
+ * inside a literal since the render). Pure, for testing.
  */
 export function planFaceEdit(
   state: EditorState,
   edit: FaceEdit,
   valueMm: number,
   sinceRender: ChangeSet,
-): { from: number; to: number; insert: string } | string | null {
-  if (sinceRender.touchesRange(edit.from, edit.to)) {
-    return "the source changed under this face; try again after it re-renders";
+): TextChange[] | string | null {
+  const literal = (from0: number, to0: number, unitMm: number, v: number): TextChange | string | null => {
+    if (sinceRender.touchesRange(from0, to0)) return STALE;
+    const from = sinceRender.mapPos(from0, 1);
+    const to = sinceRender.mapPos(to0, -1);
+    const current = state.sliceDoc(from, to);
+    if (to <= from || parseLiteral(current) === null) return STALE;
+    const insert = formatLiteral(v, unitMm);
+    return insert === current ? null : { from, to, insert };
+  };
+  const changes: TextChange[] = [];
+  const main = literal(edit.from, edit.to, edit.unit_mm, valueMm);
+  if (typeof main === "string") return main;
+  if (!main) return null;
+  changes.push(main);
+  for (const link of edit.linked) {
+    const v = linkedValue(edit, link, valueMm);
+    if (link.insert) {
+      // The label is not written yet: insert it (all-zero vector but for the moved part).
+      if (v === link.value_mm) continue;
+      const at = sinceRender.mapPos(link.from, -1);
+      changes.push({ from: at, to: at, insert: link.insert.prefix + formatLiteral(v, link.unit_mm) + link.insert.suffix });
+      continue;
+    }
+    const c = literal(link.from, link.to, link.unit_mm, v);
+    if (typeof c === "string") return c;
+    if (c) changes.push(c);
   }
-  const from = sinceRender.mapPos(edit.from, 1);
-  const to = sinceRender.mapPos(edit.to, -1);
-  const current = state.sliceDoc(from, to);
-  if (to <= from || parseLiteral(current) === null) {
-    return "the source changed under this face; try again after it re-renders";
-  }
-  const insert = formatLiteral(valueMm, edit.unit_mm);
-  return insert === current ? null : { from, to, insert };
+  return changes;
 }
 
-const flashEffect =StateEffect.define<{ from: number; to: number } | null>();
-const flashField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(deco, tr) {
-    deco = deco.map(tr.changes);
-    for (const e of tr.effects) {
-      if (e.is(flashEffect)) {
-        deco = e.value ? Decoration.set([Decoration.mark({ class: "cm-viewport-edit" }).range(e.value.from, e.value.to)]) : Decoration.none;
-      }
+/** A source span from the rendered revision, mapped onto the live document (null if deleted). */
+export function mapSpan(span: { from: number; to: number }, sinceRender: ChangeSet): { from: number; to: number } | null {
+  const from = sinceRender.mapPos(span.from, 1);
+  const to = Math.max(from, sinceRender.mapPos(span.to, -1));
+  return to < from ? null : { from, to };
+}
+
+/** A decoration field whose content is replaced by one effect and mapped through edits. */
+function decoField() {
+  const set = StateEffect.define<DecorationSet>();
+  const field = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      deco = deco.map(tr.changes);
+      for (const e of tr.effects) if (e.is(set)) deco = e.value;
+      return deco;
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+  return { set, field };
+}
+
+const flash = decoField();
+const featureMark = decoField();
+const diagMarks = decoField();
+
+/** The diagnostic's message after the end of its line (spec §13: errors located in the text). */
+class DiagWidget extends WidgetType {
+  constructor(readonly d: Diag) {
+    super();
+  }
+  eq(o: DiagWidget): boolean {
+    return o.d.message === this.d.message && o.d.severity === this.d.severity;
+  }
+  toDOM(): HTMLElement {
+    const el = document.createElement("span");
+    el.className = `cm-diag-message cm-diag-${this.d.severity}`;
+    el.textContent = this.d.label ? `${this.d.message} (${this.d.label})` : this.d.message;
+    if (this.d.help) el.title = `help: ${this.d.help}`;
+    return el;
+  }
+}
+
+/** Decorations for diagnostics already mapped onto `state`'s document. Pure, for testing. */
+export function diagnosticDecorations(state: EditorState, diags: Diag[]): DecorationSet {
+  const ranges = [];
+  const len = state.doc.length;
+  for (const d of diags) {
+    const from = Math.min(d.from, len);
+    const to = Math.min(Math.max(d.to, from), len);
+    const title = d.help ? `${d.message}\nhelp: ${d.help}` : d.message;
+    if (to > from) {
+      ranges.push(Decoration.mark({ class: `cm-diag cm-diag-${d.severity}`, attributes: { title } }).range(from, to));
     }
-    return deco;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
+    const line = state.doc.lineAt(from);
+    ranges.push(Decoration.line({ class: `cm-diag-line-${d.severity}` }).range(line.from));
+    ranges.push(Decoration.widget({ widget: new DiagWidget(d), side: 1 }).range(line.to));
+  }
+  return Decoration.set(ranges, true);
+}
 
 export interface ShiftEditor {
   view: EditorView;
@@ -81,6 +154,10 @@ export interface ShiftEditor {
    * if the span is stale.
    */
   applyFaceEdit(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
+  /** Show diagnostics from the rendered revision (`tracker`) in the text. */
+  setDiagnostics(diags: Diag[], tracker: ChangeTracker): void;
+  /** Highlight a feature's statement (a selected face's source), or clear it. */
+  highlightFeature(span: Span | null, tracker: ChangeTracker | null): void;
   setText(text: string): void;
 }
 
@@ -98,7 +175,9 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
     EditorState.tabSize.of(2),
     shiftLanguage,
     shiftHighlight,
-    flashField,
+    flash.field,
+    featureMark.field,
+    diagMarks.field,
     // Code, not prose: no iOS autocorrect, auto-capitalisation or smart quotes.
     EditorView.contentAttributes.of({
       autocorrect: "off",
@@ -120,6 +199,14 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
         ".cm-activeLine": { backgroundColor: "#1f232b" },
         ".cm-activeLineGutter": { backgroundColor: "#1f232b" },
         "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "#2f3a4f !important" },
+        ".cm-feature": { backgroundColor: "rgba(77, 163, 255, 0.18)", borderRadius: "2px" },
+        ".cm-diag-error": { textDecoration: "underline wavy #ff6b6b", textUnderlineOffset: "3px" },
+        ".cm-diag-warning": { textDecoration: "underline wavy #e5c07b", textUnderlineOffset: "3px" },
+        ".cm-diag-line-error": { backgroundColor: "rgba(255, 107, 107, 0.08)" },
+        ".cm-diag-line-warning": { backgroundColor: "rgba(229, 192, 123, 0.06)" },
+        ".cm-diag-message": { marginLeft: "1.5em", fontStyle: "italic", textDecoration: "none" },
+        ".cm-diag-message.cm-diag-error": { color: "#ff8080", textDecoration: "none" },
+        ".cm-diag-message.cm-diag-warning": { color: "#e5c07b", textDecoration: "none" },
       },
       { dark: true },
     ),
@@ -141,16 +228,43 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
       const plan = planFaceEdit(view.state, edit, valueMm, tracker.changes);
       if (typeof plan === "string") return plan;
       if (!plan) return null;
-      const { from, to, insert } = plan;
+      const changes = view.state.changes(plan);
+      const marks = plan.map((c) =>
+        Decoration.mark({ class: "cm-viewport-edit" }).range(changes.mapPos(c.from, -1), changes.mapPos(c.to, 1)),
+      );
       view.dispatch({
-        changes: { from, to, insert },
+        // One transaction: one undo step, however many numbers it rewrites.
+        changes,
         // `input.viewport` keeps it a normal, undoable text edit while still
         // letting listeners tell GUI edits from typing.
         userEvent: "input.viewport",
-        effects: [flashEffect.of({ from, to: from + insert.length }), EditorView.scrollIntoView(from, { y: "nearest" })],
+        effects: [
+          flash.set.of(Decoration.set(marks, true)),
+          EditorView.scrollIntoView(changes.mapPos(plan[0].from), { y: "nearest" }),
+        ],
       });
-      setTimeout(() => view.dispatch({ effects: flashEffect.of(null) }), 900);
+      setTimeout(() => view.dispatch({ effects: flash.set.of(Decoration.none) }), 900);
       return null;
+    },
+    setDiagnostics(diags, tracker) {
+      const mapped = diags.flatMap((d) => {
+        const s = mapSpan(d, tracker.changes);
+        return s ? [{ ...d, ...s }] : [];
+      });
+      view.dispatch({ effects: diagMarks.set.of(diagnosticDecorations(view.state, mapped)) });
+    },
+    highlightFeature(span, tracker) {
+      const s = span && tracker ? mapSpan(span, tracker.changes) : null;
+      if (!s || s.to <= s.from) {
+        view.dispatch({ effects: featureMark.set.of(Decoration.none) });
+        return;
+      }
+      view.dispatch({
+        effects: [
+          featureMark.set.of(Decoration.set([Decoration.mark({ class: "cm-feature" }).range(s.from, s.to)])),
+          EditorView.scrollIntoView(s.from, { y: "nearest" }),
+        ],
+      });
     },
     setText(text) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });

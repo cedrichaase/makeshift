@@ -110,6 +110,33 @@ The trait got new operations, all returning `OpResult` with history:
 - The naming resolver's geometric guard (surface type or normal changed) is
   reported as a warning. It never fired on the corpus.
 
+### Face provenance for the app (added 2026-10-11)
+
+The app needs the reverse of reference resolution: given face N of the final
+shape, which feature and generator name made it. `Timeline::face_origins`
+(naming.rs) answers it for all faces in one forward pass. It starts from
+each step's `named` faces and carries the labels through every later step's
+`body_history` (`descendants()`). That is the same mapping `resolve_keys`
+does, so a face is labelled `plate.end` exactly when `plate.end` resolves
+to it. `tests/provenance.rs` checks that equivalence for every name in the
+corpus. Because a feature's kernel ops are composed into one step, a face
+generated midway through a multi-op feature is labelled with the feature,
+not with the op.
+
+`makeshift_eval::provenance` turns the labels into what the GUI shows and
+writes (§13):
+- The reference text. The binding name is recorded in `StepMeta.name` on
+  first `bind`, and entity names for `.side(r.left)` in
+  `Outcome.entity_names`.
+- The feature's statement span.
+- A `Driver`: the literal spans to rewrite (`StepMeta.labels` keeps each
+  label's `Lit`) and how fast each changes per mm of face travel.
+
+A face has no driver in these cases:
+- it descends from two features (for example after a fuse)
+- its feature ran more than once (a loop or a repeated macro)
+- the number is not a literal in the feature itself
+
 ## Edits to examples
 
 1. **06_knob:** `chamfer edge(k.bottom, k.side) d: 0.4` →

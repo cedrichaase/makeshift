@@ -6,6 +6,47 @@ yet, so changes are grouped by date until 0.1.0.
 
 ## [Unreleased]
 
+### Added
+- **The app renders with the real evaluator** (macOS). `render` runs
+  `makeshift-eval` on OCCT instead of the stub. All bodies are shown in
+  model space, and the example picker loads the corpus.
+  - Evaluation runs on a worker thread, one at a time, 150 ms after the last
+    keystroke. A request that is no longer the newest when its turn comes
+    is skipped, so the knob's 1 s evaluation doesn't pile up while you type.
+  - **Face table:** every face carries its generator reference
+    (`plate.end`, `l.side(foot.top)`, `extrude@12.end` when unbound), the
+    span of the feature that made it, and its push/pull edit when a single
+    literal drives it. It comes from `makeshift_eval::provenance` on top of
+    the new `Timeline::face_origins`, which is the inverse of reference
+    resolution (tested on the whole corpus).
+  - **Push/pull (spec §13):**
+    - An extrude's `.end` / `.start` edits `by:`. Negative and symmetric
+      extrudes and `cm` / `in` literals are handled.
+    - A blind cut's floor edits `depth:`.
+    - A box face edits its `size:` component, plus `at:` so the opposite
+      face stays put. If `at:` is missing, the edit inserts it.
+    - A cylinder's `top` / `bottom` / `side` and a sphere's surface edit
+      `h:` / `d:` / `r:`.
+    - Each drag is one undoable transaction.
+    - Faces driven by an expression or a name, faces made by a feature that
+      runs more than once (in a loop or a repeated macro), and every other
+      face kind are not draggable. Hovering one says why. No `push` is
+      written.
+  - **Selection:** clicking a face highlights its feature's statement in the
+    editor.
+  - **Errors:** the last good model stays, dimmed. Diagnostics are
+    underlined in the editor, with the message at the end of the line, and
+    warnings show too.
+  - `MAKESHIFT_BENCH=selftest` drags the extrude demo's cap, checks the
+    `by:` rewrite and the new geometry, then undoes it with Cmd+Z.
+- **Spec §13:** a row for dragging a blind cut's floor, which edits
+  `depth:`.
+
+### Changed
+- The IPC and viewport benchmarks get their synthetic torus from a
+  `bench_mesh` command. The `# stub:` directives are gone along with the
+  stub.
+
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - `text`: no default font has been chosen (spec §15.7). This blocks
@@ -14,8 +55,12 @@ yet, so changes are grouped by date until 0.1.0.
     `sketch.only` / `region_near`, `symmetric()` constraints, `draft:` on
     `cut`, STEP export.
 - **Missing behaviour:**
-  - The app's renderer is still a stub. It isn't connected to
-    `makeshift-eval` yet.
+  - The app evaluates on macOS only. iPadOS needs the OCCT 8 build, so
+    `render` reports that there.
+  - Push/pull follows only literals written in the feature itself. A
+    `param`'s default isn't followed (`by: wall`), so most corpus faces
+    aren't draggable yet: in 04_enclosure only the lid's lip cap is.
+  - Dragging a sketch-dimension side face, and `push` for every other face.
   - The warning when a reference's face count changes between evaluations
     (§8.1) needs an editor session that persists state.
   - Mirrored copies have no generator names.

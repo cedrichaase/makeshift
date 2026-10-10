@@ -1,4 +1,4 @@
-# makeshift app (UI spike)
+# makeshift app
 
 Tauri 2 shell with a CodeMirror 6 editor (left) and a three.js viewport
 (right). The text is the source of truth: edits are debounced (150 ms),
@@ -6,11 +6,16 @@ sent to the Rust side's `render` command, and the returned mesh replaces the
 one in the viewport. Dragging an editable face in the viewport rewrites a
 number in the text.
 
-The renderer is a **stub** (`src-tauri/src/stub.rs`) until the evaluator and
-kernel exist. It understands `box size: (x, y, z)`, `extrude … by: n` and the
-directives `# stub: stl <name>` (loads `target/kernel/spike/<name>.stl`)
-and `# stub: dense <triangles>` (a test torus). See
-[`docs/research/ui-spike.md`](../docs/research/ui-spike.md) for the findings.
+`render` (`src-tauri/src/model.rs`) runs `makeshift-eval` on the OCCT kernel
+on a worker thread, one evaluation at a time. A request that is no longer the
+newest when its turn comes is skipped (`meta.stale`), so a slow part (06_knob,
+about 1 s) never queues up a backlog while you type. The payload carries a
+face table: each B-rep face's generator reference (`plate.end`), the span of
+the feature that made it, and, when a single literal drives it, the push/pull
+edit (`makeshift_eval::provenance`, spec §13). macOS only for now: on iOS the
+kernel is not built yet, and `render` returns a diagnostic saying so. See
+[`docs/research/ui-spike.md`](../docs/research/ui-spike.md) for the spike's
+findings.
 
 ## Run
 
@@ -37,13 +42,28 @@ Other scripts:
 ```sh
 npm run build            # typecheck + Vite build into dist/
 npm test                 # frontend unit tests (vitest)
-(cd src-tauri && cargo test)   # Rust: stub renderer, payload encoding
+(cd src-tauri && cargo test)   # Rust: face table, renderer, payload encoding (needs OCCT)
 npm run dev              # frontend only, in a browser (fixed fallback cube, no IPC)
 ```
 
 ## Using it
 
-- Pick an example from the toolbar. *Box* and *Extrude* have editable faces.
+- Pick an example from the toolbar: two push/pull demos, then the corpus in
+  `examples/`.
+- Hovering a face shows its reference in the status bar, and either "drag to
+  edit" or why it is not draggable yet. Clicking a face highlights the
+  feature that made it in the editor.
+- Draggable faces (spec §13): an extrude's `.end` / `.start` edits `by:`, a
+  blind cut's floor edits `depth:`, a box face edits its `size:` component
+  and `at:` (inserting `at:` if missing) so the opposite face stays put, a
+  cylinder's `top` / `bottom` / `side` and a sphere edit `h:` / `d:` / `r:`.
+  The number must be written as a literal right there (`by: 12mm`, not
+  `by: h` or `by: 2 * h`), and the feature must run once (not in a loop or a
+  macro called several times). A non-symmetric extrude's `.start` sits on
+  its sketch plane, so dragging it makes the extrude thicker at the `.end`.
+  Other faces would need `push`, which is not implemented.
+- On an evaluation error the last good model stays, dimmed, and the error is
+  underlined in the editor with its message at the end of the line.
 - Viewport input (Pointer Events throughout):
   - mouse: left-drag = orbit, or push/pull when it starts on an editable
     face; right/middle-drag or shift+drag = pan; wheel = zoom to cursor;
@@ -118,7 +138,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   also appends to `tmp/makeshift.log` in the app container.
 - Bench modes (`SIMCTL_CHILD_MAKESHIFT_BENCH=…`, or `MAKESHIFT_BENCH` on
   desktop): `1` (full), `lite` (no 1M mesh), `webgl`, `idle`, `100k` (orbit),
-  `selftest` (synthetic push/pull drag), and `layout` (touch, scroll and
-  keyboard checks).
+  `selftest` (drags the extrude demo's cap 7 mm up, checks the `by:` rewrite
+  and the new geometry, then Cmd+Z), and `layout` (touch, scroll and
+  keyboard checks). The IPC and viewport benchmarks use a synthetic torus
+  from the `bench_mesh` command, not the evaluator.
 - Real devices need a signing team (`bundle.iOS.developmentTeam` or
   `APPLE_DEVELOPMENT_TEAM`). See the research note.

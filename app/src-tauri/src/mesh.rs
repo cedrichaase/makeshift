@@ -5,6 +5,9 @@
 //! arrays without parsing. The small, structured part (the face table with
 //! source spans, diagnostics, timings) rides along as a JSON trailer.
 //!
+//! All source offsets in the trailer are **UTF-16 code units** (what
+//! CodeMirror uses) into the exact source string that was rendered.
+//!
 //! Layout (all sections 4-byte aligned, little-endian):
 //!
 //! ```text
@@ -41,24 +44,36 @@ pub struct Mesh {
     pub faces: Vec<FaceInfo>,
 }
 
-/// One pickable face. In the real pipeline this comes from the kernel's
-/// history map (spec §8): face → the feature and label that made it.
-#[derive(Debug, Clone, Serialize)]
+/// One pickable B-rep face, from the kernel's history (spec §8): the
+/// feature and generator name that made it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FaceInfo {
     pub id: u32,
     /// Outward normal (unit), used for push/pull.
     pub normal: [f32; 3],
-    /// Human-readable reference, e.g. `b.top` (spec §8).
+    /// The generator reference, e.g. `plate.end`, `b.top` (spec §8), or
+    /// `face<i>` if no feature named it.
     pub name: String,
-    /// What a push/pull of this face rewrites, if anything.
+    /// The body the face belongs to.
+    pub body: String,
+    /// Span of the statement of the feature that generated the face.
+    pub feature: Option<Span>,
+    /// What a push/pull of this face rewrites, if anything (spec §13).
     pub edit: Option<FaceEdit>,
+    /// Why the face is not draggable, when it is not.
+    pub note: Option<String>,
 }
 
-/// A push/pull target in the source. Offsets are **UTF-16 code units**
-/// (what CodeMirror uses), into the exact source string that was rendered.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct Span {
+    pub from: u32,
+    pub to: u32,
+}
+
+/// A push/pull target in the source: the literal that drives the face.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FaceEdit {
-    /// Span of the numeric literal (without its unit suffix).
+    /// Span of the numeric literal (sign included, unit suffix excluded).
     pub from: u32,
     pub to: u32,
     /// The literal's value converted to mm.
@@ -66,17 +81,62 @@ pub struct FaceEdit {
     /// mm per unit of the literal (`mm` → 1, `cm` → 10, `in` → 25.4).
     pub unit_mm: f64,
     /// How much the value changes per mm of face travel (1 for a cap, 2 for
-    /// a symmetric dimension).
+    /// a symmetric dimension, negative when the value shrinks).
     pub scale: f64,
+    /// Other numbers that change with it in the same edit, e.g. a box's
+    /// `at:` so the opposite face stays put.
+    pub linked: Vec<LinkedEdit>,
+}
+
+/// A number that moves with a [`FaceEdit`]: new value = `value_mm +
+/// travel * scale`, with `travel` the face travel the main literal implies.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LinkedEdit {
+    /// The literal's span; `from == to` with `insert` set means "insert
+    /// `prefix value suffix` here" (the label is not written yet).
+    pub from: u32,
+    pub to: u32,
+    pub value_mm: f64,
+    pub unit_mm: f64,
+    pub scale: f64,
+    pub insert: Option<Insert>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Insert {
+    pub prefix: String,
+    pub suffix: String,
+}
+
+/// A diagnostic located in the rendered source (spec §14).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DiagInfo {
+    /// `error` or `warning`.
+    pub severity: String,
+    pub from: u32,
+    pub to: u32,
+    pub message: String,
+    pub label: Option<String>,
+    pub help: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Meta {
-    /// Which stub path produced the mesh (`box`, `extrude`, `stl:…`, `dense`).
+    /// What produced the mesh: `eval`, or `bench` for the synthetic
+    /// benchmark meshes.
     pub source_kind: String,
+    /// The evaluation succeeded. When false the mesh is empty and the
+    /// viewport keeps the last good one (spec §13).
+    pub ok: bool,
+    /// A newer render request arrived before this one started, so it was
+    /// skipped. The frontend drops it.
+    pub stale: bool,
     pub faces: Vec<FaceInfo>,
-    pub diagnostics: Vec<String>,
-    /// Time spent producing the mesh, in microseconds.
+    pub diagnostics: Vec<DiagInfo>,
+    /// Time spent evaluating (parse, features, kernel ops), microseconds.
+    pub eval_us: u64,
+    /// Total time for the request (evaluation, meshing, face table),
+    /// microseconds.
     pub render_us: u64,
 }
 
@@ -160,7 +220,7 @@ mod tests {
     fn encode_layout() {
         let mut m = Mesh::default();
         m.push_flat_triangle([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [0.0, 0.0, 1.0], 0);
-        let meta = Meta { source_kind: "t".into(), ..Default::default() };
+        let meta = Meta { source_kind: "t".into(), ok: true, ..Default::default() };
         let bytes = m.encode(&meta);
         assert_eq!(&bytes[0..4], MAGIC);
         assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 3);

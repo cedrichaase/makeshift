@@ -1,9 +1,9 @@
 import "./style.css";
-import { appReady, benchConfig, inTauri, log, quit, renderMesh } from "./bridge";
+import { appReady, benchConfig, benchMesh, inTauri, log, quit, renderMesh } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
 import { createEditor, type ChangeTracker } from "./editor";
 import { attachPointerLog } from "./pointer-log";
-import { DEFAULT_EXAMPLE, EXAMPLES } from "./examples";
+import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO } from "./examples";
 import type { MeshData } from "./mesh";
 import { Viewport } from "./viewport";
 import { Vector3 } from "three/webgpu";
@@ -32,7 +32,13 @@ async function main(): Promise<void> {
       return err === null;
     },
     hoverChanged(face) {
-      $("status-face").textContent = face ? `${face.name}${face.edit ? " (drag to edit)" : ""}` : "";
+      $("status-face").textContent = face
+        ? `${face.name}${face.edit ? " · drag to edit" : face.note ? ` · ${face.note}` : ""}`
+        : "";
+    },
+    selectionChanged(face) {
+      // Clicking a face shows the feature that made it (spec §13).
+      editor.highlightFeature(face?.feature ?? null, current?.tracker ?? null);
     },
     pointerInfo(text) {
       $("status-pointer").textContent = text;
@@ -52,6 +58,8 @@ async function main(): Promise<void> {
   let seq = 0;
   let applied = 0;
   let firstMesh = true;
+  // Frame the next good mesh (a new example was picked).
+  let exampleSwitched = false;
 
   const doRender = async () => {
     const mine = ++seq;
@@ -61,24 +69,42 @@ async function main(): Promise<void> {
     try {
       const data = await renderMesh(source);
       const ms = performance.now() - t0;
-      if (mine < applied) {
-        editor.untrack(tracker); // a newer render already landed
+      if (mine < applied || data.meta.stale) {
+        // A newer render already landed, or the backend skipped this one
+        // because a newer request was queued behind it.
+        editor.untrack(tracker);
         return;
       }
       applied = mine;
-      const kindChanged = current?.data.meta.source_kind !== data.meta.source_kind;
+      const meta = data.meta;
+      // Diagnostics refer to the source as rendered; map them onto the live text.
+      editor.setDiagnostics(meta.diagnostics, tracker);
+      const errors = meta.diagnostics.filter((d) => d.severity === "error");
+      if (!meta.ok) {
+        // Errors do not blank the viewport (spec §13): keep the last good
+        // mesh, dimmed. Its spans stay mapped through its own tracker.
+        editor.untrack(tracker);
+        viewport.setDimmed(true);
+        const first = errors[0];
+        const line = first ? editor.view.state.doc.lineAt(Math.min(first.from, editor.view.state.doc.length)).number : 0;
+        setStatus(first ? `line ${line}: ${first.message}` : "evaluation failed", true);
+        return;
+      }
+      const fit = firstMesh || exampleSwitched;
+      exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
       current = { data, tracker };
-      viewport.setMesh(data, { fit: kindChanged });
+      viewport.setMesh(data, { fit });
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
+      const warnings = meta.diagnostics.length;
       setStatus(
-        `${data.meta.source_kind} · ${tris.toLocaleString()} tris · ${(data.byteLength / 1024).toFixed(0)} KB · ` +
-          `render ${ms.toFixed(1)} ms (Rust ${(data.meta.render_us / 1000).toFixed(1)} ms)` +
-          (data.meta.diagnostics.length ? ` · ${data.meta.diagnostics.join("; ")}` : ""),
-        data.meta.diagnostics.length > 0,
+        `${tris.toLocaleString()} tris · eval ${(meta.eval_us / 1000).toFixed(0)} ms · ` +
+          `total ${ms.toFixed(0)} ms` +
+          (warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}: ${meta.diagnostics[0].message}` : ""),
+        false,
       );
-      $("status-mesh").textContent = `${data.meta.faces.length} faces`;
+      $("status-mesh").textContent = `${meta.faces.length} faces`;
       if (firstMesh) {
         firstMesh = false;
         // two frames: the one that draws the mesh, then measure
@@ -113,7 +139,11 @@ async function main(): Promise<void> {
   // --- toolbar -----------------------------------------------------------
   const select = $<HTMLSelectElement>("example");
   for (const name of Object.keys(EXAMPLES)) select.add(new Option(name, name));
-  select.addEventListener("change", () => editor.setText(EXAMPLES[select.value]));
+  select.value = DEFAULT_EXAMPLE;
+  select.addEventListener("change", () => {
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[select.value]);
+  });
   $("fit").addEventListener("click", () => viewport.fit());
   $("bench").addEventListener("click", async () => {
     setStatus("benchmark running… (see console / terminal)");
@@ -171,10 +201,17 @@ async function main(): Promise<void> {
     await quit();
   } else if (bench === "selftest") {
     // End-to-end check of the bidirectional plumbing without a human:
-    // synthetic pointer drag on the box's top face -> text edit -> re-render.
-    const before = editor.view.state.doc.toString();
-    const top = current?.data.meta.faces.find((f) => f.name === "b.top");
+    // synthetic pointer drag on the extrude cap -> `by:` rewritten ->
+    // re-evaluated; then Cmd+Z restores the text and the geometry.
+    const settle = async (pred: () => boolean) => {
+      for (let i = 0; i < 100 && !pred(); i++) await new Promise((r) => setTimeout(r, 50));
+    };
     const zmax = (m: MeshData) => m.positions.reduce((a, v, i) => (i % 3 === 2 ? Math.max(a, v) : a), -Infinity);
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[EXTRUDE_DEMO]);
+    await settle(() => !!current?.data.meta.faces.some((f) => f.name === "l.end"));
+    const before = editor.view.state.doc.toString();
+    const top = current?.data.meta.faces.find((f) => f.name === "l.end");
     const height = current ? zmax(current.data) : NaN;
     const start = viewport.toClient(new Vector3(0, 0, height));
     const end = viewport.toClient(new Vector3(0, 0, height + 7));
@@ -194,20 +231,29 @@ async function main(): Promise<void> {
     ev("pointerdown", start.x, start.y);
     for (let i = 1; i <= 10; i++) ev("pointermove", start.x + ((end.x - start.x) * i) / 10, start.y + ((end.y - start.y) * i) / 10);
     ev("pointerup", end.x, end.y);
-    await new Promise((r) => setTimeout(r, 600));
+    await settle(() => !!current && zmax(current.data) !== height);
     const after = editor.view.state.doc.toString();
     const bl = before.split("\n");
     const changed = after.split("\n").find((l, i) => l !== bl[i]) ?? "(no change)";
+    const heightAfter = current ? zmax(current.data) : NaN;
+    // Cmd+Z (Ctrl+Z elsewhere) through CodeMirror's own keymap.
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    editor.view.focus();
+    editor.view.contentDOM.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", code: "KeyZ", keyCode: 90, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }),
+    );
+    await settle(() => !!current && zmax(current.data) === height);
+    const undone = editor.view.state.doc.toString() === before;
     log(
-      `SELFTEST face=${top?.name} height_before=${height} edited_line="${changed.trim()}" ` +
-        `height_after=${current ? zmax(current.data) : NaN}`,
+      `SELFTEST face=${top?.name} draggable=${!!top?.edit} height_before=${height} edited_line="${changed.trim()}" ` +
+        `height_after=${heightAfter} undo_restored_text=${undone} height_after_undo=${current ? zmax(current.data) : NaN}`,
     );
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the
-    // default box, or keep orbiting a 100k-triangle mesh.
+    // default example, or keep orbiting a 100k-triangle mesh.
     if (bench === "100k") {
-      editor.setText(EXAMPLES["Dense torus, 100k triangles"]);
+      viewport.setMesh(await benchMesh(100_000), { fit: true });
       await new Promise((r) => setTimeout(r, 500));
       const iv = await viewport.runContinuous(8000, () => {
         viewport.rig.azimuth += 0.01;

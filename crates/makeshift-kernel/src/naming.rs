@@ -136,7 +136,7 @@ pub struct Resolved {
     pub suspicious: Vec<FaceIdx>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Timeline {
     pub steps: Vec<Step>,
 }
@@ -328,6 +328,52 @@ impl Timeline {
             trace,
             suspicious: suspicious.into_iter().collect(),
         })
+    }
+}
+
+/// Where one face of a timeline's final shape came from: a step and the
+/// name it generated the face's ancestor under.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Origin {
+    pub step: usize,
+    pub key: String,
+}
+
+impl Timeline {
+    /// The inverse of [`Timeline::resolve_keys`] for the final shape: for
+    /// every face of [`Timeline::current`], each (step, generated name)
+    /// whose resolution at the last step contains that face. Sorted by
+    /// step. A face no step named (e.g. a fillet's neighbour that was
+    /// rebuilt without history) has none.
+    ///
+    /// One forward pass over the step histories, so it costs about as much
+    /// as a single resolution, not one per name.
+    pub fn face_origins(&self, k: &dyn Kernel) -> Result<Vec<Vec<Origin>>, KernelError> {
+        let mut cur: Vec<BTreeSet<Origin>> = Vec::new();
+        for (i, s) in self.steps.iter().enumerate() {
+            let n = k.faces(s.shape)?.len();
+            let mut next = vec![BTreeSet::new(); n];
+            if let Some(h) = &s.body_history {
+                for (f, set) in cur.iter().enumerate() {
+                    if set.is_empty() {
+                        continue;
+                    }
+                    for &d in h.faces[f].descendants() {
+                        next[d as usize].extend(set.iter().cloned());
+                    }
+                }
+            }
+            for (key, faces, _) in &s.named {
+                for &f in faces {
+                    next[f as usize].insert(Origin {
+                        step: i,
+                        key: key.clone(),
+                    });
+                }
+            }
+            cur = next;
+        }
+        Ok(cur.into_iter().map(|s| s.into_iter().collect()).collect())
     }
 }
 

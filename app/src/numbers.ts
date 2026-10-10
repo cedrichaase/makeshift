@@ -1,25 +1,31 @@
 // Value rounding for GUI-written numbers (spec §13 "Rounding": values are
 // snapped to the active grid, or rounded to 0.01 mm; never `12.48291`).
 
-import type { FaceEdit } from "./mesh";
+import type { FaceEdit, LinkedEdit } from "./mesh";
 
-/** Smallest value the push/pull spike writes; all stub edits are sizes. */
+/** Smallest magnitude a push/pull writes: sizes, depths and `by:` never reach 0. */
 export const MIN_MM = 0.01;
 
 /**
  * New value (mm) for a face dragged `travelMm` along its normal.
- * `gridMm` = 0 means "no grid": round to 0.01 mm.
+ * `gridMm` = 0 means "no grid": round to 0.01 mm. The value keeps its sign
+ * (an extrude with a negative `by:` stays negative).
  */
 export function pushPullValue(edit: FaceEdit, travelMm: number, gridMm: number): number {
   const raw = edit.value_mm + travelMm * edit.scale;
   const step = gridMm > 0 ? gridMm : 0.01;
-  const snapped = Math.round(raw / step) * step;
-  return Math.max(MIN_MM, round2(snapped));
+  const snapped = round2(Math.round(raw / step) * step);
+  return edit.value_mm < 0 ? Math.min(-MIN_MM, snapped) : Math.max(MIN_MM, snapped);
 }
 
 /** The face travel that produces exactly `valueMm` (for previewing a snapped value). */
 export function travelFor(edit: FaceEdit, valueMm: number): number {
   return (valueMm - edit.value_mm) / edit.scale;
+}
+
+/** A linked number's value once the main literal is `valueMm`, rounded to 0.01 mm. */
+export function linkedValue(edit: FaceEdit, link: LinkedEdit, valueMm: number): number {
+  return round2(link.value_mm + travelFor(edit, valueMm) * link.scale);
 }
 
 /**

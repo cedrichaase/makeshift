@@ -3,7 +3,7 @@
 // Results go to the devtools console and, via the `log` command, to the
 // terminal running the app (`[frontend] BENCH …` lines).
 
-import { log, renderMesh, renderMeshJson } from "./bridge";
+import { benchMesh, benchMeshJson, log, renderMesh } from "./bridge";
 import { decodeMesh } from "./mesh";
 import type { Viewport } from "./viewport";
 import { invoke } from "@tauri-apps/api/core";
@@ -59,18 +59,18 @@ export async function runBench(vp: Viewport, sizes: number[] = [100_000, 1_000_0
     ...(await gpuInfo()),
   });
 
-  const small = "b = box size: (40, 30, 20)\n";
-  const dense = (n: number) => `# stub: dense ${n}\n`;
+  const small = "body b\n  box size: (40, 30, 20)\n";
 
   // --- IPC round trips ------------------------------------------------------
+  // A box through the real evaluator and OCCT: the floor for an edit → mesh.
   for (let i = 0; i < 3; i++) await renderMesh(small);
   const smallTimes: number[] = [];
   for (let i = 0; i < 30; i++) smallTimes.push((await time(() => renderMesh(small)))[0]);
-  emit("ipc.box12tris.binary_ms", stats(smallTimes));
+  emit("ipc.box.eval_binary_ms", stats(smallTimes));
 
   for (const n of sizes) {
     const runs = n > 200_000 ? 5 : 10;
-    for (let i = 0; i < 2; i++) await renderMesh(dense(n));
+    for (let i = 0; i < 2; i++) await benchMesh(n);
     const total: number[] = [];
     const decode: number[] = [];
     const backend: number[] = [];
@@ -78,7 +78,7 @@ export async function runBench(vp: Viewport, sizes: number[] = [100_000, 1_000_0
     let tris = 0;
     for (let i = 0; i < runs; i++) {
       const t0 = performance.now();
-      const buf = await invoke<ArrayBuffer>("render", { source: dense(n) });
+      const buf = await invoke<ArrayBuffer>("bench_mesh", { triangles: n });
       const t1 = performance.now();
       const m = decodeMesh(buf);
       const t2 = performance.now();
@@ -92,13 +92,13 @@ export async function runBench(vp: Viewport, sizes: number[] = [100_000, 1_000_0
 
     const jsonRuns = n > 200_000 ? 2 : 5;
     const jt: number[] = [];
-    for (let i = 0; i < jsonRuns; i++) jt.push((await time(() => renderMeshJson(dense(n))))[0]);
+    for (let i = 0; i < jsonRuns; i++) jt.push((await time(() => benchMeshJson(n)))[0]);
     emit(`ipc.dense${n}.json`, { tris, total_ms: stats(jt) });
   }
 
   // --- Viewport: upload, pick, orbit ---------------------------------------
   for (const n of sizes) {
-    const m = await renderMesh(dense(n));
+    const m = await benchMesh(n);
     const [setMs] = await time(async () => vp.setMesh(m, { fit: true }));
     // first frame with the new geometry (includes GPU upload)
     const [firstFrameMs] = await time(() => vp.runContinuous(0, () => {}));

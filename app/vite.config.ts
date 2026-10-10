@@ -7,6 +7,8 @@ export default defineConfig({
     port: 1420,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
+    // the example picker bundles the corpus from ../examples
+    fs: { allow: [".."] },
   },
   envPrefix: ["VITE_", "TAURI_ENV_"],
   build: {

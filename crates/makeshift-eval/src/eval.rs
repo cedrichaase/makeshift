@@ -36,6 +36,107 @@ pub struct StepMeta {
     pub range: TextRange,
     /// Generated names that count as `.sides`.
     pub sides: Vec<String>,
+    /// The first name the feature was bound to (`plate` in `plate = extrude …`).
+    pub name: Option<String>,
+    /// The feature's labels as written, for mapping GUI edits back to the
+    /// source (§13).
+    pub labels: Vec<LabelSource>,
+    /// Primitives: the anchor as −1/0/+1 per axis (§7.1).
+    pub anchor: Vec3,
+    /// `extrude symmetric: true`.
+    pub symmetric: bool,
+}
+
+/// One label of a feature, as written in the source.
+#[derive(Clone, Debug)]
+pub struct LabelSource {
+    pub name: String,
+    /// The value expression.
+    pub range: TextRange,
+    /// The value, if it is a plain literal or a tuple with literal parts.
+    pub lit: Option<Lit>,
+}
+
+/// A number written literally in the source: what a GUI gesture can
+/// rewrite without touching anything else (§13).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lit {
+    /// A length or a bare number. `range` covers the digits and a leading
+    /// `-`, not the unit suffix.
+    Num {
+        range: TextRange,
+        /// Value in mm (bare numbers count as mm).
+        value: f64,
+        /// mm per unit of the literal: `mm` and bare → 1, `cm` → 10, `in` → 25.4.
+        unit_mm: f64,
+    },
+    Tuple(Vec<Option<Lit>>),
+}
+
+impl Lit {
+    /// The literal of a label value, if it is one. Angles are not lengths
+    /// and are not reported.
+    pub(crate) fn of(e: &Expr) -> Option<Lit> {
+        match e {
+            Expr::Literal(l) => {
+                let t = l.token()?;
+                if t.kind() != SyntaxKind::NUMBER {
+                    return None;
+                }
+                let text = t.text();
+                let n = parse_number(text)?;
+                if n.dim != Dim::LENGTH && n.dim != Dim::NUMBER {
+                    return None;
+                }
+                let digits = text
+                    .find(|c: char| c.is_ascii_alphabetic() && c != 'e' && c != 'E')
+                    .unwrap_or(text.len());
+                let value: f64 = text[..digits].parse().ok()?;
+                let unit_mm = if value != 0.0 {
+                    n.v / value
+                } else {
+                    unit_mm_of(&text[digits..])?
+                };
+                let start = t.text_range().start();
+                Some(Lit::Num {
+                    range: TextRange::at(start, (digits as u32).into()),
+                    value: n.v,
+                    unit_mm,
+                })
+            }
+            Expr::Prefix(p) => {
+                let op = p.op()?;
+                if op.text() != "-" {
+                    return None;
+                }
+                match Lit::of(&p.operand()?)? {
+                    Lit::Num {
+                        range,
+                        value,
+                        unit_mm,
+                    } => Some(Lit::Num {
+                        range: TextRange::new(op.text_range().start(), range.end()),
+                        value: -value,
+                        unit_mm,
+                    }),
+                    Lit::Tuple(_) => None,
+                }
+            }
+            Expr::Paren(p) => Lit::of(&p.expr()?),
+            Expr::Tuple(t) => Some(Lit::Tuple(t.elements().map(|e| Lit::of(&e)).collect())),
+            _ => None,
+        }
+    }
+}
+
+fn unit_mm_of(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "" | "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" => 25.4,
+        _ => return None,
+    })
 }
 
 pub struct BodyState {
@@ -108,6 +209,9 @@ pub(crate) struct Evaluator<'a> {
     pub depth: usize,
     /// Set while a constrained sketch is being solved (§6.5).
     pub solve: Option<crate::solver::Solve>,
+    /// Sketch entity id → the first name it was bound to, for printing
+    /// generator references (`plate.side(r.left)`).
+    pub entity_names: HashMap<u32, String>,
 }
 
 /// Names that evaluate to themselves as symbols (§6.3, §7.1 label values,
@@ -254,6 +358,7 @@ impl<'a> Evaluator<'a> {
                 .collect(),
             depth: 0,
             solve: None,
+            entity_names: HashMap::new(),
         }
     }
 
@@ -285,6 +390,7 @@ impl<'a> Evaluator<'a> {
     }
 
     pub fn bind(&mut self, name: &str, value: Value, range: TextRange) -> EResult<()> {
+        self.note_name(name, &value);
         let scope = self.scopes.last_mut().expect("scope");
         if let Some((_, prev)) = scope.names.iter().find(|(k, _)| k == name) {
             if prev.sketch.is_none() {
@@ -310,7 +416,31 @@ impl<'a> Evaluator<'a> {
         Ok(())
     }
 
+    /// Remember the first name a feature or sketch entity gets, so the GUI
+    /// can print references the way a user would write them.
+    fn note_name(&mut self, name: &str, value: &Value) {
+        match value {
+            Value::Feature(f) => {
+                if let Some(m) = self
+                    .bodies
+                    .get_mut(f.body)
+                    .and_then(|b| b.meta.get_mut(f.step))
+                    && m.name.is_none()
+                {
+                    m.name = Some(name.to_string());
+                }
+            }
+            Value::Entity(e) => {
+                self.entity_names
+                    .entry(e.id)
+                    .or_insert_with(|| name.to_string());
+            }
+            _ => {}
+        }
+    }
+
     fn bind_leaked(&mut self, name: &str, value: Value, range: TextRange, sketch: &str) {
+        self.note_name(name, &value);
         let scope = self.scopes.last_mut().expect("scope");
         if let Some((_, prev)) = scope.names.iter_mut().find(|(k, _)| k == name) {
             if let Some(other) = &prev.sketch
@@ -918,6 +1048,7 @@ impl<'a> Evaluator<'a> {
                 value: v,
                 range: erange(&e),
                 name_range: n.text_range(),
+                lit: Lit::of(&e),
             });
         }
         let args = Args {
@@ -1997,6 +2128,7 @@ pub(crate) struct LabelArg {
     pub value: Value,
     pub range: TextRange,
     pub name_range: TextRange,
+    pub lit: Option<Lit>,
 }
 
 impl Args {

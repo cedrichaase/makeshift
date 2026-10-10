@@ -12,7 +12,7 @@ use makeshift_kernel::{
 use makeshift_syntax::TextRange;
 
 use crate::diag::{Diagnostic, EResult, err};
-use crate::eval::{Args, Evaluator, StepMeta};
+use crate::eval::{Args, Evaluator, LabelSource, StepMeta};
 use crate::geom::{self, Frame, cross};
 use crate::sketch::{self, Item, Props};
 use crate::value::{FaceSet, FeatureRef, Value};
@@ -215,6 +215,18 @@ impl Evaluator<'_> {
             line,
             range: args.range,
             sides,
+            name: None,
+            labels: args
+                .labels
+                .iter()
+                .map(|l| LabelSource {
+                    name: l.name.clone(),
+                    range: l.range,
+                    lit: l.lit.clone(),
+                })
+                .collect(),
+            anchor: [0.0; 3],
+            symmetric: false,
         });
         let step = b.meta.len() - 1;
         Ok(Value::Feature(Rc::new(FeatureRef {
@@ -420,7 +432,11 @@ impl Evaluator<'_> {
         let mut c = self.composite(body);
         c.tool(self, BoolOp::Fuse, tool)
             .map_err(|e| self.kfail(args, &main, e))?;
-        self.commit(body, c, "extrude", args, sides)
+        let v = self.commit(body, c, "extrude", args, sides)?;
+        if let Some(m) = self.bodies[body].meta.last_mut() {
+            m.symmetric = sym;
+        }
+        Ok(v)
     }
 
     fn cut(&mut self, body: usize, args: &Args) -> EResult<Value> {
@@ -592,7 +608,11 @@ impl Evaluator<'_> {
         } else {
             vec![]
         };
-        self.commit(body, c, op, args, sides)
+        let v = self.commit(body, c, op, args, sides)?;
+        if let Some(m) = self.bodies[body].meta.last_mut() {
+            m.anchor = anchor;
+        }
+        Ok(v)
     }
 
     /// The current body's edges named by a fillet/chamfer subject.

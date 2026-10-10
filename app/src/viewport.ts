@@ -43,6 +43,8 @@ export interface ViewportCallbacks {
   /** Push/pull released: write `valueMm` into the face's source literal. */
   commitFaceEdit(face: FaceInfo, valueMm: number): boolean;
   hoverChanged(face: FaceInfo | null): void;
+  /** A face was clicked or grabbed (or the selection was cleared / re-resolved after a render). */
+  selectionChanged(face: FaceInfo | null): void;
   pointerInfo(text: string): void;
 }
 
@@ -196,8 +198,13 @@ export class Viewport {
 
     // Keep the selection if the same face still exists; drop the push/pull
     // preview offset now that the real geometry has arrived.
-    const sel = this.selected && data.meta.faces.find((f) => f.name === this.selected!.name);
+    // Names are not unique (a split face, a loop), so prefer the same id.
+    const prev = this.selected;
+    const same = (f: FaceInfo) => prev !== null && f.name === prev.name && f.body === prev.body;
+    const byId = prev ? data.meta.faces[prev.id] : undefined;
+    const sel = byId && same(byId) ? byId : data.meta.faces.find(same);
     this.selected = sel ?? null;
+    if (prev) this.cb.selectionChanged(this.selected);
     this.hovered = null;
     this.setOverlay(this.selectMesh, this.selected);
     this.setOverlay(this.hoverMesh, null);
@@ -404,6 +411,7 @@ export class Viewport {
         const hit = this.pick(e.clientX, e.clientY);
         this.selected = hit?.face ?? null;
         this.setOverlay(this.selectMesh, this.selected);
+        this.cb.selectionChanged(this.selected);
         this.requestRender();
       }
     }
@@ -469,6 +477,7 @@ export class Viewport {
     this.mode = "pushpull";
     this.selected = hit.face;
     this.setOverlay(this.selectMesh, hit.face);
+    this.cb.selectionChanged(hit.face);
     this.setOverlay(this.hoverMesh, null);
     this.drag = {
       pointerId: e.pointerId,

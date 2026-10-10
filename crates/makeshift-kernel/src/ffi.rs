@@ -1,0 +1,146 @@
+//! The cxx bridge to the C++ OCCT facade (`cpp/facade.{h,cpp}`).
+//!
+//! Everything here is private to the crate: the rest of makeshift only sees
+//! the [`crate::Kernel`] trait. Sub-shape indices crossing the bridge are
+//! 0-based indices into the shape's `TopTools_IndexedMapOfShape` of faces or
+//! edges (built once per shape, so stable for the lifetime of that shape).
+
+#[cxx::bridge(namespace = "makeshift")]
+pub(crate) mod bridge {
+    #[derive(Debug, Clone, Copy, Default)]
+    struct V3 {
+        x: f64,
+        y: f64,
+        z: f64,
+    }
+
+    /// One segment of a planar profile.
+    /// kind 0 = line (x0,y0)->(x1,y1); kind 1 = full circle centre (x0,y0) radius x1.
+    /// Consecutive lines with the same `loop_id` form one closed wire; a circle
+    /// is a loop of its own. Loop 0 is the outer boundary, the rest are holes.
+    #[derive(Debug, Clone)]
+    struct ProfileSeg {
+        loop_id: u32,
+        kind: u8,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        tag: String,
+    }
+
+    /// Faces of the op's output that carry a generator name / role.
+    #[derive(Debug, Clone)]
+    struct NamedFaces {
+        tag: String,
+        faces: Vec<u32>,
+    }
+
+    /// History of one input sub-shape (face or edge) of one operand.
+    #[derive(Debug, Clone)]
+    struct SubHist {
+        operand: u8,
+        /// 0 = face, 1 = edge
+        kind: u8,
+        index: u32,
+        deleted: bool,
+        /// output indices (same kind as input) from Modified()
+        modified: Vec<u32>,
+        /// output face indices from Generated()
+        gen_faces: Vec<u32>,
+        /// output edge indices from Generated()
+        gen_edges: Vec<u32>,
+        /// not deleted, not modified, and found unchanged in the output
+        kept: i64,
+        /// Modified() returned shapes that are not in the output's map
+        lost: u32,
+        /// Modified() contained the input shape itself
+        self_modified: bool,
+        /// the input sub-shape itself is present in the output's map
+        present: i64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct FaceInfo {
+        /// GeomAbs_SurfaceType as int (0 plane, 1 cylinder, 2 cone, 3 sphere, 4 torus, ...)
+        surface: i32,
+        normal: V3,
+        centroid: V3,
+        area: f64,
+        bb_min: V3,
+        bb_max: V3,
+    }
+
+    #[derive(Debug, Clone)]
+    struct EdgeInfo {
+        /// GeomAbs_CurveType as int (0 line, 1 circle, ...)
+        curve: i32,
+        p0: V3,
+        p1: V3,
+        mid: V3,
+        length: f64,
+    }
+
+    #[derive(Debug, Default)]
+    struct MeshOut {
+        /// xyz triples, one per (unwelded) triangulation node
+        positions: Vec<f64>,
+        /// triangle node indices into `positions`
+        indices: Vec<u32>,
+        /// owning face index per triangle
+        face_of_tri: Vec<u32>,
+    }
+
+    unsafe extern "C++" {
+        include!("facade.h");
+
+        type Shape;
+
+        fn make_box(origin: V3, size: V3, named: &mut Vec<NamedFaces>) -> Result<UniquePtr<Shape>>;
+        fn make_cylinder(
+            base: V3,
+            axis: V3,
+            radius: f64,
+            height: f64,
+            named: &mut Vec<NamedFaces>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn extrude(
+            origin: V3,
+            normal: V3,
+            u_axis: V3,
+            segs: &[ProfileSeg],
+            distance: f64,
+            named: &mut Vec<NamedFaces>,
+            notes: &mut Vec<String>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// op: 0 fuse, 1 cut, 2 common
+        fn boolean_op(
+            op: u8,
+            a: &Shape,
+            b: &Shape,
+            hist: &mut Vec<SubHist>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn fillet(
+            s: &Shape,
+            edges: &[u32],
+            radius: f64,
+            hist: &mut Vec<SubHist>,
+        ) -> Result<UniquePtr<Shape>>;
+        fn shell(
+            s: &Shape,
+            remove_faces: &[u32],
+            thickness: f64,
+            hist: &mut Vec<SubHist>,
+        ) -> Result<UniquePtr<Shape>>;
+
+        fn face_count(s: &Shape) -> u32;
+        fn edge_count(s: &Shape) -> u32;
+        fn face_infos(s: &Shape) -> Vec<FaceInfo>;
+        fn edge_infos(s: &Shape) -> Vec<EdgeInfo>;
+        fn face_edges(s: &Shape, face: u32) -> Result<Vec<u32>>;
+        fn solid_count(s: &Shape) -> u32;
+        fn volume(s: &Shape) -> f64;
+        fn is_valid(s: &Shape) -> bool;
+        fn tessellate(s: &Shape, lin_defl: f64, ang_defl: f64, out: &mut MeshOut) -> Result<()>;
+    }
+}

@@ -90,7 +90,8 @@ with no space:
 `2mm`, `0.5in`, `45deg`, `0.25turn`. A leading `.` (`.5`) is not allowed;
 write `0.5`.
 
-**Strings.** Double-quoted, with `\"`, `\\`, `\n` escapes. `{expr}`
+**Strings.** Double-quoted, with `\"`, `\\`, `\n`, `\t` and `\u{hex}`
+escapes. `{expr}`
 interpolates; `{{` and `}}` are literal braces. Lengths interpolate as their
 value in mm with no unit: `"{w}x{d}"` → `"60x40"`.
 
@@ -144,7 +145,8 @@ label    := IDENT ":" expr
   The labels are the same in both forms.
 - On the right of `=`, a single identifier such as `x = foo` is resolved
   semantically. If `foo` names a command or `def`, it is invoked with no
-  arguments; otherwise it is a value.
+  arguments; otherwise it is a value. Followed by continuation lines
+  (`x = foo` + `    at: …`), it is always a command.
 
 ### 3.3 Continuation lines
 
@@ -298,9 +300,13 @@ sketch base on: xy
 
 - `on:` takes a plane or a planar face. The default is `xy`.
 - `sketch` can be used at top level (a shared sketch) or inside a body.
-- A sketch block may be **anonymous** (`sketch on: plate.end`). Its entity
-  names are then bound directly in the enclosing scope. A named sketch's
-  entities are reached as `base.r`.
+- A sketch block may be **anonymous** (`sketch on: plate.end`).
+- **Entity names are visible after the sketch, in its enclosing scope.**
+  They can be used unqualified (`foot.top`), and for a named sketch also
+  qualified (`profile.foot.top`). If two sketches in scope bind the same
+  entity name, the unqualified use is an error ("ambiguous: `foot` is bound
+  by sketches `a` and `b`") and must be qualified. Decided 2026-10-10; this
+  matches the corpus usage in examples 03, 08 and 09.
 - The value of a sketch is its **profile**: the closed regions of its
   non-construction entities (§6.4).
 
@@ -663,11 +669,14 @@ output is a fixed point: formatting twice gives the same result.
 1. **Indentation:** 2 spaces per block level, and continuation lines are
    indented +4 from their command. No tabs and no trailing whitespace. The
    file ends with exactly one newline.
-2. **Header:** `makeshift <version>` is the first line. The formatter adds
-   it if missing, using the toolchain's language version.
+2. **Header:** `makeshift <version>` is the first line, followed by one
+   blank line. The formatter adds it if missing, using the toolchain's
+   language version. Comments above the header move below it. The version
+   is kept as written.
 3. **Blank lines:**
    - exactly one blank line before and after top-level `sketch`, `body` and
-     `def` blocks
+     `def` blocks (not `def … = expr` one-liners); the blank line goes
+     before the block's leading comments
    - inside blocks, runs of blank lines collapse to one
    - no blank line right after a block opener
 4. **Spacing:**
@@ -685,7 +694,9 @@ output is a fixed point: formatting twice gives the same result.
    own continuation line (+4). A list or tuple that is still too long breaks
    one element per line, indented +2 from the line holding the opening
    bracket, with a trailing comma. The closing bracket goes on its own line
-   at that line's indent. Example: `examples/11_funnel.shift`.
+   at that line's indent. Example: `examples/11_funnel.shift`. Trailing
+   comments do not count towards the width. Call arguments do not break
+   for width, only when a comment inside them forces it.
 7. **Numbers:**
    - written in the shortest form that preserves the value (`2.50mm` →
      `2.5mm`, `1.0` → `1`)
@@ -697,10 +708,16 @@ output is a fixed point: formatting twice gives the same result.
 
    Rounding GUI-written values is the editor's job, not the formatter's
    (§13).
-8. **Comments:** `# text`, with one space after `#`. Trailing comments are
-   separated from code by two spaces. Comments stay attached to the
-   following statement, or to their line if trailing.
-9. **Strings:** double quotes, with escapes normalised to minimal form.
+8. **Comments:** `# text`, with one space after `#` (`#text` becomes
+   `# text`; deeper spacing inside the comment is kept). Trailing comments
+   are separated from code by two spaces. Comments stay attached to the
+   following statement, or to their line if trailing. A comment on a
+   continuation line moves with its label. A comment between the elements
+   of a list, tuple or call forces it to break; one in the middle of an
+   expression moves to the end of its line.
+9. **Strings:** double quotes, with escapes normalised to minimal form:
+   only `"`, `\` and control characters are escaped, and `\u{…}` of a
+   printable character becomes the character.
 
 The formatter never changes meaning. It may only reorder labels (which are
 order-independent) and re-layout.

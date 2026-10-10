@@ -1,3 +1,241 @@
-fn main() {
-    println!("makeshift: not implemented yet");
+//! The `makeshift` command line tool.
+//!
+//! ```text
+//! makeshift fmt [--check] [--stdout] FILES...
+//! makeshift check FILES...
+//! ```
+
+mod check;
+mod report;
+
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use report::Reporter;
+
+const USAGE: &str = "\
+makeshift — text-first CAD for makers
+
+Usage:
+  makeshift fmt [--check] [--stdout] FILES...
+      Format files in place (spec §12). With --check, only report files
+      that are not formatted. With --stdout, print the result instead of
+      writing it. `-` reads standard input and writes standard output.
+  makeshift check FILES...
+      Report syntax errors and undefined names.
+
+Directories are searched for *.shift files. Exit status: 0 when everything
+is fine, 1 when there are problems, 2 for usage errors.";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((cmd, rest)) = args.split_first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let mut reporter = Reporter::new(std::io::stderr().is_terminal());
+    let result = match cmd.as_str() {
+        "fmt" => fmt(rest, &mut reporter),
+        "check" => check(rest, &mut reporter),
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        "-V" | "--version" => {
+            println!(
+                "makeshift {} (language {})",
+                env!("CARGO_PKG_VERSION"),
+                makeshift_syntax::LANGUAGE_VERSION
+            );
+            return ExitCode::SUCCESS;
+        }
+        other => Err(format!("unknown command `{other}`")),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(msg) => {
+            eprintln!("error: {msg}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// A source to process: a path, or `-` for standard input.
+enum Input {
+    Stdin,
+    File(PathBuf),
+}
+
+impl Input {
+    fn name(&self) -> String {
+        match self {
+            Input::Stdin => "<stdin>".to_string(),
+            Input::File(p) => p.display().to_string(),
+        }
+    }
+
+    fn read(&self) -> Result<String, String> {
+        match self {
+            Input::Stdin => {
+                let mut s = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut s)
+                    .map_err(|e| format!("<stdin>: {e}"))?;
+                Ok(s)
+            }
+            Input::File(p) => {
+                std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+            }
+        }
+    }
+}
+
+/// Splits flags from file arguments and expands directories.
+fn inputs(args: &[String], flags: &[&str]) -> Result<(Vec<String>, Vec<Input>), String> {
+    let mut seen_flags = Vec::new();
+    let mut files = Vec::new();
+    for a in args {
+        if a == "-" {
+            files.push(Input::Stdin);
+        } else if a.starts_with('-') {
+            if !flags.contains(&a.as_str()) {
+                return Err(format!("unknown option `{a}`"));
+            }
+            seen_flags.push(a.clone());
+        } else {
+            let p = Path::new(a);
+            if p.is_dir() {
+                let mut found = Vec::new();
+                collect_shift_files(p, &mut found).map_err(|e| format!("{a}: {e}"))?;
+                found.sort();
+                files.extend(found.into_iter().map(Input::File));
+            } else {
+                files.push(Input::File(p.to_path_buf()));
+            }
+        }
+    }
+    if files.is_empty() {
+        return Err("no input files".to_string());
+    }
+    Ok((seen_flags, files))
+}
+
+fn collect_shift_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_shift_files(&path, out)?;
+        } else if path.extension().is_some_and(|e| e == "shift") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn fmt(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
+    let (flags, files) = inputs(args, &["--check", "--stdout"])?;
+    let check_only = flags.iter().any(|f| f == "--check");
+    let to_stdout = flags.iter().any(|f| f == "--stdout");
+    let mut ok = true;
+    let mut unformatted = 0;
+    for input in &files {
+        let name = input.name();
+        let src = match input.read() {
+            Ok(s) => s,
+            Err(e) => {
+                reporter.plain_error(&e);
+                ok = false;
+                continue;
+            }
+        };
+        match makeshift_fmt::format(&src) {
+            Ok(out) => {
+                let changed = out != src;
+                if check_only {
+                    if changed {
+                        unformatted += 1;
+                        ok = false;
+                        reporter.not_formatted(&name, &src, &out);
+                    }
+                } else if to_stdout || matches!(input, Input::Stdin) {
+                    std::io::stdout()
+                        .write_all(out.as_bytes())
+                        .map_err(|e| e.to_string())?;
+                } else if changed && let Input::File(p) = input {
+                    std::fs::write(p, &out).map_err(|e| format!("{name}: {e}"))?;
+                    reporter.note(&format!("formatted {name}"));
+                }
+            }
+            Err(makeshift_fmt::FormatError::Syntax(errors)) => {
+                ok = false;
+                reporter.syntax_errors(&name, &src, &errors);
+                reporter.note(&format!("{name}: not formatted because of syntax errors"));
+            }
+            Err(e @ makeshift_fmt::FormatError::Internal(_)) => {
+                ok = false;
+                reporter.plain_error(&format!("{name}: {e}"));
+            }
+        }
+    }
+    if check_only && unformatted > 0 {
+        reporter.note(&format!(
+            "{unformatted} of {} file(s) need formatting; run `makeshift fmt`",
+            files.len()
+        ));
+    }
+    Ok(ok)
+}
+
+fn check(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
+    let (_, files) = inputs(args, &[])?;
+    let mut errors = 0;
+    let mut warnings = 0;
+    let mut bad_files = 0;
+    for input in &files {
+        let name = input.name();
+        let src = match input.read() {
+            Ok(s) => s,
+            Err(e) => {
+                reporter.plain_error(&e);
+                errors += 1;
+                bad_files += 1;
+                continue;
+            }
+        };
+        let parse = makeshift_syntax::parse(&src);
+        let mut file_errors = parse.errors().len();
+        reporter.syntax_errors(&name, &src, parse.errors());
+        if parse.errors().is_empty() {
+            let problems = check::check(&parse);
+            for p in &problems {
+                if p.is_error() {
+                    file_errors += 1;
+                } else {
+                    warnings += 1;
+                }
+            }
+            reporter.problems(&name, &src, &problems);
+        }
+        if file_errors > 0 {
+            bad_files += 1;
+        }
+        errors += file_errors;
+    }
+    let n = files.len();
+    if errors == 0 {
+        let w = if warnings > 0 {
+            format!(", {warnings} warning(s)")
+        } else {
+            String::new()
+        };
+        reporter.note(&format!(
+            "ok ({n} file{}{w})",
+            if n == 1 { "" } else { "s" }
+        ));
+    } else {
+        reporter.note(&format!("{errors} error(s) in {bad_files} of {n} file(s)"));
+    }
+    Ok(errors == 0)
 }

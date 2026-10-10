@@ -1,7 +1,9 @@
 [package]
 name = "makeshift-fmt"
+description = "Canonical formatter for the makeshift language (spec §12)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+makeshift-syntax = { path = "../makeshift-syntax" }

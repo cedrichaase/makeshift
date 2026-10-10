@@ -1,0 +1,89 @@
+:root {
+  --bg: #16181d;
+  --panel: #1c1f26;
+  --border: #2c313b;
+  --text: #d7dae0;
+  --muted: #8a91a0;
+  --accent: #ff9f3c;
+  color-scheme: dark;
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  /* no double-tap zoom anywhere; the canvas opts out of everything below */
+  touch-action: manipulation;
+}
+
+/* iOS: pin the page so WKWebView's scroll view has nothing to rubber-band. */
+body {
+  position: fixed;
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+body { display: flex; flex-direction: column; }
+
+#toolbar, #statusbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#statusbar { border-top: 1px solid var(--border); border-bottom: none; color: var(--muted); font-size: 12px; }
+#statusbar span:empty { display: none; }
+.status { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+.status.error { color: #ff6b6b; }
+
+button, select {
+  background: #262a33;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font: inherit;
+}
+
+#split { flex: 1; display: flex; min-height: 0; }
+#editor { width: 40%; min-width: 200px; overflow: hidden; }
+#editor .cm-editor { height: 100%; }
+#divider { width: 5px; cursor: col-resize; background: var(--border); touch-action: none; }
+#viewport { flex: 1; position: relative; min-width: 200px; }
+#viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* We handle every gesture ourselves via Pointer Events. */
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#viewport.dimmed canvas { opacity: 0.45; }
+
+#hud {
+  position: absolute;
+  pointer-events: none;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  display: none;
+}
+
+/* Brief highlight on text the viewport just rewrote. */
+.cm-viewport-edit { background: rgba(255, 159, 60, 0.35); border-radius: 2px; }

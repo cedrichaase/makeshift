@@ -582,19 +582,31 @@ def standoff at: vec2 h: 6mm od: 7mm screw: m3
 
 ### 10.2 Fastener presets
 
-Values in mm. **To be verified against ISO tables and common insert
-vendors before v0 ships.**
+Values in mm, verified 2026-10-10. Sources and the alternatives considered
+are in [docs/research/fasteners.md](../research/fasteners.md).
 
-| Preset | clearance | tap | head_d (socket) | head_h | csk_d (90°) | nut_af | nut_h | insert_d | insert_depth |
-|---|---|---|---|---|---|---|---|---|---|
-| `m2` | 2.4 | 1.6 | 3.8 | 2 | 4.4 | 4 | 1.6 | 3.2 | 4 |
-| `m2_5` | 2.9 | 2.05 | 4.5 | 2.5 | 5.5 | 5 | 2 | 3.5 | 5 |
-| `m3` | 3.4 | 2.5 | 5.5 | 3 | 6.72 | 5.5 | 2.4 | 4.0 | 5.7 |
-| `m4` | 4.5 | 3.3 | 7 | 4 | 8.96 | 7 | 3.2 | 5.6 | 8.1 |
-| `m5` | 5.5 | 4.2 | 8.5 | 5 | 11.2 | 8 | 4.7 | 6.4 | 9.5 |
-| `m6` | 6.6 | 5 | 10 | 6 | 13.44 | 10 | 5.2 | 8 | 12.7 |
+| Preset | clearance | tap | head_d (socket) | head_h | csk_d (90°) | nut_af | nut_h | insert_d | insert_len | insert_depth |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `m2` | 2.4 | 1.6 | 3.8 | 2 | 4.7 | 4 | 1.6 | 3.2 | 4 | 5 |
+| `m2_5` | 2.9 | 2.05 | 4.5 | 2.5 | 5.88 | 5 | 2 | 4.0 | 5.7 | 6.7 |
+| `m3` | 3.4 | 2.5 | 5.5 | 3 | 6.72 | 5.5 | 2.4 | 4.0 | 5.7 | 6.7 |
+| `m4` | 4.5 | 3.3 | 7 | 4 | 8.96 | 7 | 3.2 | 5.6 | 8.1 | 9.1 |
+| `m5` | 5.5 | 4.2 | 8.5 | 5 | 11.2 | 8 | 4.7 | 6.4 | 9.5 | 10.5 |
+| `m6` | 6.6 | 5 | 10 | 6 | 13.44 | 10 | 5.2 | 8 | 12.7 | 13.7 |
+
+What each column is based on:
+- clearance: ISO 273, medium series
+- tap: the metal tap drill for coarse thread
+- head_d, head_h: ISO 4762 socket head
+- csk_d: ISO 10642, theoretical maximum (not the smaller DIN 7991 values)
+- nut_af, nut_h: ISO 4032
+- insert columns: Ruthex. The hole depth is `insert_len + 1`, which is what
+  both Ruthex and CNC Kitchen recommend.
 
 Fields are reached as `m3.clearance`, `m3.insert_depth` and so on.
+**[open]** Print-fit variants (self-tapping holes at about 0.9·d, the coarse
+clearance series, nut pocket +0.3 mm) and the extra fields proposed in the
+research note (`washer_d`, `nut_e`, `pitch`, …).
 
 ---
 

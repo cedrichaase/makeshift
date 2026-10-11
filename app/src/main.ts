@@ -24,6 +24,8 @@ import { attachPointerLog } from "./pointer-log";
 import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
 import type { MeshData } from "./mesh";
 import { Viewport } from "./viewport";
+import { BodiesMenu } from "./bodies-menu";
+import { BodyVisibility } from "./visibility";
 import { Vector3 } from "three/webgpu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -156,7 +158,9 @@ async function main(): Promise<void> {
       exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
       current = { data, tracker, source };
-      viewport.setMesh(data, { fit });
+      visibility.rendered(data.meta);
+      viewport.setMesh(data, { fit, hidden: visibility.hidden(data.meta) });
+      applyVisibility();
       edgeTool.afterRender(current);
       sketchTool.afterRender();
       viewport.setDimmed(false);
@@ -205,6 +209,15 @@ async function main(): Promise<void> {
       updateTitle(text);
     },
     (pos) => {
+      // The caret in a hidden body shows it as a ghost (design doc §4.5).
+      caretBody = null;
+      if (pos !== null && current) {
+        for (const b of current.data.meta.bodies ?? []) {
+          const s = current.tracker.changes;
+          if (pos >= s.mapPos(b.span.from, 1) && pos <= s.mapPos(b.span.to, -1)) caretBody = b.name;
+        }
+      }
+      applyVisibility();
       // The caret on a reference shows what it resolves to (design doc §3.5):
       // the innermost reference span containing it.
       const refs = current?.data.meta.refs ?? [];
@@ -219,7 +232,42 @@ async function main(): Promise<void> {
       viewport.showReference(best?.faces ?? [], best?.edges ?? []);
       if (best) $("status-face").textContent = `reference: ${best.faces.length} face(s), ${best.edges.length} edge(s)`;
     },
+    (name) => {
+      if (!current) return;
+      visibility.toggle(name, current.data.meta);
+      applyVisibility();
+    },
   );
+
+  // --- body visibility (design doc §4.5): view state, never written to the text
+  const visibility = new BodyVisibility();
+  let caretBody: string | null = null;
+  let menuBody: string | null = null;
+  const applyVisibility = () => {
+    if (!current) return;
+    const meta = current.data.meta;
+    viewport.setVisibility(visibility.hidden(meta), menuBody ?? caretBody);
+    editor.setBodyMarks(
+      (meta.bodies ?? []).map((b) => ({
+        name: b.name,
+        at: b.span.from,
+        visible: visibility.visible(b.name, meta),
+        exported: b.exported ?? true,
+      })),
+      current.tracker,
+    );
+    bodiesMenu.refresh();
+  };
+  const bodiesMenu = new BodiesMenu({
+    container: $("viewport"),
+    visibility,
+    meta: () => current?.data.meta ?? null,
+    changed: applyVisibility,
+    hover(name) {
+      menuBody = name;
+      applyVisibility();
+    },
+  });
 
   // --- fillet / chamfer and sketching from the viewport (design doc §4.2, §5)
   const preview = async (source: string): Promise<PreviewResult> => {
@@ -257,6 +305,7 @@ async function main(): Promise<void> {
   const loadDocument = (name: string, path: string, text: string) => {
     Object.assign(docState, { name, path, savedText: text });
     exampleSwitched = true;
+    visibility.reset();
     editor.setText(text);
     updateTitle(text);
   };
@@ -682,6 +731,56 @@ async function main(): Promise<void> {
     out.handle_in_sketch_mode = !document.querySelector<HTMLElement>(".extrude-handle")!.hidden;
     sketchTool.exitSketch();
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-visibility") {
+    // Body visibility (design doc §4.5) on example 13, whose `cells` body is
+    // only subtracted: hidden by default, shown by its gutter eye, ghosted
+    // while the caret is in it, and the menu presets. The text never changes.
+    const settle = async (pred: () => boolean, ms = 15000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const out: Record<string, unknown> = {};
+    loadDocument("13_gridfinity_baseplate", "", EXAMPLES["13_gridfinity_baseplate"]);
+    const text = editor.view.state.doc.toString();
+    // The baseplate is slow to evaluate in a debug build.
+    out.settled = await settle(() => current?.source === text, 180_000);
+    await frame();
+    const tris = () => viewport.triangleCount;
+    out.all_tris = current ? current.data.indices.length / 3 : 0;
+    out.default_tris = tris();
+    out.eyes = [...document.querySelectorAll(".cm-body-eye")].map((e) => `${e.textContent}`);
+    out.menu = document.querySelector(".bodies-menu > button")?.textContent;
+    const eye = () => document.querySelectorAll<HTMLElement>(".cm-body-eye")[0];
+    eye().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await frame();
+    out.toggled_tris = tris();
+    out.toggled_menu = document.querySelector(".bodies-menu > button")?.textContent;
+    eye().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    await frame();
+    out.back_tris = tris();
+    editor.view.focus();
+    editor.view.dispatch({ selection: { anchor: text.indexOf("receptacle at: p") } });
+    await frame();
+    out.has_focus = editor.view.hasFocus;
+    out.ghost_in_cells = viewport.ghostedBody;
+    editor.view.dispatch({ selection: { anchor: text.indexOf("subtract cells") } });
+    await frame();
+    out.ghost_in_baseplate = viewport.ghostedBody;
+    document.querySelector<HTMLButtonElement>(".bodies-menu > button")!.click();
+    const preset = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".bodies-presets button")].find((b) => b.textContent === label)!.click();
+    preset("All");
+    await frame();
+    out.all_preset_tris = tris();
+    out.rows = [...document.querySelectorAll(".bodies-row")].map((r) => r.textContent);
+    preset("Exported");
+    await frame();
+    out.exported_preset_tris = tris();
+    out.text_unchanged = editor.view.state.doc.toString() === text;
+    log(`SELFTEST-VISIBILITY ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

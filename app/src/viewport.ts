@@ -53,6 +53,7 @@ import { formatLiteral, pushPullValue, travelFor } from "./numbers";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import { facePrism } from "./prism";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
+import { onlyBody, onlyVisible } from "./visibility";
 
 export interface ViewportCallbacks {
   /** Push/pull released: write `valueMm` into the face's source literal. */
@@ -155,7 +156,15 @@ export class Viewport {
   private readonly partGroup = new Group();
   private part: Mesh | null = null;
   private edges: LineSegments | null = null;
+  /** What is shown and picked: the last real render without its hidden bodies. */
   private data: MeshData | null = null;
+  /** The last real render, all bodies. */
+  private full: MeshData | null = null;
+  /** Bodies not drawn and not pickable (design doc §4.5). */
+  private hidden = new Set<string>();
+  /** A hidden body drawn as a ghost because the editor's caret is in it. */
+  private ghostBody: string | null = null;
+  private readonly bodyGhost = new Group();
   private readonly hoverMesh: Mesh;
   private readonly selectMesh: Mesh;
   private readonly hoverEdges: Mesh;
@@ -246,6 +255,7 @@ export class Viewport {
     this.scene.add(makeBed());
     this.scene.add(this.partGroup);
     this.scene.add(this.ghost);
+    this.scene.add(this.bodyGhost);
     this.scene.add(this.overlays);
 
     const overlay = (color: number, opacity: number) =>
@@ -291,8 +301,10 @@ export class Viewport {
   // -------------------------------------------------------------------------
   // Mesh
 
-  setMesh(data: MeshData, opts: { fit: boolean; preview?: boolean }): void {
+  /** `hidden`: the bodies to hide from now on (else the current ones), applied before fitting. */
+  setMesh(data: MeshData, opts: { fit: boolean; preview?: boolean; hidden?: Set<string> }): void {
     this.clearGhost();
+    if (opts.hidden && !opts.preview) this.hidden = new Set(opts.hidden);
     if (this.part) {
       this.part.geometry.dispose();
       this.partGroup.remove(this.part);
@@ -302,6 +314,8 @@ export class Viewport {
       this.partGroup.remove(this.edges);
       this.edges = null;
     }
+    const full = data;
+    data = onlyVisible(data, this.hidden);
     this.part = new Mesh(meshGeometry(data), this.partMaterial);
     this.partGroup.add(this.part);
     this.edges = edgeLines(data, this.part.geometry, this.edgeMaterial(data));
@@ -320,6 +334,8 @@ export class Viewport {
     this.refEdges = [];
     const before = this.data?.meta ?? null;
     this.data = data;
+    this.full = full;
+    this.rebuildBodyGhost();
     this.edgeSegs = [];
     for (let s = 0; s < data.edgeIds.length; s++) (this.edgeSegs[data.edgeIds[s]] ??= []).push(s);
 
@@ -327,7 +343,7 @@ export class Viewport {
     // not id: ids change between renders), and drop the push/pull preview
     // offset now that the real geometry has arrived.
     const prev = this.selection;
-    this.selection = before ? remapSelection(prev, before, data.meta) : [];
+    this.selection = (before ? remapSelection(prev, before, data.meta) : []).filter((it) => !this.isHidden(it));
     if (prev.length) this.cb.selectionChanged(this.selection, null);
     this.hovered = null;
     this.refreshOverlays();
@@ -349,6 +365,46 @@ export class Viewport {
   /** Real B-rep edges from the kernel, or crease edges found in the mesh. */
   private edgeMaterial(data: MeshData): LineBasicMaterial {
     return data.edgeIds.length ? this.brepEdgeMaterial : this.meshEdgeMaterial;
+  }
+
+  /**
+   * Hide bodies (design doc §4.5), and draw `ghost` as a translucent,
+   * unpickable ghost if it is one of them. A selection on a body that
+   * becomes hidden is dropped.
+   */
+  setVisibility(hidden: Set<string>, ghost: string | null): void {
+    const changed = hidden.size !== this.hidden.size || [...hidden].some((b) => !this.hidden.has(b));
+    this.hidden = new Set(hidden);
+    const g = ghost !== null && hidden.has(ghost) ? ghost : null;
+    const ghostChanged = g !== this.ghostBody;
+    this.ghostBody = g;
+    // While a candidate is previewed, the restore that follows applies it.
+    if (changed && this.full && !this.previewing) this.setMesh(this.full, { fit: false });
+    else if (ghostChanged) this.rebuildBodyGhost();
+  }
+
+  private isHidden(it: Item): boolean {
+    const meta = this.data?.meta;
+    if (!meta) return false;
+    const body = it.kind === "body" ? it.name : it.kind === "face" ? meta.faces[it.id]?.body : meta.edges?.[it.id]?.body;
+    return body !== undefined && this.hidden.has(body);
+  }
+
+  private rebuildBodyGhost(): void {
+    for (const o of this.bodyGhost.children) (o as Mesh | LineSegments).geometry.dispose();
+    this.bodyGhost.clear();
+    if (this.ghostBody && this.full) {
+      const data = onlyBody(this.full, this.ghostBody);
+      const mesh = new Mesh(meshGeometry(data), this.ghostMat);
+      const lines = edgeLines(data, mesh.geometry, this.ghostLineMat);
+      this.bodyGhost.add(mesh, ...(lines ? [lines] : []));
+    }
+    this.requestRender();
+  }
+
+  /** The hidden body drawn as a ghost now, if any (read by the self-test). */
+  get ghostedBody(): string | null {
+    return this.bodyGhost.children.length ? this.ghostBody : null;
   }
 
   /** Highlight what a reference in the code resolves to (empty lists clear it). */
@@ -399,7 +455,9 @@ export class Viewport {
   }
 
   fit(): void {
-    const box = this.part?.geometry.boundingBox?.clone() ?? new Box3(new Vector3(-50, -50, 0), new Vector3(50, 50, 50));
+    const shown = this.part?.geometry.boundingBox;
+    // Everything hidden: frame the middle of the bed.
+    const box = shown && !shown.isEmpty() ? shown.clone() : new Box3(new Vector3(-50, -50, 0), new Vector3(50, 50, 50));
     this.rig.fit(box);
     this.requestRender();
   }

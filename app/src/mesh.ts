@@ -153,6 +153,8 @@ export interface BodyRow {
   append_at: number;
   /** Indentation of the body's statements, e.g. `"  "`. */
   indent: string;
+  /** Exported (spec §11), so shown by default. Absent in older payloads (= true). */
+  exported?: boolean;
 }
 
 /** A reference expression in the source and what it resolved to at the end of its body (spec §8). */

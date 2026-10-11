@@ -43,6 +43,24 @@ pub struct PlannedFile {
     pub range: Option<TextRange>,
 }
 
+/// Which bodies are exported, by body index: those named by an `export`
+/// statement or, without any, every body with material (§5, §11). The GUI
+/// shows these by default.
+pub fn exported(outcome: &Outcome) -> Vec<bool> {
+    let mut out = vec![outcome.exports.is_empty(); outcome.bodies.len()];
+    if outcome.exports.is_empty() {
+        for (o, b) in out.iter_mut().zip(&outcome.bodies) {
+            *o = b.shape.is_some();
+        }
+    }
+    for e in &outcome.exports {
+        for &b in &e.bodies {
+            out[b] = true;
+        }
+    }
+    out
+}
+
 /// Where each export goes. `output` (`-o`) puts everything into one file;
 /// otherwise `export` statements name the files (default `<body>.3mf`),
 /// written into `out_dir` or next to the source. Without any `export`,

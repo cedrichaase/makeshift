@@ -312,6 +312,35 @@ selected feature, entity or body. References that break are shown in place
 errors are visible in the dimmed model and in the code peek, and undo is
 one tap.
 
+### 4.5 Showing and hiding bodies
+
+A file often has bodies that are never printed: a cutter that is only
+subtracted, an alignment helper. The viewport shows what gets printed.
+
+- **Default: exported bodies only.** Those named by an `export` statement,
+  or every body with material when the file has none (spec §5, §11). A
+  body that appears during the session (a sketch extruded from the
+  viewport, a block just typed) is shown even if it isn't exported, so
+  what you just made doesn't vanish.
+- **Hidden means fully hidden:** not drawn, not pickable, not in "fit
+  view". A selection on a body that becomes hidden is dropped.
+- **Editor gutter:** an eye (◉ shown, ○ hidden) on each `body` header
+  line; click to toggle. Its tooltip says whether the body is exported.
+- **Bodies menu** (top right of the viewport, both platforms; on iPad
+  also the outline's eye icons, §7.2): one row per body with its
+  visibility, an "exported" tag and **solo**, plus the presets
+  **Exported** (the default) and **All**. The button reads `Bodies 1/2`
+  and is outlined while anything differs from the default. With a single
+  body there is no menu.
+- **Ghost while editing:** while the editor's caret is inside a hidden
+  body's block, or the pointer is over its row in the Bodies menu, the body
+  is drawn as a translucent, unpickable ghost, so a cutter can be edited
+  without toggling it.
+- **View state, never text:** toggles are not written to the `.shift` file
+  (determinism, clean diffs, nothing for an LLM to trip over). They last
+  for the session, keyed by body name, and reset when another document is
+  opened. Renaming a body makes it a new body, so it is shown.
+
 ---
 
 ## 5. Sketching on faces
@@ -644,7 +673,7 @@ Scribble works in a WKWebView input that suppresses the soft keyboard
   "text is the source of truth" visible without the keyboard.
 - **Outline** (in the ☰ sheet): bodies → features → sketches, derived from
   the syntax tree. Tap to select in the viewport; swipe to delete; eye icon
-  to hide a body. Hiding is **view state**: it is not written to the
+  to hide a body (§4.5). Hiding is **view state**: it is not written to the
   `.shift` file (determinism, clean diffs) and lasts for the session. The
   outline is a navigation aid for when the editor is closed; the desktop
   doesn't need it (the editor and folding do the job).

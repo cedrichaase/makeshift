@@ -201,10 +201,12 @@ pub fn body_rows(source: &str, root: &ast::SourceFile, pos: &Utf16, outcome: &Ou
             _ => None,
         })
         .collect();
+    let exported = makeshift_eval::render::exported(outcome);
     outcome
         .bodies
         .iter()
-        .filter_map(|b| {
+        .zip(exported)
+        .filter_map(|(b, exported)| {
             let node = blocks.iter().find(|n| n.name().is_some_and(|t| t.text() == b.name))?;
             let (first, last) = (ast::first_token(node.syntax())?, ast::last_token(node.syntax())?);
             let span = (usize::from(first.text_range().start()), usize::from(last.text_range().end()));
@@ -214,6 +216,7 @@ pub fn body_rows(source: &str, root: &ast::SourceFile, pos: &Utf16, outcome: &Ou
                 span: Span { from: pos.at(span.0 as u32), to: pos.at(span.1 as u32) },
                 append_at: pos.at(append_at as u32),
                 indent,
+                exported,
             })
         })
         .collect()
@@ -777,6 +780,20 @@ mod tests {
         assert_eq!(circles.len(), 2);
         assert!(m.edge_ids.iter().filter(|&&e| e == circles[0].id).count() > 8);
         assert!(circles.iter().any(|e| e.reference.as_deref() == Some("edge(c.top, c.side)")));
+    }
+
+    #[test]
+    fn bodies_say_whether_they_are_exported() {
+        let two = "body a\n  box size: (10, 10, 10)\n\nbody cutter\n  box size: (2, 2, 20)\n";
+        let exported = |src: &str| {
+            let (_, meta) = render(src);
+            assert!(meta.ok, "{:?}", meta.diagnostics);
+            meta.bodies.iter().map(|b| (b.name.clone(), b.exported)).collect::<Vec<_>>()
+        };
+        // Without `export`, every body is exported (spec §5).
+        assert_eq!(exported(two), [("a".into(), true), ("cutter".into(), true)]);
+        let with = format!("{two}\nexport a\n");
+        assert_eq!(exported(&with), [("a".into(), true), ("cutter".into(), false)]);
     }
 
     #[test]

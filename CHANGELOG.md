@@ -7,6 +7,19 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Showing and hiding bodies** (design doc §4.5): the viewport shows only
+  the exported bodies by default (those named by `export`, or every body
+  when there is none), so cutters and helpers that are only subtracted
+  stay out of the way. An eye in the editor gutter on each `body` line
+  toggles a body; the viewport's Bodies menu lists every body with
+  Exported / All presets and solo. Hidden bodies are not drawn, picked or
+  fitted; with the caret inside a hidden body (or hovering its menu row)
+  it shows as a ghost. Bodies created during the session are shown.
+  Visibility is view state and never touches the `.shift` text. The render
+  payload's body rows say whether each body is exported
+  (`makeshift_eval::render::exported`). Spec §5 no longer says the
+  viewport shows every body. `MAKESHIFT_BENCH=selftest-visibility` checks
+  it on example 13.
 - **Typing a sketch's size** (design doc §6.1): a selected sketch shows
   its size beside the shape, width and height for a rectangle, ⌀ for a
   circle. Typing a number (or clicking a label) edits it in place: Tab

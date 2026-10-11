@@ -83,6 +83,8 @@ pub struct BodyRow {
     pub append_at: u32,
     /// Indentation of the body's statements, e.g. `"  "`.
     pub indent: String,
+    /// Exported (spec §11): shown in the viewport by default.
+    pub exported: bool,
 }
 
 /// A reference expression in the source and what it resolves to at the
@@ -461,6 +463,7 @@ mod tests {
                 span: Span { from: 0, to: 9 },
                 append_at: 10,
                 indent: "  ".into(),
+                exported: true,
             }],
             refs: vec![RefSpan { from: 1, to: 2, faces: vec![3], edges: vec![] }],
             ..Default::default()

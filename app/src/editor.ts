@@ -3,12 +3,14 @@
 
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { bracketMatching, indentUnit } from "@codemirror/language";
-import { ChangeSet, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorState, RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
+  GutterMarker,
   WidgetType,
   drawSelection,
+  gutter,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
@@ -147,6 +149,54 @@ function decoField() {
   return { set, field };
 }
 
+/** A body's visibility on its `body` header line (design doc §4.5): click to toggle. */
+export interface BodyMark {
+  name: string;
+  /** UTF-16 offset of the `body` header in the rendered revision. */
+  at: number;
+  visible: boolean;
+  exported: boolean;
+}
+
+class EyeMarker extends GutterMarker {
+  constructor(
+    readonly mark: BodyMark,
+    readonly onToggle: (name: string) => void,
+  ) {
+    super();
+  }
+  eq(o: EyeMarker): boolean {
+    return o.mark.name === this.mark.name && o.mark.visible === this.mark.visible && o.mark.exported === this.mark.exported;
+  }
+  toDOM(): Node {
+    const { name, visible, exported } = this.mark;
+    const el = document.createElement("span");
+    el.className = `cm-body-eye${visible ? "" : " cm-body-hidden"}`;
+    el.textContent = visible ? "◉" : "○";
+    el.title =
+      `${visible ? "Hide" : "Show"} ${name} in the viewport` +
+      (exported ? " (exported)" : " (not exported: hidden by default)");
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-pressed", String(visible));
+    el.addEventListener("mousedown", (e) => {
+      // Keep the caret (and focus) where it is.
+      e.preventDefault();
+      this.onToggle(name);
+    });
+    return el;
+  }
+}
+
+const setEyes = StateEffect.define<RangeSet<GutterMarker>>();
+const eyes = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(set, tr) {
+    set = set.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setEyes)) set = e.value;
+    return set;
+  },
+});
+
 const flash = decoField();
 const featureMark = decoField();
 const diagMarks = decoField();
@@ -208,6 +258,8 @@ export interface ShiftEditor {
    * Without a tracker the span is already in live-document offsets.
    */
   highlightFeature(span: Span | null, tracker: ChangeTracker | null): void;
+  /** Show an eye per body in the gutter; positions are from the rendered revision (`tracker`). */
+  setBodyMarks(marks: BodyMark[], tracker: ChangeTracker): void;
   setText(text: string): void;
 }
 
@@ -216,10 +268,13 @@ export function createEditor(
   doc: string,
   onDocChanged: (text: string, fromViewport: boolean) => void,
   onCaret: (pos: number | null) => void = () => {},
+  onToggleBody: (name: string) => void = () => {},
 ): ShiftEditor {
   const trackers = new Set<ChangeTracker>();
 
   const extensions: Extension[] = [
+    eyes,
+    gutter({ class: "cm-body-gutter", markers: (v) => v.state.field(eyes) }),
     lineNumbers(),
     highlightActiveLineGutter(),
     history(),
@@ -255,6 +310,10 @@ export function createEditor(
         ".cm-activeLine": { backgroundColor: "#1f232b" },
         ".cm-activeLineGutter": { backgroundColor: "#1f232b" },
         "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "#2f3a4f !important" },
+        ".cm-body-gutter .cm-gutterElement": { cursor: "pointer", padding: "0 2px 0 4px" },
+        ".cm-body-eye": { color: "#8a93a6" },
+        ".cm-body-eye:hover": { color: "#d7dae0" },
+        ".cm-body-eye.cm-body-hidden": { color: "#4b5263" },
         ".cm-feature": { backgroundColor: "rgba(77, 163, 255, 0.18)", borderRadius: "2px" },
         ".cm-diag-error": { textDecoration: "underline wavy #ff6b6b", textUnderlineOffset: "3px" },
         ".cm-diag-warning": { textDecoration: "underline wavy #e5c07b", textUnderlineOffset: "3px" },
@@ -331,6 +390,14 @@ export function createEditor(
           EditorView.scrollIntoView(s.from, { y: "nearest" }),
         ],
       });
+    },
+    setBodyMarks(marks, tracker) {
+      const len = view.state.doc.length;
+      const ranges = marks.map((m) => {
+        const at = Math.min(tracker.changes.mapPos(m.at, 1), len);
+        return new EyeMarker(m, onToggleBody).range(view.state.doc.lineAt(at).from);
+      });
+      view.dispatch({ effects: setEyes.of(RangeSet.of(ranges, true)) });
     },
     setText(text) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });

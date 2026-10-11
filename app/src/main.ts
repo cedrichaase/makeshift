@@ -7,6 +7,7 @@ import {
   forgetFile,
   inTauri,
   log,
+  newFile,
   onMenuFile,
   openFile,
   quit,
@@ -269,15 +270,19 @@ async function main(): Promise<void> {
     void forgetFile();
     loadDocument(select.value, "", EXAMPLES[select.value]);
   });
-  // File → Open… / Save / Save As… / Export… (toolbar or the native File menu).
-  // Loading a file replaces the text like picking an example: one undoable edit.
+  // File → New / Open… / Save / Save As… / Export… (toolbar or the native File
+  // menu). New and Open replace the text like picking an example: one undoable edit.
   let busy = false;
   const fileAction = async (what: string) => {
     if (busy) return;
     busy = true;
     try {
       const suggested = docState.name.replace(/\.shift$/, "").replace(/[^\w.-]+/g, "_");
-      if (what === "open") {
+      if (what === "new") {
+        const text = await newFile();
+        select.selectedIndex = -1;
+        loadDocument("untitled", "", text);
+      } else if (what === "open") {
         const f = await openFile();
         if (!f) return;
         select.selectedIndex = -1;
@@ -310,6 +315,7 @@ async function main(): Promise<void> {
       busy = false;
     }
   };
+  $("new").addEventListener("click", () => fileAction("new"));
   $("open").addEventListener("click", () => fileAction("open"));
   $("save").addEventListener("click", (e) => fileAction(e.shiftKey ? "save-as" : "save"));
   $("export").addEventListener("click", () => fileAction("export"));

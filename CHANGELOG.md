@@ -156,6 +156,9 @@ yet, so changes are grouped by date until 0.1.0.
 - **`corner(a, b)`** (spec §6.5): the inside angle, 0–180°, at the end
   point two lines share, for constraints such as
   `constrain corner(l1, l2) == 120deg`.
+- **File → New (⌘N)** in the app, also as a toolbar button: starts an
+  unsaved "untitled" document holding only the version header
+  (`makeshift 0.1`). Save then asks where to write it.
 - **File → Open… (⌘O), Save (⌘S) and Save As… (⇧⌘S)** in the app, also as
   toolbar buttons. They use native dialogs (`tauri-plugin-dialog`) and are
   desktop only.

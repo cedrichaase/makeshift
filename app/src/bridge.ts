@@ -87,6 +87,16 @@ export interface OpenedFile {
   text: string;
 }
 
+/**
+ * File → New: the text of a new document, only the version header (the
+ * Rust side takes the version from the parser). It is not a file yet, so
+ * Save asks where.
+ */
+export async function newFile(): Promise<string> {
+  if (!inTauri) return "makeshift 0.1\n"; // browser fallback
+  return invoke<string>("new_file");
+}
+
 /** File → Open…: native picker for `.shift` files. Null if cancelled. Throws a message on failure. */
 export async function openFile(): Promise<OpenedFile | null> {
   if (!inTauri) return null;
@@ -133,7 +143,7 @@ export async function exportFile(source: string, suggestedName: string): Promise
   return invoke<ExportedFile | null>("export_file", { source, suggestedName });
 }
 
-/** Calls `f` with `open`, `save`, `save-as` or `export` when that File menu item is chosen. */
+/** Calls `f` with `new`, `open`, `save`, `save-as` or `export` when that File menu item is chosen. */
 export async function onMenuFile(f: (id: string) => void): Promise<void> {
   if (inTauri) await listen<string>("menu-file", (e) => f(e.payload));
 }

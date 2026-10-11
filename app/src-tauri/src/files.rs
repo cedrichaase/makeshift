@@ -1,4 +1,4 @@
-//! File → Open… / Save / Save As… for `.shift` sources.
+//! File → New / Open… / Save / Save As… for `.shift` sources.
 //!
 //! The path of the current document lives here, not in the webview: Open
 //! and Save As set it from a native dialog, and Save writes only there, so
@@ -91,6 +91,18 @@ pub async fn save_file(
     Ok(Some(SavedFile { path: path.display().to_string(), name: name_of(&path) }))
 }
 
+/// File → New: the text of a new, empty document, which is only the
+/// version header. It is not a file yet, so Save asks where.
+#[tauri::command]
+pub fn new_file() -> String {
+    set_current(None);
+    new_source()
+}
+
+pub fn new_source() -> String {
+    format!("makeshift {}\n", makeshift_syntax::LANGUAGE_VERSION)
+}
+
 /// The editor switched to text that is not a file (an example).
 #[tauri::command]
 pub fn forget_file() {
@@ -150,14 +162,16 @@ pub fn write_source(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// The platform's default menu, with Open… (⌘O), Save (⌘S), Save As…
-/// (⇧⌘S) and Export… (⇧⌘E) at the top of the File menu. Choosing one emits
-/// `menu-file` with the item id (`open`, `save`, `save-as`, `export`); the
+/// The platform's default menu, with New (⌘N), Open… (⌘O), Save (⌘S), Save
+/// As… (⇧⌘S) and Export… (⇧⌘E) at the top of the File menu. Choosing one
+/// emits `menu-file` with the item id (`new`, `open`, `save`, `save-as`,
+/// `export`); the
 /// frontend does the rest.
 #[cfg(desktop)]
 pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
     let menu = Menu::default(app)?;
+    let new = MenuItem::with_id(app, "new", "New", true, Some("CmdOrCtrl+N"))?;
     let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
     let save_as = MenuItem::with_id(app, "save-as", "Save As…", true, Some("CmdOrCtrl+Shift+S"))?;
@@ -174,9 +188,10 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             file.prepend(&save_as)?;
             file.prepend(&save)?;
             file.prepend(&open)?;
+            file.prepend(&new)?;
         }
         // no File menu on this platform's default: add one after the app menu
-        None => menu.insert(&Submenu::with_items(app, "File", true, &[&open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &export])?, 1)?,
+        None => menu.insert(&Submenu::with_items(app, "File", true, &[&new, &open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &export])?, 1)?,
     }
     Ok(menu)
 }
@@ -186,7 +201,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 pub fn on_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     use tauri::Emitter;
     let id = event.id().as_ref();
-    if matches!(id, "open" | "save" | "save-as" | "export") {
+    if matches!(id, "new" | "open" | "save" | "save-as" | "export") {
         let _ = app.emit("menu-file", id);
     }
 }
@@ -199,6 +214,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("makeshift-files-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn new_source_is_only_the_header() {
+        assert_eq!(new_source(), "makeshift 0.1\n");
     }
 
     #[test]

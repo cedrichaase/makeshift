@@ -9,17 +9,96 @@ A CAD tool for makers and 3D printing:
 Targets macOS, Linux and iPadOS (pen-first), and maybe other tablets and the
 web. The text format is meant to be easy for LLMs to read and write.
 
-Status: **language design**. Nothing renders yet.
+Status: **early prototype**.
+- `makeshift render` turns 10 of the 12 corpus examples into watertight
+  3MF/STL files.
+- The macOS app evaluates as you type and supports push/pull on faces
+  driven by a literal.
+
+See [`CHANGELOG.md`](CHANGELOG.md) for what works and what is missing.
+
+## Build and run the app (macOS)
+
+You need:
+- Node 20+
+- Rust, via rustup
+- Homebrew's OpenCASCADE: `brew install opencascade`. The build expects it
+  at `/opt/homebrew/opt/opencascade`; set `OCCT_DIR` if yours is elsewhere.
+
+```sh
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH   # Homebrew's rustup isn't on PATH by default
+export CARGO_BUILD_JOBS=4                        # keeps an 8 GB machine usable while building
+cd app
+npm install                                      # first time only
+```
+
+**Development:** hot reload, the quickest way to try things.
+
+```sh
+npm run tauri dev
+```
+
+This starts the Vite dev server and opens the app window. Frontend edits
+reload at once, and Rust edits trigger a rebuild. It is a debug build, so
+evaluation is slower than in release.
+
+**Release:** a standalone `.app` with realistic performance.
+
+```sh
+npx tauri build --bundles app
+open src-tauri/target/release/bundle/macos/makeshift.app
+```
+
+The first release build takes about 10 minutes on an M1 MacBook Air, most of
+it link-time optimisation. Later builds are faster when only app code
+changes.
+
+**In the app:**
+- It opens on `04_enclosure`. Pick other examples in the toolbar, or use
+  Open… / Save / Export… (⌘O, ⌘S, ⇧⌘E).
+- Edits re-render 150 ms after you stop typing.
+- Drag a face to push/pull it. The two "Demo:" examples have draggable
+  faces. Hover a face to see its reference, and why it isn't draggable if
+  it isn't.
+- Clicking a face highlights the feature that made it.
+
+**Checks:**
+
+```sh
+npm test                          # frontend unit tests
+(cd src-tauri && cargo test)      # app Rust side (needs OCCT)
+MAKESHIFT_BENCH=selftest src-tauri/target/release/bundle/macos/makeshift.app/Contents/MacOS/makeshift-app
+```
+
+The last command launches the release app and drags the extrude demo's cap.
+It checks that `by:` is rewritten and that Cmd+Z undoes it, then logs a
+`SELFTEST …` line and quits.
+
+More detail, including iPadOS simulator builds, benchmarks and input
+handling, is in [`app/README.md`](app/README.md).
+
+## Command line
+
+From the repository root:
+
+```sh
+cargo test --workspace                                         # needs OCCT
+cargo run -p makeshift-cli -- fmt --check examples
+cargo run -p makeshift-cli -- check examples
+cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/spacer.3mf
+```
 
 ## Layout
 
 | Path | What |
 |---|---|
 | [`docs/language/spec.md`](docs/language/spec.md) | language specification v0.1 (draft) |
+| [`crates/`](crates/) | Rust workspace: syntax, formatter, evaluator, OCCT kernel, `makeshift` CLI |
+| [`app/`](app/) | desktop/iPad app: Tauri 2, CodeMirror 6, three.js |
 | [`examples/`](examples/) | corpus of real maker parts written in the language |
 | [`docs/decisions/`](docs/decisions/) | architecture decision records |
 | [`docs/research/`](docs/research/) | background research (kernel comparison, …) |
-| [`tools/shiftcheck.py`](tools/shiftcheck.py) | throwaway syntax and layout checker for the draft grammar |
+| [`tools/shiftcheck.py`](tools/shiftcheck.py) | original Python syntax checker, superseded by `makeshift check` |
 
 ## Decisions so far
 
@@ -30,14 +109,12 @@ Status: **language design**. Nothing renders yet.
 
 ## Next steps
 
-1. Review the spec's open questions (§15).
-2. Kernel spike: OCCT 8 built for macOS, Linux and iOS, with a small C++
-   facade and Rust via `cxx`. Test case: box → fillet → hole → emboss text →
-   3MF.
-3. Rust workspace:
-   - lossless parser (rowan-style syntax tree)
-   - `makeshift fmt`
-   - `makeshift check`
-   - the corpus as golden tests
-4. Evaluator → kernel → `makeshift render part.shift -o part.3mf`.
-5. UI framework spike (leaning Tauri 2 + CodeMirror 6 + three.js/WebGPU).
+1. Review the spec's open questions (§15), including the default font for
+   `text`, which blocks two corpus examples.
+2. Push/pull on more faces: follow `param` defaults, sketch dimensions,
+   then `push` (spec §13).
+3. OCCT 8 built for iOS, so the iPad app can evaluate.
+4. Linux (WebKitGTK) and real iPad/Pencil testing.
+
+The full list of gaps is under **Known gaps** in
+[`CHANGELOG.md`](CHANGELOG.md).

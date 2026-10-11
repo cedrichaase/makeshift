@@ -7,6 +7,51 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Evaluation goes on after an error** (spec §14): a failing top-level
+  statement (a body, a sketch, an `assert`, a binding) no longer stops
+  the program. Every independent error is reported, in source order. Names
+  the failed statement would have bound are poisoned: using them fails
+  quietly instead of repeating the error. Inside a body the first error
+  still ends the body.
+- **`body.face_near(p)`** (spec §8): picks the face nearest to `p`, by the
+  exact distance to the face (`Kernel::face_distances`, OCCT
+  `BRepExtrema_DistShapeShape`, which leaves triangulations alone), with
+  the same "fragile" warning as `edge_near`.
+- **`.bounds` on planar faces** (spec §4): in the face's sketch frame
+  (§6.2), so `.w` / `.h` run along u / v and `.min` / `.max` are vec2.
+  Works on coplanar face sets; curved faces are an error.
+- **`param` `options:` and `step:`** (spec §5) are enforced for the default
+  and for `-D` overrides. `step:` counts whole steps from `min:` (from 0
+  without it), to within 1e-6 of a step. Other labels on `param` warn, with
+  "did you mean".
+- **`==` / `!=` on tuples, points, lists and directions** (spec §4):
+  component-wise and exact; directions compare normalised
+  (`(0, 0, 2) == z`). They used to be always false.
+- **Shadowing lint** (spec §5): a binding in an inner scope (a body, a
+  sketch, a loop, an `if`, a macro body) that hides an outer name or a
+  built-in (`x`, `z`, `m3`, `floor`, …) warns. `def` parameters don't, and
+  top-level names (07's `param floor`) aren't inner scopes. Repeated
+  warnings (a loop, a solver re-run) are reported once.
+- **`help:` lines for reference errors** (spec §14): a face a `shell`
+  removed suggests the shell's `.inner` faces (`walls.inner.min(z)`); one a
+  `cut`, `hole`, `fillet` … removed suggests that feature's own faces
+  (`cut1.end`, `cut1.sides`, or a binding to add); a misspelt generated
+  name gets "did you mean" (`blk.tpo` → `.top`). The CLI prints them.
+- **`makeshift fmt --suggest-refs [--write]`** (spec §8): for every
+  `face_near` / `edge_near` pick, the most stable reference that names the
+  same faces or edges where the pick is used (resolved in the source cut
+  off before the pick's statement, so a fillet that consumes the picked
+  edge doesn't matter), with any lazy binding it needs. `--write` applies
+  them and formats. `makeshift_eval::suggest`,
+  `refwriter::write_face_reference`. Plain `fmt` still doesn't evaluate.
+- **Reference stability warning** (spec §8.1): `makeshift_eval::Session`
+  compares each evaluation with the previous one and warns at references
+  whose face or edge count changed. References are keyed by their text,
+  occurrence and enclosing statements (binding name, or kind and ordinal),
+  so edits elsewhere don't disturb the comparison
+  (`Outcome::ref_counts`, `stability_warnings`). The app keeps one session
+  for the document's own renders (`render(source, session, reset)`; drag
+  candidates don't take part), so the warning shows in the editor.
 - **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
   closed entity's outline outward, or inward for a negative `by:`, with
   round joins where the outline would open up and sharp corners where it
@@ -220,7 +265,6 @@ yet, so changes are grouped by date until 0.1.0.
   - `MAKESHIFT_BENCH=selftest-sketch` cuts a rectangle into a face and
     extrudes a circle from the bed.
   - `body.edge_near(p)` picks (spec §8), with a "fragile" warning.
-    `face_near` reports `unsupported`.
 - **The app renders with the real evaluator** (macOS). `render` runs
   `makeshift-eval` on OCCT instead of the stub. All bodies are shown in
   model space, and the example picker loads the corpus.
@@ -321,6 +365,12 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **`.near(p)` uses the nearest point** of each face or edge, not its
+  centroid (spec §8). Ties within 1e-6 mm go to the closer centroid, then
+  the lower index; `edge_near` breaks ties the same way.
+- **Spec §3.5:** no longer cites "a block-taking `def`" as an example of a
+  command with a block; §9 defines no block arguments, and the evaluator
+  rejects a block after any command (wording fixed, behaviour unchanged).
 - **Faster evaluation of bodies built in many steps:** the Gridfinity
   baseplate (`13`) evaluates in 1.9 s instead of 3.0 s at 2 × 2 cells, and
   in 8.6 s instead of 20.9 s at 4 × 3; the output files are byte-identical.
@@ -379,10 +429,11 @@ yet, so changes are grouped by date until 0.1.0.
     `param`'s default isn't followed (`by: wall`), so most corpus faces
     aren't draggable yet: in 04_enclosure only the lid's lip cap is.
   - Dragging a sketch-dimension side face, and `push` for every other face.
-  - The warning when a reference's face count changes between evaluations
-    (§8.1) needs an editor session that persists state.
   - Coplanar faces left by 3D booleans aren't merged.
-  - Evaluation stops at the first error.
+  - Inside a body, evaluation still stops at the body's first error.
+  - The `shell` help line is only reached when OCCT reports a shelled face
+    as removed; the open face normally survives as the rim (§8.1), so no
+    test covers it.
 - **Untested:**
   - `selftest-sketch` was only run with the screen locked, where WebKit
     suspends the page's timers after a few seconds. It got as far as the

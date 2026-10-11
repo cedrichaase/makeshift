@@ -10,10 +10,22 @@ export const inTauri = isTauri();
  * `render(source)` → decoded mesh: the source evaluated by makeshift-eval on
  * the OCCT kernel. Binary payload (see `src-tauri/src/mesh.rs`). Check
  * `meta.stale` (superseded, drop it) and `meta.ok` (evaluation failed).
+ *
+ * `session`: this is a render of the document itself, not a drag candidate,
+ * so the backend compares it with the previous one and warns about
+ * references whose face or edge count changed (spec §8.1). `reset`: another
+ * document was loaded, so start that comparison afresh.
  */
-export async function renderMesh(source: string): Promise<MeshData> {
+export async function renderMesh(
+  source: string,
+  opts: { session?: boolean; reset?: boolean } = {},
+): Promise<MeshData> {
   if (!inTauri) return decodeMesh(browserFallback());
-  const buf = await invoke<ArrayBuffer>("render", { source });
+  const buf = await invoke<ArrayBuffer>("render", {
+    source,
+    session: opts.session ?? false,
+    reset: opts.reset ?? false,
+  });
   return decodeMesh(buf);
 }
 

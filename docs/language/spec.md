@@ -221,9 +221,12 @@ label       = IDENT ":" expr ;
 subject     = expr ;            (* first token ∈ IDENT NUMBER STRING true false none through *)
 ```
 
-A command line with a block (for example a call to a block-taking `def`)
-uses `command NEWLINE block`. Command and `def` heads are bare identifiers,
-never dotted paths.
+The grammar lets a command line open a block (`command NEWLINE block`), but
+in v0 no command takes one: a `def` macro is called with labels only (§9),
+and a command followed by a block is an error. (2026-10-12: this sentence
+used to give "a call to a block-taking `def`" as an example, but §9 defines
+no block arguments.) Command and `def` heads are bare identifiers, never
+dotted paths.
 
 ---
 
@@ -258,12 +261,16 @@ never dotted paths.
 **Members:**
 - `vec2` and `vec3` expose `.x .y .z`.
 - A face exposes `.center` (a vec3, the centroid) and `.normal` (a dir).
-  Planar faces also expose `.bounds`.
+  Planar faces (and sets of coplanar faces) also expose `.bounds`, in the
+  face's sketch frame (§6.2): `.w` and `.h` along u and v, `.min` and
+  `.max` as vec2 (2026-10-12).
 - `bounds` exposes `.w .h .min .max`. Sketch entities expose `.bounds` in
   their sketch frame.
 
 **Comparisons** of lengths use exact values. Kernel tolerances only apply
-inside the kernel.
+inside the kernel. `==` and `!=` compare tuples, points and lists
+component-wise, and directions after normalising (`(0, 0, 2) == z`);
+values of different kinds are unequal (2026-10-12).
 
 ---
 
@@ -278,7 +285,10 @@ inside the kernel.
   `body`s, `assert`s and `export`s.
 - **Parameters** (`param`) are top-level values a UI can override (the
   customizer, the CLI `-D wall=3mm`, an LLM). They take optional labels
-  `min:` `max:` `step:` `options: [...]`.
+  `min:` `max:` `step:` `options: [...]`, which the default and every
+  override must satisfy. `options:` lists the allowed values. `step:`
+  requires a whole number of steps from `min:` (from zero without `min:`),
+  to within 1e-6 of a step. Any other label earns a warning (2026-10-12).
 - **Exports** say what gets written out (§11). Without any `export`, the
   CLI exports every top-level body. The viewport shows the exported bodies
   and hides the others; hiding and showing bodies there is view state, not
@@ -636,15 +646,19 @@ Collections (`faces`, `edges`) support:
   use `.where(normal: dir)`)
 - `.max(dir)` / `.min(dir)`, the extreme element by centroid; elements
   tied with it (within 1e-6 mm) are kept, so a split face stays whole
-- `.near(point)`, the nearest element
+- `.near(point)`, the nearest element, by the distance to its nearest
+  point; ties (within 1e-6 mm) go to the closer centroid, then the lower
+  index (2026-10-12)
 - `.except(set)`
 - `+` (union)
 - `[i]`, by index, which earns a lint warning because it is unstable
 
 **3. Picks (fragile).** `bracket.face_near((x, y, z))` and
 `bracket.edge_near(…)` are the last resort, used by the GUI when nothing
-better resolves to the clicked element. The linter flags them, and
-`makeshift fmt --suggest-refs` proposes replacements.
+better resolves to the clicked element. They pick the face or edge nearest
+to the point, with the same tie rule as `.near`. The linter flags them, and
+`makeshift fmt --suggest-refs` proposes replacements: the most stable
+reference that names the same geometry where the pick is used.
 
 **Edge naming** follows the same scheme: a feature's `.edges` are all edges
 of its generated faces, `face.edges` are a face's boundary edges, and
@@ -686,7 +700,10 @@ These rules are informed by the kernel spike, `docs/research/kernel-spike.md`.
   - `bottom` / `top` = −Z / +Z
 - **Stability warning:** the evaluator warns when a reference's face or edge
   count changes between two evaluations of the same program, since that
-  usually means an edit changed topology under it.
+  usually means an edit changed topology under it. References are matched
+  by their text, occurrence and enclosing statements (binding name, or kind
+  and ordinal), so edits elsewhere don't disturb the comparison. The
+  editor compares consecutive renders of the document (2026-10-12).
 
 ---
 
@@ -904,7 +921,10 @@ Editor rules:
 ## 14. Diagnostics
 
 Every error has a primary source span, a message in plain terms, and, where
-possible, a fix:
+possible, a fix. Evaluation goes on after an error in a top-level
+statement; the names that statement would have bound are unavailable, and
+their uses are not reported again, so each error is reported once
+(2026-10-12):
 
 ```
 error: reference `plate.end` no longer exists
@@ -919,7 +939,9 @@ Classes of error:
 - syntax errors
 - name errors (with "did you mean")
 - unit errors (`expected length, found angle`)
-- reference errors (§8)
+- reference errors (§8), with what to use instead: the shell's `.inner`
+  faces, the faces of the feature that removed the face, or "did you mean"
+  for a misspelt generated name (`.tpo` → `.top`)
 - solver errors (over- or under-constrained, with the constraints listed)
 - kernel errors: the feature and its line, plus the kernel's reason, for
   example `fillet r: 3 is too large for edge (max ≈ 2.4mm)`

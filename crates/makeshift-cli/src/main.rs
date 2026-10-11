@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! makeshift fmt [--check] [--stdout] FILES...
+//! makeshift fmt --suggest-refs [--write] FILES...
 //! makeshift check FILES...
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! ```
@@ -9,6 +10,7 @@
 mod check;
 mod render;
 mod report;
+mod suggest;
 
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +26,10 @@ Usage:
       Format files in place (spec §12). With --check, only report files
       that are not formatted. With --stdout, print the result instead of
       writing it. `-` reads standard input and writes standard output.
+  makeshift fmt --suggest-refs [--write] FILES...
+      Evaluate each file and, for every fragile pick (`face_near`,
+      `edge_near`, spec §8), propose the most stable reference that names
+      the same faces or edges. With --write, apply them and format.
   makeshift check FILES...
       Report syntax errors and undefined names.
   makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
@@ -143,7 +149,17 @@ fn collect_shift_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()
 }
 
 fn fmt(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
-    let (flags, files) = inputs(args, &["--check", "--stdout"])?;
+    let (flags, files) = inputs(args, &["--check", "--stdout", "--suggest-refs", "--write"])?;
+    if flags.iter().any(|f| f == "--suggest-refs") {
+        let write = flags.iter().any(|f| f == "--write");
+        if flags.iter().any(|f| f == "--check" || f == "--stdout") {
+            return Err("`--suggest-refs` cannot be combined with --check or --stdout".into());
+        }
+        return suggest::suggest_refs(&files, write, reporter);
+    }
+    if flags.iter().any(|f| f == "--write") {
+        return Err("`--write` only applies to `--suggest-refs`".into());
+    }
     let check_only = flags.iter().any(|f| f == "--check");
     let to_stdout = flags.iter().any(|f| f == "--stdout");
     let mut ok = true;

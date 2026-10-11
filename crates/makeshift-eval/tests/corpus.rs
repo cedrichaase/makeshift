@@ -331,15 +331,78 @@ fn renders_are_deterministic() {
 }
 
 #[test]
-fn unsupported_features_are_diagnostics() {
-    for (file, what) in [
-        ("02_calibration_cube.shift", "unsupported: `text`"),
-        ("05_name_tag.shift", "unsupported: `text`"),
-    ] {
-        let (_, src) = example(file);
-        let d = fail(&src);
-        assert!(d.message.contains(what), "{file}: {}", d.message);
-    }
+fn calibration_cube() {
+    let r = render("02_calibration_cube.shift", &[]);
+    let v = r.volume("cube");
+    // three letters, 8 mm cap height, 0.6 mm deep: a few mm³ each
+    assert!(v < 8000.0 - 5.0 && v > 8000.0 - 60.0, "{v}");
+    bbox(r.mesh("cube"), [-10.0, -10.0, 0.0], [10.0, 10.0, 20.0]);
+    // 6 box faces + a floor and walls for each of X, Y and Z
+    assert!(r.faces("cube") > 6 + 3 * 5, "{}", r.faces("cube"));
+}
+
+#[test]
+fn name_tag() {
+    let r = render("05_name_tag.shift", &[]);
+    let letters = r.mesh("letters");
+    // the letters are 0.8 mm tall and within the 44 mm budget; nothing in
+    // MAKESHIFT descends, so the height is the cap height plus the S's
+    // overshoot
+    let w = letters.bbox.1[0] - letters.bbox.0[0];
+    assert!(w > 30.0 && w <= 44.0, "{w}");
+    close(letters.bbox.1[2] - letters.bbox.0[2], 0.8, 1e-3);
+    close(letters.bbox.1[1] - letters.bbox.0[1], 5.0, 0.04);
+    assert_eq!(r.k.solid_count(r.body("letters")).unwrap(), 9);
+}
+
+fn text_src(sketch: &str) -> String {
+    format!("makeshift 0.1\n\nsketch s\n{sketch}\nbody b\n  extrude s by: 1\n")
+}
+
+#[test]
+fn text_counters_follow_containment() {
+    let p = std::path::Path::new("text.shift");
+    let o = render_src(p, &text_src("  t = text \"O\" size: 12mm"), &[]);
+    let ring = o.volume("b");
+    assert_eq!(o.k.solid_count(o.body("b")).unwrap(), 1);
+
+    // inside a rect the O's ring is a hole and its counter material (§6.4)
+    let src = text_src(
+        "  r = rect size: (30, 20)\n  t = text \"O\" size: 12mm align: center valign: center",
+    );
+    let r = render_src(p, &src, &[]);
+    close(r.volume("b"), 600.0 - ring, 1e-6);
+    assert_eq!(r.k.solid_count(r.body("b")).unwrap(), 2);
+
+    // as an operand, text is its ink: `r - t` removes the ring only
+    let src = text_src(
+        "  r = rect size: (30, 20)\n  t = text \"O\" size: 12mm align: center valign: center\n  plate = r - t",
+    );
+    let d = render_src(p, &src, &[]);
+    close(d.volume("b"), 600.0 - ring, 1e-6);
+    assert_eq!(d.k.solid_count(d.body("b")).unwrap(), 2);
+}
+
+#[test]
+fn text_is_deterministic() {
+    let src = text_src("  text \"Make 42!\" size: 7mm font: \"Inter Bold\"");
+    let a = render_src(std::path::Path::new("det_a.shift"), &src, &[]);
+    let b = render_src(std::path::Path::new("det_b.shift"), &src, &[]);
+    assert_eq!(a.volume("b"), b.volume("b"));
+    assert_eq!(a.faces("b"), b.faces("b"));
+}
+
+#[test]
+fn unknown_font_is_a_diagnostic() {
+    let src = "makeshift 0.1\nsketch s\n  text \"hi\" size: 5mm font: \"Comic Sans\"\n";
+    let d = fail(src);
+    assert!(
+        d.message.contains("unknown font \"Comic Sans\""),
+        "{}",
+        d.message
+    );
+    assert!(d.message.contains("\"Inter Bold\""), "{}", d.message);
+    assert_eq!(&src[d.range], "\"Comic Sans\"");
 }
 
 // ------------------------------------------------------------- negatives --

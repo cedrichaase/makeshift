@@ -31,7 +31,8 @@ pub(crate) mod bridge {
 
     /// A 2D segment for the general profile builder (`extrude_profile`,
     /// `revolve_profile`). kind 0 = line (x0,y0)->(x1,y1); 1 = full circle
-    /// centre (x0,y0) radius x1; 2 = arc (x0,y0)->(x1,y1) through (xm,ym).
+    /// centre (x0,y0) radius x1; 2 = arc (x0,y0)->(x1,y1) through (xm,ym);
+    /// 3 = cubic Bézier (x0,y0)->(x1,y1) with control points (xm,ym), (xc,yc).
     /// Segments with the same `loop_id` form one closed loop, in order.
     #[derive(Debug, Clone)]
     struct Seg2 {
@@ -43,6 +44,8 @@ pub(crate) mod bridge {
         y1: f64,
         xm: f64,
         ym: f64,
+        xc: f64,
+        yc: f64,
         tag: String,
     }
 

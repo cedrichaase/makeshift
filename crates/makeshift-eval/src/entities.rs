@@ -5,6 +5,7 @@ use makeshift_kernel::Vec2;
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator};
 use crate::sketch::{self, Entity};
+use crate::text;
 use crate::value::Value;
 
 /// Compass anchor → position of `at:` within the bounds, each in −1..1.
@@ -229,13 +230,56 @@ impl Evaluator<'_> {
                 sketch::polyline(id, frame, pts, closed).map_err(size_err)?
             }
             "text" => {
-                return Err(Box::new(
-                    Diagnostic::error(
-                        "unsupported: `text` (font outlines are not implemented yet; the default font is spec §15.7)",
-                        args.head_range,
-                    )
-                    .with_label("text is not supported by this evaluator"),
-                ));
+                let (sv, sr) = args
+                    .subject
+                    .as_ref()
+                    .ok_or_else(|| size_err("`text` needs a string, as in `text \"hi\"`".into()))?;
+                let Value::Str(string) = sv else {
+                    return err(
+                        format!("`text` expected a string, found {}", sv.type_name()),
+                        *sr,
+                    );
+                };
+                let font = match args.get("font") {
+                    Some((Value::Str(f), _)) => f.to_string(),
+                    Some((v, r)) => {
+                        return err(
+                            format!("`font:` expected a string, found {}", v.type_name()),
+                            r,
+                        );
+                    }
+                    None => text::DEFAULT_FONT.to_string(),
+                };
+                let size =
+                    len(self, "size")?.ok_or_else(|| size_err("`text` needs `size:`".into()))?;
+                let align = match args.get("align") {
+                    Some((v, r)) => match self.to_symbol(v, r, &["left", "center", "right"])? {
+                        "center" => text::Align::Center,
+                        "right" => text::Align::Right,
+                        _ => text::Align::Left,
+                    },
+                    None => text::Align::Left,
+                };
+                let valign = match args.get("valign") {
+                    Some((v, r)) => {
+                        match self.to_symbol(v, r, &["baseline", "center", "top", "bottom"])? {
+                            "center" => text::VAlign::Center,
+                            "top" => text::VAlign::Top,
+                            "bottom" => text::VAlign::Bottom,
+                            _ => text::VAlign::Baseline,
+                        }
+                    }
+                    None => text::VAlign::Baseline,
+                };
+                let at = at_pt.unwrap_or([0.0, 0.0]);
+                let l = text::layout(id, string, &font, at, size, align, valign).map_err(|m| {
+                    let r = match args.get("font") {
+                        Some((_, r)) if m.starts_with("unknown font") => r,
+                        _ => range,
+                    };
+                    Box::new(Diagnostic::error(m, r))
+                })?;
+                sketch::text(id, frame, l.glyphs, l.bounds)
             }
             "offset" => {
                 return err(

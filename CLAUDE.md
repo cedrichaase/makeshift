@@ -98,10 +98,10 @@ Don't reopen these without the user:
 - OCCT is the kernel
 - sketch entity names are usable unqualified unless ambiguous (§6.1)
 - the fastener table (§10.2)
+- the default font for `text`: bundled Inter (§6.3, §15.7)
 - the UI stack is Tauri 2 + CodeMirror 6 + three.js
 
 **Ask the user** before deciding any of these:
-- the default font for `text`
 - the counterbore print allowance
 - print-fit variants (§10.2)
 - device signing / the bundle id (`org.makeshift.app` needs renaming)

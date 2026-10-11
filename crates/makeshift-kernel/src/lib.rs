@@ -101,6 +101,15 @@ pub enum Seg {
         b: Vec2,
         tag: String,
     },
+    /// Cubic Bézier from `a` to `b` with control points `c1`, `c2` (glyph
+    /// outlines).
+    Bezier {
+        a: Vec2,
+        c1: Vec2,
+        c2: Vec2,
+        b: Vec2,
+        tag: String,
+    },
 }
 
 /// A closed loop of a [`Region`].

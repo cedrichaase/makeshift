@@ -10,7 +10,7 @@ Targets macOS, Linux and iPadOS (pen-first), and maybe other tablets and the
 web. The text format is meant to be easy for LLMs to read and write.
 
 Status: **early prototype**.
-- `makeshift render` turns 10 of the 12 corpus examples into watertight
+- `makeshift render` turns all 12 corpus examples into watertight
   3MF/STL files.
 - The macOS app evaluates as you type and supports push/pull on faces
   driven by a literal.
@@ -109,8 +109,7 @@ cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/
 
 ## Next steps
 
-1. Review the spec's open questions (§15), including the default font for
-   `text`, which blocks two corpus examples.
+1. Review the spec's open questions (§15).
 2. Push/pull on more faces: follow `param` defaults, sketch dimensions,
    then `push` (spec §13).
 3. OCCT 8 built for iOS, so the iPad app can evaluate.

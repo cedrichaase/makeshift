@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 makeshift-syntax = { path = "../makeshift-syntax" }
 makeshift-kernel = { path = "../makeshift-kernel" }
+rustybuzz = "0.20.1"

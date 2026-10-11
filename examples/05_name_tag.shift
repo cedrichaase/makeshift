@@ -6,7 +6,7 @@ makeshift 0.1
 # plane, assertions on sketch geometry, multi-body 3MF export.
 
 param name = "MAKESHIFT"
-param text_size = 6mm
+param text_size = 5mm
 param plate_t = 2mm
 param relief = 0.8mm
 

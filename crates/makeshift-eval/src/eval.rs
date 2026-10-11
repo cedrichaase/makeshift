@@ -1767,7 +1767,7 @@ impl<'a> Evaluator<'a> {
         };
         for v in [&a, &b] {
             if let Value::Entity(e) = v
-                && e.closed.is_none()
+                && !e.is_region()
             {
                 return err(
                     format!(

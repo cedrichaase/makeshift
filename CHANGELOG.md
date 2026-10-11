@@ -57,7 +57,27 @@ yet, so changes are grouped by date until 0.1.0.
   bodies, the triangle count, and whether the mesh is watertight. Desktop
   only.
 
+- **`text` sketch entity** (spec §6.3). Glyph outlines come from bundled
+  fonts, Inter 4.1 Regular and Bold (SIL OFL, in
+  `crates/makeshift-eval/fonts/`), shaped with rustybuzz (kerning,
+  ligatures). `size:` is the cap height. `align:` / `valign:` use the
+  advance width and font metrics. Glyph contours take part in containment
+  like any other loop, so letters cut into a plate keep their counters, and
+  text works as a region-arithmetic operand. An unknown `font:` is a
+  diagnostic that lists the bundled fonts. Output is deterministic: no
+  system fonts are used.
+  - All 12 corpus examples now render. `02_calibration_cube` evaluates in
+    about 80 ms and `05_name_tag` in about 40 ms.
+- **Kernel:** cubic Bézier profile segments (`Seg::Bezier`), so letters
+  are smooth curves, not polygons.
+
+### Decided
+- **Default font for `text`:** Inter, bundled (spec §15.7).
+
 ### Changed
+- **`examples/05_name_tag`:** `text_size` is 5 mm, down from 6 mm. With
+  `size:` defined as the cap height, "MAKESHIFT" in Inter Bold at 6 mm is
+  about 48 mm wide, which fails the example's own 44 mm assertion.
 - The IPC and viewport benchmarks get their synthetic torus from a
   `bench_mesh` command. The `# stub:` directives are gone along with the
   stub.
@@ -66,8 +86,7 @@ yet, so changes are grouped by date until 0.1.0.
 
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
-  - `text`: no default font has been chosen (spec §15.7). This blocks
-    `examples/02_calibration_cube` and `05_name_tag`.
+  - multi-line `text`, and fonts other than the bundled ones.
   - `push`, `style: nut`, the `offset` entity, `polyline round:`,
     `sketch.only` / `region_near`, `symmetric()` constraints, `draft:` on
     `cut`, STEP export.

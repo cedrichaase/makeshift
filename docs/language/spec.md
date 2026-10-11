@@ -353,6 +353,26 @@ Every entity accepts `construction: true`, which makes it reference geometry
 only. `anchor:` takes the 9 compass points of the entity's bounds:
 `center top bottom left right top_left top_right bottom_left bottom_right`.
 
+**Text** (decided 2026-10-11). `text "hi" at: p size: 5mm` lays out one
+line of text with its anchor at `p`:
+
+- `size:` is required. It is the **cap height**, the height of "H", so
+  `size: 8mm` makes capitals 8 mm tall. Round letters overshoot it slightly.
+- `align:` (default `left`) places `at:` at the start, middle or end of the
+  advance width. `valign:` (default `baseline`) uses font metrics, not the
+  ink: `top` is the cap height, `center` half of it, and `bottom` the
+  descender. So the text doesn't move when the string changes.
+- `font:` names a font **bundled with makeshift**. System fonts are never
+  used, so the same text gives the same geometry everywhere (§1.7). The
+  bundled fonts are `"Inter"` (the default) and `"Inter Bold"`, Inter 4.1
+  under the SIL Open Font License. Names ignore case, and `"Inter Regular"`
+  means `"Inter"`.
+- Kerning and ligatures are applied. A line break is `unsupported`.
+- Each glyph contour joins the containment classification as a separate
+  loop (§6.4). As a region-arithmetic operand, text is its ink: `r - t`
+  removes the letters' strokes, so counters stay as islands.
+- `.bounds` is the box around the ink.
+
 **Broadcasting.** When a placement label such as `at:` receives a list of
 points, the entity is created once per point, and the binding is a list:
 `holes = circle at: r.corners d: 3` creates four circles.
@@ -815,8 +835,10 @@ Classes of error:
    parts library (gridfinity, threads).
 6. **Threads:** real helical geometry or modelled clearance? Probably a
    `thread` feature that is cosmetic by default.
-7. **Default font** shipped for `text` (OFL-licensed) and how fonts are
-   referenced deterministically.
+7. ~~Default font~~ **Decided 2026-10-11:** Inter (OFL), bundled as
+   `"Inter"` and `"Inter Bold"`. Fonts are referenced by name from the
+   bundled set only (§6.3). Loading font files from the project is still
+   open.
 8. **Assemblies / multi-part placement** for display (`place lid at: …`)
    versus export-only orientation.
 9. **Constraint solver** choice and licence (§6.5). The v0 evaluator uses

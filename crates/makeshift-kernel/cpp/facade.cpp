@@ -20,6 +20,8 @@
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
 #include <GC_MakeArcOfCircle.hxx>
+#include <Geom_BezierCurve.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <Geom_TrimmedCurve.hxx>
 #include <LocOpe_DPrism.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
@@ -468,7 +470,7 @@ std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_
 }
 
 // ---------------------------------------------------------------------------
-// general profiles (lines, arcs, circles; region programs)
+// general profiles (lines, arcs, Béziers, circles; region programs)
 
 namespace {
 
@@ -562,6 +564,16 @@ TopoDS_Face loop_face(const gp_Ax3& ax, const std::vector<const Seg2*>& L, TagMa
       if (sg.kind == 0) {
         if (std::hypot(sg.x1 - sg.x0, sg.y1 - sg.y0) < 1e-9) fail("profile: zero-length segment");
         e = BRepBuilderAPI_MakeEdge(va, vb).Edge();
+      } else if (sg.kind == 3) {
+        TColgp_Array1OfPnt poles(1, 4);
+        poles(1) = to3d(sg.x0, sg.y0);
+        poles(2) = to3d(sg.xm, sg.ym);
+        poles(3) = to3d(sg.xc, sg.yc);
+        poles(4) = to3d(sg.x1, sg.y1);
+        Handle(Geom_BezierCurve) bz = new Geom_BezierCurve(poles);
+        BRepBuilderAPI_MakeEdge me(bz, va, vb);
+        if (!me.IsDone()) fail("profile: could not build curve edge");
+        e = me.Edge();
       } else {
         GC_MakeArcOfCircle arc(to3d(sg.x0, sg.y0), to3d(sg.xm, sg.ym), to3d(sg.x1, sg.y1));
         if (!arc.IsDone()) fail("profile: degenerate arc");

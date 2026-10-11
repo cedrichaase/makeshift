@@ -25,22 +25,30 @@ pub enum PSeg {
         b: Vec2,
         tag: String,
     },
+    /// Cubic Bézier (glyph outlines).
+    Bezier {
+        a: Vec2,
+        c1: Vec2,
+        c2: Vec2,
+        b: Vec2,
+        tag: String,
+    },
 }
 
 impl PSeg {
     pub fn start(&self) -> Vec2 {
         match self {
-            PSeg::Line { a, .. } | PSeg::Arc { a, .. } => *a,
+            PSeg::Line { a, .. } | PSeg::Arc { a, .. } | PSeg::Bezier { a, .. } => *a,
         }
     }
     pub fn end(&self) -> Vec2 {
         match self {
-            PSeg::Line { b, .. } | PSeg::Arc { b, .. } => *b,
+            PSeg::Line { b, .. } | PSeg::Arc { b, .. } | PSeg::Bezier { b, .. } => *b,
         }
     }
     pub fn tag(&self) -> &str {
         match self {
-            PSeg::Line { tag, .. } | PSeg::Arc { tag, .. } => tag,
+            PSeg::Line { tag, .. } | PSeg::Arc { tag, .. } | PSeg::Bezier { tag, .. } => tag,
         }
     }
     fn reversed(&self) -> PSeg {
@@ -56,12 +64,31 @@ impl PSeg {
                 b: *a,
                 tag: tag.clone(),
             },
+            PSeg::Bezier { a, c1, c2, b, tag } => PSeg::Bezier {
+                a: *b,
+                c1: *c2,
+                c2: *c1,
+                b: *a,
+                tag: tag.clone(),
+            },
         }
     }
     /// Sample points from the start (excluding the end).
     fn samples(&self, out: &mut Vec<Vec2>) {
         match self {
             PSeg::Line { a, .. } => out.push(*a),
+            PSeg::Bezier { a, c1, c2, b, .. } => {
+                let n = 8;
+                for i in 0..n {
+                    let t = i as f64 / n as f64;
+                    let u = 1.0 - t;
+                    let (k0, k1, k2, k3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+                    out.push([
+                        k0 * a[0] + k1 * c1[0] + k2 * c2[0] + k3 * b[0],
+                        k0 * a[1] + k1 * c1[1] + k2 * c2[1] + k3 * b[1],
+                    ]);
+                }
+            }
             PSeg::Arc { a, m, b, .. } => {
                 let Some((c, r)) = circle3(*a, *m, *b) else {
                     out.push(*a);
@@ -141,6 +168,7 @@ impl Loop {
                     .map(|s| match s {
                         PSeg::Line { a, b, tag } => Seg::Line { a, b, tag },
                         PSeg::Arc { a, m, b, tag } => Seg::Arc { a, m, b, tag },
+                        PSeg::Bezier { a, c1, c2, b, tag } => Seg::Bezier { a, c1, c2, b, tag },
                     })
                     .collect(),
             ),
@@ -231,6 +259,10 @@ pub enum Props {
     Polyline {
         points: Vec<Vec2>,
     },
+    Text {
+        /// Ink bounds of the laid-out string.
+        bounds: (Vec2, Vec2),
+    },
 }
 
 #[derive(Debug)]
@@ -245,6 +277,9 @@ pub struct Entity {
     pub on_face: Cell<bool>,
     pub closed: Option<Loop>,
     pub open: Vec<PSeg>,
+    /// The closed contours of a `text` entity; they take part in the
+    /// containment classification one by one, like separate loops (§6.4).
+    pub glyphs: Vec<Loop>,
     pub props: Props,
 }
 
@@ -257,12 +292,20 @@ impl Entity {
     pub fn tags(&self) -> Vec<String> {
         let mut t = self.closed.as_ref().map(Loop::tags).unwrap_or_default();
         t.extend(self.open.iter().map(|s| s.tag().to_string()));
+        for g in &self.glyphs {
+            for tag in g.tags() {
+                if !t.contains(&tag) {
+                    t.push(tag);
+                }
+            }
+        }
         t
     }
 
     pub fn samples(&self) -> Vec<Vec2> {
         match &self.closed {
             Some(l) => l.samples(),
+            None if !self.glyphs.is_empty() => self.glyphs.iter().flat_map(Loop::samples).collect(),
             None => {
                 let mut out = Vec::new();
                 for s in &self.open {
@@ -278,7 +321,30 @@ impl Entity {
     }
 
     pub fn bounds(&self) -> (Vec2, Vec2) {
+        if let Props::Text { bounds } = self.props {
+            return bounds;
+        }
         bounds_of(&self.samples())
+    }
+
+    /// A closed region: one loop, or text.
+    pub fn is_region(&self) -> bool {
+        self.closed.is_some() || !self.glyphs.is_empty()
+    }
+
+    /// Even-odd containment over the entity's loops.
+    fn contains(&self, p: Vec2) -> bool {
+        match &self.closed {
+            Some(l) => point_in(&l.samples(), p),
+            None => {
+                self.glyphs
+                    .iter()
+                    .filter(|g| point_in(&g.samples(), p))
+                    .count()
+                    % 2
+                    == 1
+            }
+        }
     }
 }
 
@@ -324,7 +390,7 @@ pub enum RegionNode {
 impl RegionNode {
     fn contains(&self, p: Vec2) -> bool {
         match self {
-            RegionNode::Leaf(e) => e.closed.as_ref().is_some_and(|l| point_in(&l.samples(), p)),
+            RegionNode::Leaf(e) => e.contains(p),
             RegionNode::Op(k, a, b) => match k {
                 RegionKind::Union => a.contains(p) || b.contains(p),
                 RegionKind::Difference => a.contains(p) && !b.contains(p),
@@ -414,8 +480,17 @@ fn entity(
         on_face: Cell::new(false),
         closed,
         open,
+        glyphs: Vec::new(),
         props,
     }
+}
+
+/// A `text` entity from glyph contours already placed in sketch
+/// coordinates. `bounds` is the ink box.
+pub fn text(id: u32, frame: Frame, glyphs: Vec<Loop>, bounds: (Vec2, Vec2)) -> Entity {
+    let mut e = entity(id, "text", frame, None, vec![], Props::Text { bounds });
+    e.glyphs = glyphs;
+    e
 }
 
 fn add2(a: Vec2, b: Vec2) -> Vec2 {
@@ -823,7 +898,7 @@ fn chain(mut segs: Vec<PSeg>) -> Result<Vec<Loop>, String> {
         for i in 0..n {
             let e = path[i].end();
             match &mut path[(i + 1) % n] {
-                PSeg::Line { a, .. } | PSeg::Arc { a, .. } => *a = e,
+                PSeg::Line { a, .. } | PSeg::Arc { a, .. } | PSeg::Bezier { a, .. } => *a = e,
             }
         }
         loops.push(Loop::Path(path));
@@ -864,6 +939,17 @@ fn emit(
     prog: &mut Vec<RegionOp>,
 ) -> Result<(), String> {
     match node {
+        RegionNode::Leaf(e) if e.closed.is_none() && !e.glyphs.is_empty() => {
+            // text: its own contours, classified by containment, as one operand
+            let pieces = e.glyphs.iter().cloned().map(Piece::Loop).collect();
+            let sub = classify(pieces)?;
+            let base = loops.len() as u32;
+            loops.extend(sub.loops);
+            prog.extend(sub.program.into_iter().map(|op| match op {
+                RegionOp::Loop(i) => RegionOp::Loop(i + base),
+                op => op,
+            }));
+        }
         RegionNode::Leaf(e) => {
             let l = e
                 .closed
@@ -896,6 +982,8 @@ pub fn assemble(items: &[Item]) -> Result<Region, String> {
             Item::Entity(e) => {
                 if let Some(l) = &e.closed {
                     pieces.push(Piece::Loop(l.clone()));
+                } else if !e.glyphs.is_empty() {
+                    pieces.extend(e.glyphs.iter().cloned().map(Piece::Loop));
                 } else {
                     open.extend(e.open.iter().cloned());
                 }
@@ -906,6 +994,11 @@ pub fn assemble(items: &[Item]) -> Result<Region, String> {
     for l in chain(open)? {
         pieces.push(Piece::Loop(l));
     }
+    classify(pieces)
+}
+
+/// Even-depth pieces are material, odd-depth are holes (§6.4).
+fn classify(pieces: Vec<Piece>) -> Result<Region, String> {
     if pieces.is_empty() {
         return Err("the profile has no closed region".into());
     }

@@ -22,6 +22,7 @@ pub mod provenance;
 pub mod render;
 pub mod sketch;
 mod solver;
+pub mod text;
 pub mod value;
 
 use std::time::{Duration, Instant};

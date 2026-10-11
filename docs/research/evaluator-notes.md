@@ -19,6 +19,11 @@ MAKESHIFT_TRACE=1 cargo run --release -p makeshift-eval --example one -- FILE   
 parts. The other two (02, 05) stop at `text` with a clear
 "unsupported" diagnostic.
 
+**Update 2026-10-11:** `text` is implemented with the bundled Inter font
+(spec §6.3, §15.7), and all 12 examples render. 05_name_tag exports two
+objects (tag and letters). The 02 and 05 timings below are single runs,
+not medians.
+
 | Example | Status | Eval (ms, release) | Mesh + write (ms) | Checked against |
 |---|---|---:|---:|---|
 | 01_spacer | rendered | 10 | 14 | volume = π/4·(od² − d²)·h exactly; bbox; 4 faces; `-D h=12mm od=10` |
@@ -30,8 +35,8 @@ parts. The other two (02, 05) stop at `text` with a clear
 | 08_cable_clip | rendered | 13 | 12 | bbox incl. the mouth-trimmed ring top (4.6 + √(4.6² − 2.25²)) |
 | 06_knob | rendered (example edited) | 997 | 103 | bbox; volume plausibility |
 | 07_gridfinity_bin | rendered (example edited) | 523 | 86 | bbox; one solid; volume range; `-D units_x=3 magnets=false` |
-| 05_name_tag | unsupported: `text` | – | – | diagnostic at line 18 |
-| 02_calibration_cube | unsupported: `text` | – | – | diagnostic at line 15 |
+| 05_name_tag | rendered (example edited) | 43 | 24 | watertight; two objects (tag, letters) |
+| 02_calibration_cube | rendered | 94 | 9 | watertight |
 | 09_phone_stand | rendered (solver) | 32 | 8 | solved top of the rest = hand calculation to 1e-3 mm; `-D lean=80deg` |
 
 Timings are the median of three release runs of `--example corpus`. Eval is
@@ -191,9 +196,9 @@ No other example changed. All still pass `fmt --check` and `check`.
 
 ## Known gaps
 
-- **`text`** (02, 05) is unsupported. `Font_BRepTextBuilder` needs a font
-  file, and §15.7 (a shipped, deterministic font) is undecided, so a system
-  font would break "same input, same output".
+- **`text`:** multi-line strings and fonts other than the bundled Inter
+  are unsupported. (Updated 2026-10-11: single-line `text` now works with
+  the bundled font, §15.7.)
 - Not implemented, each reported as `unsupported: …`: `push`, `style: nut`,
   the `offset` entity, `polyline round:`, `sketch.only` / `.region_near`,
   `symmetric(...)` constraints, `draft:` on `cut`, `symmetric:` on face

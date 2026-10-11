@@ -201,10 +201,11 @@ yet, so changes are grouped by date until 0.1.0.
 - **Missing behaviour:**
   - The app evaluates on macOS only. iPadOS needs the OCCT 8 build, so
     `render` reports that there.
-  - Push/pull follows only literals written in the feature itself. A
-    `param`'s default isn't followed (`by: wall`), so most corpus faces
-    aren't draggable yet: in 04_enclosure only the lid's lip cap is.
+  - Push/pull follows literals and bare `param` names only. A face driven
+    by any other expression stays read-only, as does one whose `at:`
+    compensation would also need a param.
   - Dragging a sketch-dimension side face, and `push` for every other face.
+  - Typing a value during a drag (design doc §6.1).
   - The warning when a reference's face count changes between evaluations
     (§8.1) needs an editor session that persists state.
   - Mirrored copies have no generator names.
@@ -255,11 +256,6 @@ yet, so changes are grouped by date until 0.1.0.
   handling and Pencil event plumbing are in place.
 
 ### Changed
-- Double-clicking a flat face starts a sketch on it instead of selecting
-  the body; select the body with **Body** in the face's context bar (a
-  double-click on a curved face or an edge still selects it). A click on a
-  draggable face that doesn't move now selects like any other click, so
-  double-clicks work there too.
 - **`examples/06_knob`:** the bottom chamfer now covers the whole bottom
   outline (`edge(k.bottom, k.side + g.sides)`). OCCT can't chamfer only the
   arcs between the grooves.
@@ -310,11 +306,6 @@ yet, so changes are grouped by date until 0.1.0.
   (§6.1).
 
 ### Changed
-- Double-clicking a flat face starts a sketch on it instead of selecting
-  the body; select the body with **Body** in the face's context bar (a
-  double-click on a curved face or an edge still selects it). A click on a
-  draggable face that doesn't move now selects like any other click, so
-  double-clicks work there too.
 - **§10.2 fastener presets:**
   - countersunk head diameter: M2 4.4 → 4.7, M2.5 5.5 → 5.88
   - M2.5 insert hole: 3.5 → 4.0

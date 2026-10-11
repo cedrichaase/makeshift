@@ -646,12 +646,10 @@ async function main(): Promise<void> {
   } else if (bench === "selftest-move") {
     // Moving sketches on a face (design doc §5.3, §5.4): a rectangle dragged
     // near the face's centre snaps onto it; a circle dragged near the face's
-    // centre line snaps onto that line. The rectangle is dragged with the
-    // Rectangle tool still picked (a press on a sketch moves it, whatever the
-    // tool). Then the circle's diameter is typed (design doc §6.1), and
-    // sketch mode on the face must not show the extrude/cut handle. Checks
-    // the HUD, the guides and the written literals, through the real UI and
-    // evaluator.
+    // centre line snaps onto that line. Then the circle's diameter is typed
+    // (design doc §6.1), and sketch mode on the face must not show the
+    // extrude/cut handle. Checks the HUD, the guides and the written
+    // literals, through the real UI and evaluator.
     const settle = async (pred: () => boolean, ms = 8000) => {
       const end = Date.now() + ms;
       while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
@@ -695,6 +693,7 @@ async function main(): Promise<void> {
     fire("pointerup", P(-4, 6, 20));
     await settle(() => !!current?.data.meta.sketches?.some((s) => s.name === "sketch1"));
     out.drawn = line(/rect at:/);
+    sketchTool.setTool("select");
     const before = doc();
     out.rect_drag = await drag(P(-9, 2, 20), P(-0.3, 0.2, 20));
     await settle(() => doc() !== before && current?.source === doc());

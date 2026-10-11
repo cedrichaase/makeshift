@@ -21,7 +21,7 @@
 //   to face it, animating into an orthographic view. Done, Esc, or turning
 //   the sketch into material leaves it and animates back to perspective. A
 //   drag that starts off the face leaves it too, and orbits as usual.
-// - Moving (design doc §5.3, §5.4): with any tool, dragging a visible sketch
+// - Moving (design doc §5.3, §5.4): with Select, dragging a visible sketch
 //   moves the whole sketch on its plane, rewriting its point literals on
 //   release. Its centre snaps to the grid, and to the centre of the face
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
@@ -252,14 +252,13 @@ export class SketchTool implements PointerTool {
     // Sketch mode: a drag that starts off the face leaves it and orbits.
     if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
-    // A press on a visible sketch moves it (or, without a drag, selects it), whatever the tool.
-    const row = this.rowAt(e.clientX, e.clientY);
-    const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
-    if (row && start) {
+    if (this.tool === "select") {
+      const row = this.rowAt(e.clientX, e.clientY);
+      const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
+      if (!row || !start) return false;
       this.moving = { row, start, x: e.clientX, y: e.clientY, started: false, refused: false, c0: null, targets: [], delta: [0, 0] };
       return true;
     }
-    if (this.tool === "select") return false;
     const target = this.targetAt(e.clientX, e.clientY);
     if (!target) return false;
     const p = this.toPlane(e.clientX, e.clientY, target.frame);

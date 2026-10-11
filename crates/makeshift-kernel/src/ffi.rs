@@ -274,5 +274,6 @@ pub(crate) mod bridge {
             ang_defl: f64,
             out: &mut EdgePolylines,
         ) -> Result<()>;
+        fn face_distances(s: &Shape, faces: &[u32], p: V3) -> Result<Vec<f64>>;
     }
 }

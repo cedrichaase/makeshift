@@ -32,19 +32,104 @@ impl Evaluator<'_> {
         self.bodies[body].timeline.steps[step].shape
     }
 
+    /// `… no longer exists` (§8.1), with a `help:` that suggests what to
+    /// refer to instead (§14). `normal` is the removed faces' common normal,
+    /// if known.
     fn removed_error(
         &self,
         desc: &str,
         body: usize,
         step: usize,
         range: TextRange,
+        normal: Option<Vec3>,
     ) -> Box<Diagnostic> {
         let meta = &self.bodies[body].meta[step];
-        Box::new(
-            Diagnostic::error(format!("reference `{desc}` no longer exists"), range)
-                .with_label(format!("removed by `{}` at line {}", meta.op, meta.line))
-                .with_secondary(meta.range, format!("`{desc}` was removed here")),
-        )
+        let mut d = Diagnostic::error(format!("reference `{desc}` no longer exists"), range)
+            .with_label(format!("removed by `{}` at line {}", meta.op, meta.line))
+            .with_secondary(meta.range, format!("`{desc}` was removed here"));
+        if let Some(h) = self.removed_help(body, step, normal) {
+            d = d.with_help(h);
+        }
+        Box::new(d)
+    }
+
+    /// What to refer to instead of a face that step `step` removed.
+    fn removed_help(&self, body: usize, step: usize, normal: Option<Vec3>) -> Option<String> {
+        let meta = &self.bodies[body].meta[step];
+        let op = meta.op;
+        let named = |n: &str| -> Vec<String> {
+            self.step_names(body, step)
+                .into_iter()
+                .map(|g| format!("`{n}{g}`"))
+                .collect()
+        };
+        match op {
+            "shell" => {
+                let sel = match normal.and_then(axis_text) {
+                    Some(d) => format!(".inner.min({d})"),
+                    None => ".inner".to_string(),
+                };
+                Some(match &meta.name {
+                    Some(n) => format!("use the shell's inner faces instead: `{n}{sel}`"),
+                    None => format!(
+                        "bind the shell (`walls = shell …`) and use its inner faces instead: `walls{sel}`"
+                    ),
+                })
+            }
+            "cut" | "hole" | "subtract" | "fillet" | "chamfer" | "intersect" | "push" => {
+                match &meta.name {
+                    Some(n) => {
+                        let refs = named(n);
+                        (!refs.is_empty()).then(|| {
+                            format!(
+                                "refer to the faces the `{op}` made instead: {}",
+                                refs.join(", ")
+                            )
+                        })
+                    }
+                    None => {
+                        let refs = named("");
+                        let list = if refs.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", refs.join(", "))
+                        };
+                        Some(format!(
+                            "bind the `{op}` at line {} (`{op}1 = {op} …`) to refer to the faces it made{list}",
+                            meta.line
+                        ))
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The generated references of a step, as written after its binding
+    /// (`.end`, `.sides`, `.faces`).
+    fn step_names(&self, body: usize, step: usize) -> Vec<String> {
+        let st = &self.bodies[body].timeline.steps[step];
+        let mut v: Vec<String> = st
+            .named
+            .iter()
+            .filter(|(t, f, _)| !f.is_empty() && !t.contains('.') && !t.starts_with("edge"))
+            .map(|(t, _, _)| format!(".{t}"))
+            .collect();
+        if !self.bodies[body].meta[step].sides.is_empty() {
+            v.push(".sides".into());
+        }
+        v.dedup();
+        v
+    }
+
+    /// The common outward normal of `faces` at `step`, if they share one.
+    fn faces_normal_at(&self, body: usize, step: usize, faces: &[u32]) -> Option<Vec3> {
+        let infos = self.k.faces(self.step_shape(body, step)).ok()?;
+        let n = infos.get(*faces.first()? as usize)?.normal;
+        faces
+            .iter()
+            .all(|&f| infos.get(f as usize).is_some_and(|i| dot(i.normal, n) > 1.0 - 1e-6))
+            .then_some(n)
     }
 
     /// Maps a face set to the body's current state (point of use, §8).
@@ -56,7 +141,8 @@ impl Evaluator<'_> {
             let h = b.timeline.steps[s].body_history.as_ref().expect("history");
             f = h.map_faces(&f);
             if f.is_empty() && !fs.faces.is_empty() {
-                return Err(self.removed_error(&fs.desc, fs.body, s, range));
+                let n = self.faces_normal_at(fs.body, fs.step, &fs.faces);
+                return Err(self.removed_error(&fs.desc, fs.body, s, range, n));
             }
         }
         Ok(FaceSet {
@@ -81,7 +167,7 @@ impl Evaluator<'_> {
             out.dedup();
             e = out;
             if e.is_empty() && !es.edges.is_empty() {
-                return Err(self.removed_error(&es.desc, es.body, s, range));
+                return Err(self.removed_error(&es.desc, es.body, s, range, None));
             }
         }
         Ok(EdgeSet {
@@ -123,7 +209,19 @@ impl Evaluator<'_> {
                     desc: desc.to_string(),
                 })
             }
-            Err(KeyError::Consumed { step }) => Err(self.removed_error(desc, f.body, step, range)),
+            Err(KeyError::Consumed { step }) => {
+                let st = &b.timeline.steps[f.step];
+                let mut faces: Vec<u32> = st
+                    .named
+                    .iter()
+                    .filter(|(t, _, _)| keys.contains(t))
+                    .flat_map(|(_, fs, _)| fs.iter().copied())
+                    .collect();
+                faces.sort_unstable();
+                faces.dedup();
+                let n = self.faces_normal_at(f.body, f.step, &faces);
+                Err(self.removed_error(desc, f.body, step, range, n))
+            }
             Err(KeyError::NothingGenerated) => Err(Box::new(
                 Diagnostic::error(format!("reference `{desc}` was never created"), range)
                     .with_label(format!(
@@ -142,7 +240,23 @@ impl Evaluator<'_> {
                     ),
                     range,
                 );
-                d = d.with_help(format!("it has: {}", names.join(" ")));
+                let plain: Vec<&str> = names
+                    .iter()
+                    .filter_map(|n| n.strip_prefix('.'))
+                    .filter(|n| !n.contains('('))
+                    .collect();
+                let guess = match keys {
+                    [k] => did_you_mean(k, plain.iter().copied()),
+                    _ => None,
+                };
+                d = match guess {
+                    Some(g) => d.with_help(format!(
+                        "did you mean `.{g}`? `{}` has: {}",
+                        f.name,
+                        names.join(" ")
+                    )),
+                    None => d.with_help(format!("it has: {}", names.join(" "))),
+                };
                 Err(Box::new(d))
             }
             Err(KeyError::Kernel(e)) => err(e.message, range),
@@ -443,10 +557,11 @@ impl Evaluator<'_> {
                         Ok(Value::point3(geom::scale(c, 1.0 / a)))
                     }
                     "normal" => Ok(Value::Dir(self.face_normal(&fs, range)?)),
+                    "bounds" => self.face_bounds(&fs, range),
                     "count" => Ok(Value::num(fs.faces.len() as f64)),
                     _ => Err(unknown(
                         "faces".into(),
-                        &["center", "normal", "edges", "count"],
+                        &["center", "normal", "bounds", "edges", "count"],
                     )),
                 }
             }
@@ -629,10 +744,12 @@ impl Evaluator<'_> {
                 let p = self.to_vec3(&p, r)?;
                 self.edge_near(b, p, range)
             }
-            (Value::Body(_), "face_near") => err(
-                "unsupported: `face_near` (use a generator name or a selector, spec §8)",
-                name_range,
-            ),
+            (Value::Body(b), "face_near") => {
+                let b = *b;
+                let (p, r) = need(0, "p")?;
+                let p = self.to_vec3(&p, r)?;
+                self.face_near(b, p, range)
+            }
             (
                 Value::Feature(_) | Value::Body(_),
                 "where" | "parallel" | "max" | "min" | "near" | "except",
@@ -677,7 +794,8 @@ impl Evaluator<'_> {
 
     /// `body.edge_near(p)` (spec §8, a pick): the edge of the body's
     /// current shape closest to `p`, measured to the edge's curve. Ties go
-    /// to the lowest edge index. Flagged as fragile.
+    /// to the edge whose midpoint is closer, then to the lowest edge index.
+    /// Flagged as fragile.
     fn edge_near(&mut self, b: usize, p: Vec3, range: TextRange) -> EResult<Value> {
         let Some(at) = self.bodies[b].last_step() else {
             return err(
@@ -686,32 +804,133 @@ impl Evaluator<'_> {
             );
         };
         let shape = self.step_shape(b, at);
-        let kerr = |e: makeshift_kernel::KernelError| Box::new(Diagnostic::error(e.message, range));
-        let polys = self
+        let n = self
             .k
-            .edge_polylines(shape, PICK_LINEAR_MM, PICK_ANGULAR_RAD)
-            .map_err(kerr)?;
-        let best = polys
-            .iter()
-            .enumerate()
-            .filter(|(_, pl)| !pl.is_empty())
-            .map(|(i, pl)| (geom::polyline_distance(pl, p), i as u32))
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let Some((_, e)) = best else {
+            .edges(shape)
+            .map_err(|e| Box::new(Diagnostic::error(e.message, range)))?
+            .len() as u32;
+        let all: Vec<u32> = (0..n).collect();
+        let Some(e) = self.nearest_edge(shape, &all, p, range)? else {
             return err(
                 format!("body `{}` has no edges", self.bodies[b].name),
                 range,
             );
         };
         self.warn(
-            Diagnostic::warning("picking an edge by position is fragile", range)
-                .with_help("prefer `edge(a, b)` with generator names, or a selector (spec §8)"),
+            Diagnostic::warning("picking an edge by position is fragile", range).with_help(
+                "prefer `edge(a, b)` with generator names, or a selector (spec §8); \
+                 `makeshift fmt --suggest-refs` proposes one",
+            ),
         );
         Ok(Value::Edges(Rc::new(EdgeSet {
             body: b,
             step: at,
             edges: vec![e],
             desc: self.text(range).into(),
+        })))
+    }
+
+    /// `body.face_near(p)` (spec §8, a pick): the face of the body's
+    /// current shape closest to `p` (exact distance to the face). Ties go to
+    /// the face whose centroid is closer, then to the lowest face index.
+    /// Flagged as fragile.
+    fn face_near(&mut self, b: usize, p: Vec3, range: TextRange) -> EResult<Value> {
+        let all = self.body_faces(b, "", range)?;
+        let shape = self.step_shape(b, all.step);
+        let Some(f) = self.nearest_face(shape, &all.faces, p, range)? else {
+            return err(
+                format!("body `{}` has no faces", self.bodies[b].name),
+                range,
+            );
+        };
+        self.warn(
+            Diagnostic::warning("picking a face by position is fragile", range).with_help(
+                "prefer a generator name such as `plate.end`, or a selector (spec §8); \
+                 `makeshift fmt --suggest-refs` proposes one",
+            ),
+        );
+        Ok(Value::Faces(Rc::new(FaceSet {
+            body: b,
+            step: all.step,
+            faces: vec![f],
+            desc: self.text(range).into(),
+        })))
+    }
+
+    /// The face of `faces` nearest to `p` (exact distance to the face),
+    /// ties broken by centroid distance, then by index.
+    fn nearest_face(
+        &self,
+        shape: makeshift_kernel::ShapeId,
+        faces: &[u32],
+        p: Vec3,
+        range: TextRange,
+    ) -> EResult<Option<u32>> {
+        let kerr = |e: makeshift_kernel::KernelError| Box::new(Diagnostic::error(e.message, range));
+        let dist = self.k.face_distances(shape, faces, p).map_err(kerr)?;
+        let infos = self.k.faces(shape).map_err(kerr)?;
+        Ok(nearest(faces, &dist, |f| {
+            geom::norm(geom::sub(infos[f as usize].centroid, p))
+        }))
+    }
+
+    /// The edge of `edges` nearest to `p` (distance to the edge's curve,
+    /// sampled to [`PICK_LINEAR_MM`]), ties broken by midpoint distance,
+    /// then by index. Degenerate edges never win.
+    fn nearest_edge(
+        &self,
+        shape: makeshift_kernel::ShapeId,
+        edges: &[u32],
+        p: Vec3,
+        range: TextRange,
+    ) -> EResult<Option<u32>> {
+        let kerr = |e: makeshift_kernel::KernelError| Box::new(Diagnostic::error(e.message, range));
+        let polys = self
+            .k
+            .edge_polylines(shape, PICK_LINEAR_MM, PICK_ANGULAR_RAD)
+            .map_err(kerr)?;
+        let infos = self.k.edges(shape).map_err(kerr)?;
+        let dist: Vec<f64> = edges
+            .iter()
+            .map(|&e| match polys.get(e as usize) {
+                Some(pl) if !pl.is_empty() => geom::polyline_distance(pl, p),
+                _ => f64::INFINITY,
+            })
+            .collect();
+        Ok(nearest(edges, &dist, |e| {
+            geom::norm(geom::sub(infos[e as usize].mid, p))
+        }))
+    }
+
+    /// `.bounds` of a planar face (or coplanar face set) in the face's
+    /// sketch frame (§4, §6.2): the box around its boundary edges, whose
+    /// curves are sampled to [`PICK_LINEAR_MM`].
+    fn face_bounds(&self, fs: &FaceSet, range: TextRange) -> EResult<Value> {
+        let (frame, _) = self.plane_of(&Value::Faces(Rc::new(fs.clone())), range, ".bounds")?;
+        let shape = self.step_shape(fs.body, fs.step);
+        let kerr = |e: makeshift_kernel::KernelError| Box::new(Diagnostic::error(e.message, range));
+        let polys = self
+            .k
+            .edge_polylines(shape, PICK_LINEAR_MM, PICK_ANGULAR_RAD)
+            .map_err(kerr)?;
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for &f in &fs.faces {
+            for e in self.k.face_edges(shape, f).map_err(kerr)? {
+                for &q in polys.get(e as usize).map_or(&[][..], Vec::as_slice) {
+                    let uv = frame.project(q);
+                    for i in 0..2 {
+                        lo[i] = lo[i].min(uv[i]);
+                        hi[i] = hi[i].max(uv[i]);
+                    }
+                }
+            }
+        }
+        if !lo[0].is_finite() {
+            return err(format!("`{}` has no boundary", fs.desc), range);
+        }
+        Ok(Value::Bounds(Rc::new(Bounds {
+            min: lo.to_vec(),
+            max: hi.to_vec(),
         })))
     }
 
@@ -810,12 +1029,10 @@ impl Evaluator<'_> {
                     Box::new(Diagnostic::error("`.near(...)` needs a point", range))
                 })?;
                 let p = self.to_vec3(&v, r)?;
-                extreme(&fs.faces, |f| {
-                    -geom::norm(geom::sub(infos[f as usize].centroid, p))
-                })
-                .into_iter()
-                .take(1)
-                .collect()
+                let shape = self.step_shape(fs.body, fs.step);
+                self.nearest_face(shape, &fs.faces, p, range)?
+                    .into_iter()
+                    .collect()
             }
             "except" => {
                 let (_, v, r) = first("set").ok_or_else(|| {
@@ -903,12 +1120,9 @@ impl Evaluator<'_> {
                     Box::new(Diagnostic::error("`.near(...)` needs a point", range))
                 })?;
                 let p = self.to_vec3(&v, r)?;
-                extreme(&es.edges, |e| {
-                    -geom::norm(geom::sub(infos[e as usize].mid, p))
-                })
-                .into_iter()
-                .take(1)
-                .collect()
+                self.nearest_edge(shape, &es.edges, p, range)?
+                    .into_iter()
+                    .collect()
             }
             "except" => {
                 let (_, v, r) = first.ok_or_else(|| {
@@ -1353,6 +1567,38 @@ fn entity_members(e: &Entity) -> &'static [&'static str] {
         Props::Polyline { .. } => &["points", "segments", "bounds"],
         Props::Text { .. } | Props::Offset => &["bounds"],
     }
+}
+
+/// `x`, `-z`, … for a direction along a world axis.
+fn axis_text(n: Vec3) -> Option<&'static str> {
+    const AXES: [(Vec3, &str); 6] = [
+        ([1.0, 0.0, 0.0], "x"),
+        ([-1.0, 0.0, 0.0], "-x"),
+        ([0.0, 1.0, 0.0], "y"),
+        ([0.0, -1.0, 0.0], "-y"),
+        ([0.0, 0.0, 1.0], "z"),
+        ([0.0, 0.0, -1.0], "-z"),
+    ];
+    AXES.iter()
+        .find(|(a, _)| dot(*a, n) > NORMAL_TOL.cos())
+        .map(|(_, t)| *t)
+}
+
+/// The item with the smallest distance. Items within 1e-6 mm of it are
+/// tied and decided by `second` (smaller wins), then by the lowest index,
+/// so the result never depends on iteration order.
+fn nearest(items: &[u32], dist: &[f64], second: impl Fn(u32) -> f64) -> Option<u32> {
+    let best = dist.iter().copied().fold(f64::INFINITY, f64::min);
+    if !best.is_finite() {
+        return None;
+    }
+    items
+        .iter()
+        .zip(dist)
+        .filter(|(_, d)| **d <= best + 1e-6)
+        .map(|(&i, _)| (second(i), i))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map(|(_, i)| i)
 }
 
 /// Elements whose score is within 1e-6 of the best (ties are kept, so

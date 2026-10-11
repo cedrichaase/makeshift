@@ -81,8 +81,13 @@ fn renders() -> std::sync::MutexGuard<'static, Renders> {
 /// Evaluate the source and return the binary mesh payload.
 ///
 /// The work runs on a blocking worker thread, never on the main (UI) thread.
+///
+/// `session: true` marks a render of the document itself (not a drag
+/// candidate): it is compared with the previous one for the spec §8.1
+/// stability warning. `reset: true` starts a new session first (another
+/// document was loaded).
 #[tauri::command]
-async fn render(source: String) -> Response {
+async fn render(source: String, session: Option<bool>, reset: Option<bool>) -> Response {
     let generation = {
         let mut r = renders();
         r.latest += 1;
@@ -100,7 +105,8 @@ async fn render(source: String) -> Response {
             r.running = Some((generation, c.clone()));
             c
         };
-        let bytes = render_bytes(&source, &cancel);
+        let doc = session.unwrap_or(false).then(|| reset.unwrap_or(false));
+        let bytes = render_bytes(&source, &cancel, doc);
         let mut r = renders();
         if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
             r.running = None;
@@ -120,14 +126,31 @@ fn cancel_render() {
     renders().cancel_running();
 }
 
+/// The editing session of the open document (spec §8.1): the reference
+/// counts of its last successful render.
 #[cfg(not(target_os = "ios"))]
-pub fn render_bytes(source: &str, cancel: &Cancel) -> Vec<u8> {
-    let (mesh, meta) = model::render_cancellable(source, cancel);
+static SESSION: Mutex<makeshift_eval::Session> = Mutex::new(makeshift_eval::Session::new());
+
+/// `session`: `Some(reset)` for a render of the document itself, which takes
+/// part in the editing session (reset first when another document was
+/// loaded); `None` for a candidate render.
+#[cfg(not(target_os = "ios"))]
+pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec<u8> {
+    let (mesh, meta) = match session {
+        Some(reset) => {
+            let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+            if reset {
+                s.reset();
+            }
+            model::render_cancellable(source, cancel, Some(&mut s))
+        }
+        None => model::render_cancellable(source, cancel, None),
+    };
     mesh.encode(&meta)
 }
 
 #[cfg(target_os = "ios")]
-pub fn render_bytes(_source: &str, _cancel: &Cancel) -> Vec<u8> {
+pub fn render_bytes(_source: &str, _cancel: &Cancel, _session: Option<bool>) -> Vec<u8> {
     failed_bytes("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)")
 }
 

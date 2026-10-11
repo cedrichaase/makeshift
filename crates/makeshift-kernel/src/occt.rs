@@ -698,6 +698,11 @@ impl Kernel for OcctKernel {
             .collect())
     }
 
+    fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>> {
+        ffi::face_distances(self.get(s, "face_distances")?, faces, v3(p))
+            .map_err(err("face_distances"))
+    }
+
     fn solid_count(&self, s: ShapeId) -> KResult<u32> {
         Ok(ffi::solid_count(self.get(s, "solid_count")?))
     }

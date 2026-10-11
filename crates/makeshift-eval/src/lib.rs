@@ -8,7 +8,8 @@
 //! - [`render`] turns the evaluated bodies and `export` statements (§11)
 //!   into files.
 //!
-//! Evaluation stops at the first error, which is a [`Diagnostic`] with a
+//! A failing top-level statement does not stop evaluation: every
+//! independent error is reported, each a [`Diagnostic`] with a
 //! source span; it never panics on bad input.
 
 pub mod diag;
@@ -22,6 +23,7 @@ mod offset;
 pub mod provenance;
 pub mod refwriter;
 pub mod render;
+pub mod suggest;
 pub mod sketch;
 mod solver;
 pub mod text;
@@ -34,7 +36,7 @@ pub use eval::{ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeVa
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// One evaluated body.
 #[derive(Clone, Debug)]
@@ -68,6 +70,118 @@ pub struct Outcome {
     /// Every sketch block that was evaluated, once per block, in the order
     /// of their first evaluation (for the GUI, §13).
     pub sketches: Vec<SketchUse>,
+    /// How many faces or edges each reference resolved to where it was
+    /// used, keyed so the key survives edits elsewhere in the file (§8.1).
+    /// Compare two evaluations with [`stability_warnings`], or let a
+    /// [`Session`] do it.
+    pub ref_counts: BTreeMap<String, RefCount>,
+}
+
+/// Whether a reference is a face or an edge set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    Faces,
+    Edges,
+}
+
+/// What one reference resolved to at its point of use (§8.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefCount {
+    pub kind: RefKind,
+    pub count: usize,
+    /// The reference expression (of its first evaluation, for a loop).
+    pub range: TextRange,
+}
+
+/// §8.1 stability warning: references whose face or edge count differs
+/// from `prev`, an earlier evaluation of the same program. Keys are the
+/// enclosing top-level and body statements (binding name, or kind and
+/// ordinal), the reference text and its occurrence, so an edit elsewhere
+/// does not change them; references new in `now` are not compared. When a
+/// changed reference contains another changed one (`plate.end.edges`
+/// around `plate.end`), only the inner one is reported.
+pub fn stability_warnings(
+    prev: &BTreeMap<String, RefCount>,
+    now: &BTreeMap<String, RefCount>,
+) -> Vec<Diagnostic> {
+    let changed: Vec<(&RefCount, &RefCount)> = now
+        .iter()
+        .filter_map(|(k, n)| prev.get(k).map(|p| (p, n)))
+        .filter(|(p, n)| p.kind == n.kind && p.count != n.count)
+        .collect();
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for (p, n) in &changed {
+        let inner = changed
+            .iter()
+            .any(|(_, m)| m.range != n.range && n.range.contains_range(m.range));
+        if inner || out.iter().any(|d| d.range == n.range) {
+            continue;
+        }
+        let what = |c: usize| {
+            let unit = match (n.kind, c) {
+                (RefKind::Faces, 1) => "face",
+                (RefKind::Faces, _) => "faces",
+                (RefKind::Edges, 1) => "edge",
+                (RefKind::Edges, _) => "edges",
+            };
+            format!("{c} {unit}")
+        };
+        out.push(
+            Diagnostic::warning(
+                format!(
+                    "this reference now resolves to {} (it was {})",
+                    what(n.count),
+                    what(p.count)
+                ),
+                n.range,
+            )
+            .with_label("the topology under it changed")
+            .with_help(
+                "an edit split, merged or removed faces here; check that the reference \
+                 still means what you intended (spec §8.1)",
+            ),
+        );
+    }
+    out.sort_by_key(|d| d.range.start());
+    out
+}
+
+/// Evaluations of one program over time, as in an editor (§8.1): each
+/// successful evaluation is compared with the previous one, and references
+/// whose face or edge count changed get a warning in its outcome.
+#[derive(Debug, Default)]
+pub struct Session {
+    last: Option<BTreeMap<String, RefCount>>,
+}
+
+impl Session {
+    pub const fn new() -> Self {
+        Session { last: None }
+    }
+
+    /// Like [`evaluate`], plus the stability warnings against the previous
+    /// successful evaluation of this session. A failed evaluation leaves
+    /// the baseline as it was.
+    pub fn evaluate(
+        &mut self,
+        k: &mut dyn Kernel,
+        src: &str,
+        opts: &Options,
+    ) -> Result<Outcome, Failure> {
+        let mut r = evaluate(k, src, opts);
+        if let Ok(o) = &mut r {
+            if let Some(prev) = &self.last {
+                o.warnings.extend(stability_warnings(prev, &o.ref_counts));
+            }
+            self.last = Some(o.ref_counts.clone());
+        }
+        r
+    }
+
+    /// Forget the baseline (a different program was loaded).
+    pub fn reset(&mut self) {
+        self.last = None;
+    }
 }
 
 /// A sketch block and its profile, as evaluated.
@@ -120,8 +234,8 @@ pub struct RefUse {
     pub edges: Vec<u32>,
 }
 
-/// The evaluation failed: syntax errors, or the first evaluation error,
-/// plus any warnings issued before it.
+/// The evaluation failed: syntax errors, or every independent evaluation
+/// error (§5), with the warnings, in source order.
 #[derive(Debug)]
 pub struct Failure {
     pub diagnostics: Vec<Diagnostic>,
@@ -177,38 +291,39 @@ fn run(
     }
     let mut ev = eval::Evaluator::new(k, src, opts);
     ev.probe = probe;
-    let r = ev.run(&parse.tree());
+    let errors = ev.run(&parse.tree());
     let mut warnings = ev.warnings.take();
-    match r {
-        Ok(()) => Ok((
-            Outcome {
-                refs: ev.final_refs(),
-                sketches: sketch_uses(&ev.sketches),
-                bodies: std::mem::take(&mut ev.bodies)
-                    .into_iter()
-                    .map(|b| Body {
-                        name: b.name,
-                        shape: b.timeline.current(),
-                        range: b.range,
-                        steps: b.timeline.steps.len(),
-                        timeline: b.timeline,
-                        meta: b.meta,
-                    })
-                    .collect(),
-                exports: std::mem::take(&mut ev.exports),
-                warnings,
-                elapsed: start.elapsed(),
-                entity_names: std::mem::take(&mut ev.entity_names),
-            },
-            std::mem::take(&mut ev.probe_results),
-        )),
-        Err(e) => {
-            warnings.push(*e);
-            Err(Failure {
-                diagnostics: warnings,
-            })
-        }
+    if !errors.is_empty() {
+        // every independent error, in source order (§14)
+        warnings.extend(errors);
+        warnings.sort_by_key(|d| d.range.start());
+        return Err(Failure {
+            diagnostics: warnings,
+        });
     }
+    Ok((
+        Outcome {
+            refs: ev.final_refs(),
+            sketches: sketch_uses(&ev.sketches),
+            bodies: std::mem::take(&mut ev.bodies)
+                .into_iter()
+                .map(|b| Body {
+                    name: b.name,
+                    shape: b.timeline.current(),
+                    range: b.range,
+                    steps: b.timeline.steps.len(),
+                    timeline: b.timeline,
+                    meta: b.meta,
+                })
+                .collect(),
+            exports: std::mem::take(&mut ev.exports),
+            warnings,
+            elapsed: start.elapsed(),
+            entity_names: std::mem::take(&mut ev.entity_names),
+            ref_counts: std::mem::take(&mut ev.ref_counts),
+        },
+        std::mem::take(&mut ev.probe_results),
+    ))
 }
 
 /// One [`SketchUse`] per sketch block, from its first evaluation.

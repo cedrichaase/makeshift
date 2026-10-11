@@ -1001,3 +1001,136 @@ pub fn write_reference(
     }
     Err("no candidate reference resolved to exactly these edges".into())
 }
+
+/// A verified reference to a set of faces (see [`write_face_reference`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrittenFaces {
+    pub reference: String,
+    /// What it resolves to: final face indices of the body, sorted.
+    pub faces: Vec<FaceIdx>,
+    pub stability: Stability,
+    pub binding: Option<BindingInsert>,
+}
+
+impl Writer<'_> {
+    /// Candidates naming exactly `set` (sorted face indices), best first:
+    /// generator names (`plate.end`, `l.side(r.left)`, `F.sides`), then for
+    /// a planar face with an axis normal the selector
+    /// `body.faces.where(normal: d).max(d)`. Checked natively.
+    pub fn face_candidates(&self, set: &[FaceIdx]) -> Vec<Candidate> {
+        let mut set = set.to_vec();
+        set.sort_unstable();
+        set.dedup();
+        let Some(&f0) = set.first() else {
+            return Vec::new();
+        };
+        if set.iter().any(|&f| f as usize >= self.faces.len()) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for g in &self.face_gens[f0 as usize] {
+            let mut faces = self.faces_of(g).to_vec();
+            faces.sort_unstable();
+            faces.dedup();
+            if faces == set {
+                out.push(Candidate {
+                    text: g.text.clone(),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(g.step),
+                    edges: Vec::new(),
+                });
+            }
+        }
+        let n = self.faces[f0 as usize].normal;
+        let axis = [
+            ([1.0, 0.0, 0.0], "x"),
+            ([-1.0, 0.0, 0.0], "-x"),
+            ([0.0, 1.0, 0.0], "y"),
+            ([0.0, -1.0, 0.0], "-y"),
+            ([0.0, 0.0, 1.0], "z"),
+            ([0.0, 0.0, -1.0], "-z"),
+        ]
+        .into_iter()
+        .find(|(a, _)| dot(*a, n) > PARALLEL_TOL.cos());
+        if let Some((a, d)) = axis
+            && set.iter().all(|&f| self.planar(f))
+        {
+            // the highest faces along `d` among those facing `d`, ties kept
+            let facing: Vec<FaceIdx> = (0..self.faces.len() as FaceIdx)
+                .filter(|&f| self.planar(f) && dot(self.faces[f as usize].normal, a) > PARALLEL_TOL.cos())
+                .collect();
+            let best = facing
+                .iter()
+                .map(|&f| dot(self.faces[f as usize].centroid, a))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let top: Vec<FaceIdx> = facing
+                .into_iter()
+                .filter(|&f| dot(self.faces[f as usize].centroid, a) >= best - 1e-6)
+                .collect();
+            if top == set {
+                out.push(Candidate {
+                    text: format!("{}.faces.where(normal: {d}).max({d})", self.body_name()),
+                    stability: Stability::Selector,
+                    lazy: None,
+                    edges: Vec::new(),
+                });
+            }
+        }
+        let mut seen = BTreeSet::new();
+        out.retain(|c| seen.insert(c.text.clone()));
+        out
+    }
+}
+
+/// The most stable reference to exactly `faces` (final face indices of
+/// `outcome.bodies[body]`), verified by evaluating every candidate at the
+/// end of the body. Generator names and selectors only: when nothing
+/// better than a pick names the faces, it is an error.
+pub fn write_face_reference(
+    k: &mut dyn Kernel,
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    faces: &[FaceIdx],
+) -> Result<WrittenFaces, String> {
+    let w = Writer::new(&*k, src, outcome, body, false)?;
+    let mut set = faces.to_vec();
+    set.sort_unstable();
+    set.dedup();
+    let cands = w.face_candidates(&set);
+    if cands.is_empty() {
+        return Err("no generator name or selector names exactly this face".into());
+    }
+    let mut bindings: Vec<(usize, String)> = cands
+        .iter()
+        .filter_map(|c| c.lazy)
+        .filter_map(|s| w.feat_text(s).map(|n| (s, n.to_string())))
+        .collect();
+    bindings.sort();
+    bindings.dedup();
+    let probe = Probe {
+        body: w.body_name().to_string(),
+        bindings,
+        exprs: cands.iter().map(|c| c.text.clone()).collect(),
+    };
+    let (_, results) = crate::evaluate_probe(
+        k,
+        src,
+        &Options {
+            overrides: Vec::new(),
+        },
+        probe,
+    )
+    .map_err(|f| format!("the source no longer evaluates: {f}"))?;
+    for (c, r) in cands.iter().zip(&results) {
+        if r.as_ref() == Ok(&ProbeValue::Faces(set.clone())) {
+            return Ok(WrittenFaces {
+                reference: c.text.clone(),
+                faces: set,
+                stability: c.stability,
+                binding: c.lazy.and_then(|s| w.binding(s)),
+            });
+        }
+    }
+    Err("no candidate reference resolved to exactly this face".into())
+}

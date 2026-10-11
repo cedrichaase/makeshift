@@ -97,5 +97,6 @@ double volume(const Shape& s);
 bool is_valid(const Shape& s);
 void tessellate(const Shape& s, double lin_defl, double ang_defl, MeshOut& out);
 void edge_polylines(const Shape& s, double lin_defl, double ang_defl, EdgePolylines& out);
+rust::Vec<double> face_distances(const Shape& s, rust::Slice<const uint32_t> faces, V3 p);
 
 }  // namespace makeshift

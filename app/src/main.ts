@@ -14,7 +14,7 @@ import {
   saveFile,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
-import { createEditor, type TextChange } from "./editor";
+import { createEditor, installGlobalHistoryKeys, type TextChange } from "./editor";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceBar } from "./face-bar";
 import { SketchTool } from "./sketch-tool";
@@ -322,6 +322,7 @@ async function main(): Promise<void> {
     schedule(true);
   });
   attachDivider($("divider"), $("editor"));
+  installGlobalHistoryKeys(editor.view);
   lockPageGestures();
 
   log(`webview: ${navigator.userAgent}`);

@@ -86,7 +86,14 @@ interface Drag {
   startY: number;
 }
 
-type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch";
+type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
+
+/** A tool (e.g. a sketch shape) that owns a one-pointer gesture when `down` returns true. */
+export interface PointerTool {
+  down(e: PointerEvent): boolean;
+  move(e: PointerEvent): void;
+  up(e: PointerEvent, cancelled: boolean): void;
+}
 
 const COLORS = {
   background: 0x1b1e24,
@@ -165,6 +172,7 @@ export class Viewport {
 
     this.scene.add(makeBed());
     this.scene.add(this.partGroup);
+    this.scene.add(this.overlays);
 
     const overlay = (color: number, opacity: number) =>
       new Mesh(
@@ -407,10 +415,14 @@ export class Viewport {
     target.visible = true;
   }
 
-  private tubeRadius(): number {
+  /** Millimetres per CSS pixel at the orbit target's distance. */
+  mmPerPx(): number {
     const h = this.renderer.domElement.clientHeight || 600;
-    const mmPerPx = (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
-    return 1.5 * mmPerPx; // about 3 px wide
+    return (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
+  }
+
+  private tubeRadius(): number {
+    return 1.5 * this.mmPerPx(); // about 3 px wide
   }
 
   // -------------------------------------------------------------------------
@@ -542,7 +554,31 @@ export class Viewport {
   }
 
   /** Called on every redraw (e.g. to keep HTML handles on their 3D anchors). */
-  onFrame: (() => void) | null = null;
+  readonly frameHooks: (() => void)[] = [];
+  /** Gets first refusal on every one-pointer gesture (sketch tools). */
+  tool: PointerTool | null = null;
+  /** Gets first refusal on clicks and taps; true = handled (e.g. a sketch region was picked). */
+  beforeClick: ((e: PointerEvent) => boolean) | null = null;
+  /** Extra scene content owned by tools (sketch outlines, fills). */
+  readonly overlays = new Group();
+  /** Whether a pen has been seen: then fingers only navigate (design doc §8). */
+  penSeen = false;
+
+  /** Where the pointer ray meets the plane through `origin` with normal `n`. */
+  rayPlane(clientX: number, clientY: number, origin: Vector3, n: Vector3): Vector3 | null {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
+    const { origin: o, direction: d } = this.raycaster.ray;
+    const den = d.dot(n);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = origin.clone().sub(o).dot(n) / den;
+    return t > 0 ? o.clone().addScaledVector(d, t) : null;
+  }
+
+  /** The face under the pointer, ignoring edges. */
+  faceAt(clientX: number, clientY: number): { face: FaceInfo; point: Vector3 } | null {
+    const f = this.pickFace(clientX, clientY);
+    return f ? { face: f.face, point: f.point } : null;
+  }
 
   // -------------------------------------------------------------------------
   // Input
@@ -603,9 +639,11 @@ export class Viewport {
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     this.describePointer(e);
+    if (e.pointerType === "pen") this.penSeen = true;
 
     if (this.pointers.size === 2 && e.pointerType === "touch") {
       if (this.drag) this.cancelDrag();
+      if (this.mode === "tool") this.tool?.up(e, true);
       const [a, b] = [...this.pointers.values()];
       this.mode = "pinch";
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
@@ -621,6 +659,10 @@ export class Viewport {
       return;
     }
     if (isMouse && e.button !== 0) return;
+    if (this.tool?.down(e)) {
+      this.mode = "tool";
+      return;
+    }
     // Fingers never drag faces, only handles (design doc §4.1): a one-finger
     // drag that starts on a face orbits.
     const hit = e.pointerType === "touch" ? null : this.pick(e.clientX, e.clientY, e.pointerType);
@@ -656,6 +698,9 @@ export class Viewport {
       case "pushpull":
         if (this.drag?.pointerId === e.pointerId) this.updateDrag(e);
         break;
+      case "tool":
+        this.tool?.move(e);
+        break;
       case "pinch": {
         if (this.pointers.size < 2 || !this.pinch) break;
         const [a, b] = [...this.pointers.values()];
@@ -675,7 +720,9 @@ export class Viewport {
 
   private onUp(e: PointerEvent, cancelled: boolean): void {
     if (!this.pointers.delete(e.pointerId)) return;
-    if (this.drag?.pointerId === e.pointerId) {
+    if (this.mode === "tool") {
+      this.tool?.up(e, cancelled);
+    } else if (this.drag?.pointerId === e.pointerId) {
       if (cancelled) this.cancelDrag();
       else this.finishDrag(e);
     } else if ((this.mode === "orbit" || (this.mode === "pan" && this.downShift)) && this.downAt && !cancelled) {
@@ -693,6 +740,7 @@ export class Viewport {
   }
 
   private click(e: PointerEvent): void {
+    if (this.beforeClick?.(e)) return;
     const hit = this.pick(e.clientX, e.clientY, e.pointerType);
     const now = performance.now();
     const last = this.lastClick;
@@ -792,10 +840,13 @@ export class Viewport {
     const shown = travelFor(edit, d.value);
     this.selectMesh.position.copy(d.normal).multiplyScalar(shown);
     const delta = d.value - edit.value_mm;
+    // A param's default changes everywhere it is used: say so (design doc §4.1).
+    const what = edit.param ? `${edit.param} =` : d.face.name;
+    const uses = edit.param && (edit.uses ?? 1) > 1 ? `  · used ${edit.uses}×` : "";
     this.showHud(
       e.clientX,
       e.clientY,
-      `${d.face.name}  ${formatLiteral(d.value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})`,
+      `${what}  ${formatLiteral(d.value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}`,
     );
     this.requestRender();
   }
@@ -853,7 +904,7 @@ export class Viewport {
     // Keep the edge highlight about 3 px wide as the view zooms.
     if (this.tubeDistance && Math.abs(this.rig.distance / this.tubeDistance - 1) > 0.25) this.refreshOverlays();
     this.renderer.render(this.scene, this.rig.camera);
-    this.onFrame?.();
+    for (const f of this.frameHooks) f();
     if (this.lastFrame && t - this.lastFrame < 250) {
       this.frameTimes.push(t - this.lastFrame);
       if (this.frameTimes.length >= 30) {

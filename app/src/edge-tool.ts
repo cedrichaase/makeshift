@@ -27,6 +27,7 @@ import {
   type EdgeOpLine,
 } from "./edge-ops";
 import type { MeshData, Span } from "./mesh";
+import type { PreviewResult } from "./preview-loop";
 import { formatLiteral } from "./numbers";
 import { selectionBody, selectionKind, type Item } from "./selection";
 import type { EdgeFrame, Viewport } from "./viewport";
@@ -39,13 +40,6 @@ export interface Rendered {
   tracker: ChangeTracker;
   /** The exact source `data` was rendered from. */
   source: string;
-}
-
-export interface PreviewResult {
-  ok: boolean;
-  /** Superseded by a newer render: says nothing about the value. */
-  stale?: boolean;
-  message?: string;
 }
 
 export interface EdgeToolDeps {
@@ -96,7 +90,7 @@ export class EdgeTool {
     this.handle.hidden = true;
     d.container.append(this.bar, this.handle);
     this.attachHandle();
-    d.viewport.onFrame = () => this.placeHandle();
+    d.viewport.frameHooks.push(() => this.placeHandle());
     window.addEventListener("keydown", (e) => {
       if (document.activeElement !== document.body) return;
       if ((e.key === "Delete" || e.key === "Backspace") && this.op()) {

@@ -1,0 +1,140 @@
+// Text plans for sketching from the viewport (spec §13, design doc §5): new
+// sketch blocks, shapes added to them, and the extrude / cut that turns a
+// sketch into material. Pure, so the same plan builds the preview source
+// during a drag and the final edit.
+
+import type { TextChange } from "./editor";
+import { formatLiteral } from "./numbers";
+
+/** A shape drawn in sketch coordinates (mm). */
+export type Shape =
+  | { kind: "rect"; center: [number, number]; size: [number, number] }
+  | { kind: "circle"; center: [number, number]; d: number };
+
+const n = (v: number) => formatLiteral(v, 1);
+
+/** The entity statement for a shape (spec §6.3). */
+export function shapeLine(s: Shape): string {
+  const at = `(${n(s.center[0])}, ${n(s.center[1])})`;
+  return s.kind === "rect" ? `rect at: ${at} size: (${n(s.size[0])}, ${n(s.size[1])})` : `circle at: ${at} d: ${n(s.d)}`;
+}
+
+/** `prefix1`, `prefix2`, … : the first not used as a word anywhere in `doc`. */
+export function freshName(doc: string, prefix: string): string {
+  for (let i = 1; ; i++) {
+    const name = `${prefix}${i}`;
+    if (!new RegExp(`\\b${name}\\b`).test(doc)) return name;
+  }
+}
+
+/** Where a new sketch goes. */
+export type SketchTarget =
+  | {
+      kind: "face";
+      /** The `sketch on:` reference and its lazy binding. */
+      reference: string;
+      binding: { at: number; text: string } | null;
+      /** The face's body: where the block is appended (spec §13). */
+      appendAt: number;
+      indent: string;
+    }
+  | { kind: "bed" };
+
+/** A new named sketch holding one shape: in the face's body, or at the end of the file on `xy`. */
+export function planNewSketch(doc: string, target: SketchTarget, name: string, shape: Shape): TextChange[] {
+  if (target.kind === "bed") {
+    const tail = doc.length === 0 ? "" : doc.endsWith("\n\n") ? "" : doc.endsWith("\n") ? "\n" : "\n\n";
+    return [{ from: doc.length, to: doc.length, insert: `${tail}sketch ${name} on: xy\n  ${shapeLine(shape)}\n` }];
+  }
+  const at = target.appendAt;
+  const lead = at > 0 && doc[at - 1] !== "\n" ? "\n" : "";
+  const block = `${lead}${target.indent}sketch ${name} on: ${target.reference}\n${target.indent}  ${shapeLine(shape)}\n`;
+  const out: TextChange[] = [{ from: at, to: at, insert: block }];
+  if (target.binding) out.push({ from: target.binding.at, to: target.binding.at, insert: target.binding.text });
+  return out;
+}
+
+/** One more shape at the end of an existing sketch block. */
+export function planAddShape(doc: string, appendAt: number, indent: string, shape: Shape): TextChange[] {
+  const lead = appendAt > 0 && doc[appendAt - 1] !== "\n" ? "\n" : "";
+  return [{ from: appendAt, to: appendAt, insert: `${lead}${indent}${shapeLine(shape)}\n` }];
+}
+
+/** What dragging a sketch region along its normal makes (spec §13). */
+export type Solid =
+  | { kind: "extrude"; by: number }
+  | { kind: "cut"; depth: number | "through" };
+
+export function solidLine(sketch: string, s: Solid): string {
+  return s.kind === "extrude"
+    ? `extrude ${sketch} by: ${n(s.by)}`
+    : `cut ${sketch} depth: ${s.depth === "through" ? "through" : n(s.depth)}`;
+}
+
+/**
+ * Extrude or cut a sketch that lives in a body: a statement at the end of
+ * the body. A top-level sketch (on the bed) becomes a new body instead.
+ */
+export function planSolid(
+  doc: string,
+  sketch: string,
+  s: Solid,
+  where: { kind: "body"; appendAt: number; indent: string } | { kind: "new-body"; name: string },
+): TextChange[] {
+  if (where.kind === "new-body") {
+    const tail = doc.endsWith("\n\n") ? "" : doc.endsWith("\n") ? "\n" : "\n\n";
+    return [{ from: doc.length, to: doc.length, insert: `${tail}body ${where.name}\n  ${solidLine(sketch, s)}\n` }];
+  }
+  const lead = where.appendAt > 0 && doc[where.appendAt - 1] !== "\n" ? "\n" : "";
+  return [{ from: where.appendAt, to: where.appendAt, insert: `${lead}${where.indent}${solidLine(sketch, s)}\n` }];
+}
+
+/**
+ * Drag distance along the sketch normal → what to write. Out of the material
+ * extrudes; into it cuts (only possible on a face), and reaching the far side
+ * (`thickness`) snaps to `through`. Values snap to `grid`; under half a step
+ * is nothing.
+ */
+export function solidFor(travel: number, grid: number, onFace: boolean, thickness: number): Solid | null {
+  const v = Math.round(Math.abs(travel) / grid) * grid;
+  const r = Math.round(v * 100) / 100;
+  if (r <= 0) return null;
+  if (travel > 0) return { kind: "extrude", by: r };
+  if (!onFace) return null;
+  return r >= thickness - 1e-6 ? { kind: "cut", depth: "through" } : { kind: "cut", depth: r };
+}
+
+/** Point in polygon (even–odd), for picking sketch regions. */
+export function insidePolygon(p: [number, number], poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Snap a sketch coordinate to the grid (0 = 0.01 mm). */
+export function snap(v: number, grid: number): number {
+  const step = grid > 0 ? grid : 0.01;
+  return Math.round(Math.round(v / step) * step * 100) / 100 + 0;
+}
+
+/** Rectangle from two corners; null if it is too thin to mean anything. */
+export function rectFrom(a: [number, number], b: [number, number], min: number): Shape | null {
+  const w = Math.abs(b[0] - a[0]);
+  const h = Math.abs(b[1] - a[1]);
+  if (w < min || h < min) return null;
+  return { kind: "rect", center: [r2((a[0] + b[0]) / 2), r2((a[1] + b[1]) / 2)], size: [r2(w), r2(h)] };
+}
+
+/** Circle from its centre and a point on the rim (the diameter snaps to `grid`). */
+export function circleFrom(c: [number, number], rim: [number, number], grid: number, min: number): Shape | null {
+  const d = snap(2 * Math.hypot(rim[0] - c[0], rim[1] - c[1]), grid);
+  return d < min ? null : { kind: "circle", center: c, d };
+}
+
+function r2(x: number): number {
+  return Math.round(x * 100) / 100 + 0;
+}

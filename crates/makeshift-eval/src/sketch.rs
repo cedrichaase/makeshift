@@ -968,6 +968,114 @@ pub fn assemble(items: &[Item]) -> Result<Region, String> {
     Ok(region)
 }
 
+// ------------------------------------------------------------ outlines --
+
+/// One material region of a profile as polygons in sketch coordinates:
+/// the outer boundary counter-clockwise, holes clockwise, no repeated
+/// closing point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    pub outer: Vec<Vec2>,
+    pub holes: Vec<Vec<Vec2>>,
+}
+
+/// Outline sampling: chordal deflection (mm) and angle per sample.
+pub const OUTLINE_LINEAR_MM: f64 = 0.1;
+pub const OUTLINE_ANGULAR_RAD: f64 = 10.0 * PI / 180.0;
+
+/// The material regions of `region` on `frame` as polygons (for the GUI to
+/// shade and pick, §13). The kernel builds the region exactly as `extrude`
+/// does (a 1 mm slab), and the slab's `start` faces are read back, so
+/// containment and region arithmetic are the real ones. Deterministic.
+pub fn outlines(
+    k: &mut dyn makeshift_kernel::Kernel,
+    frame: &Frame,
+    region: &Region,
+) -> Result<Vec<Outline>, String> {
+    let r = k
+        .extrude_region(&frame.plane(), region, 1.0, 0.0)
+        .map_err(|e| e.message)?;
+    let shape = r.shape;
+    let out = (|| {
+        let polys = k
+            .edge_polylines(shape, OUTLINE_LINEAR_MM, OUTLINE_ANGULAR_RAD)
+            .map_err(|e| e.message)?;
+        let mut out = Vec::new();
+        for &f in r.named("start").unwrap_or(&[]) {
+            let edges = k.face_edges(shape, f).map_err(|e| e.message)?;
+            let pieces: Vec<Vec<Vec2>> = edges
+                .iter()
+                .map(|&e| {
+                    polys[e as usize]
+                        .iter()
+                        .map(|&p| frame.project(p))
+                        .collect::<Vec<Vec2>>()
+                })
+                .filter(|p| p.len() >= 2)
+                .collect();
+            let mut loops = chain_polylines(pieces)?;
+            if loops.is_empty() {
+                continue;
+            }
+            // the largest loop is the outer boundary, the rest are holes
+            let outer_i = (0..loops.len())
+                .max_by(|&a, &b| {
+                    signed_area(&loops[a])
+                        .abs()
+                        .total_cmp(&signed_area(&loops[b]).abs())
+                })
+                .expect("non-empty");
+            let mut outer = loops.remove(outer_i);
+            if signed_area(&outer) < 0.0 {
+                outer.reverse();
+            }
+            for h in &mut loops {
+                if signed_area(h) > 0.0 {
+                    h.reverse();
+                }
+            }
+            out.push(Outline {
+                outer,
+                holes: loops,
+            });
+        }
+        Ok(out)
+    })();
+    k.release(shape);
+    out
+}
+
+/// Joins edge polylines that share end points into closed loops (without
+/// the repeated closing point).
+fn chain_polylines(mut pieces: Vec<Vec<Vec2>>) -> Result<Vec<Vec<Vec2>>, String> {
+    const TOL: f64 = 1e-4;
+    let close = |a: Vec2, b: Vec2| len2(sub2(a, b)) < TOL;
+    let mut loops = Vec::new();
+    while !pieces.is_empty() {
+        let mut path = pieces.remove(0);
+        let start = path[0];
+        while !close(*path.last().expect("non-empty"), start) {
+            let end = *path.last().expect("non-empty");
+            let Some(i) = pieces
+                .iter()
+                .position(|p| close(p[0], end) || close(p[p.len() - 1], end))
+            else {
+                return Err("a profile boundary does not close".into());
+            };
+            let mut p = pieces.remove(i);
+            if !close(p[0], end) {
+                p.reverse();
+            }
+            path.extend_from_slice(&p[1..]);
+        }
+        path.pop();
+        if path.len() >= 3 {
+            loops.push(path);
+        }
+    }
+    Ok(loops)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

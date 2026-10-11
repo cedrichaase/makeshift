@@ -246,3 +246,51 @@ fn corpus_fillet_subjects_round_trip() {
     }
     assert!(checked >= 9, "{checked}");
 }
+
+/// The `sketch on:` reference of each planar face (design doc §5.1): a
+/// generator name, lazily bound when the feature is unbound, and valid when
+/// a sketch on it is appended at the end of the body.
+#[test]
+fn sketch_plane_references() {
+    let (k, o) = eval(BOX);
+    let w = Writer::new(&k, BOX, &o, 0, false).unwrap();
+    let shape = o.bodies[0].shape.unwrap();
+    let faces = k.faces(shape).unwrap();
+    let mut names: Vec<String> = (0..faces.len() as u32)
+        .map(|f| {
+            let (r, b) = w.sketch_plane_reference(f).expect("every box face");
+            assert_eq!(b, None);
+            r
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "b.back", "b.bottom", "b.front", "b.left", "b.right", "b.top"
+        ]
+    );
+
+    let src = "body t\n  b = box size: (40, 30, 20)\n  sketch s on: b.top\n    c = circle at: (0, 0) d: 10\n  cut s depth: 5\n  p = cylinder d: 4 h: 30 at: (15, 0, 0)\n";
+    let (k, o) = eval(src);
+    let w = Writer::new(&k, src, &o, 0, false).unwrap();
+    let shape = o.bodies[0].shape.unwrap();
+    let faces = k.faces(shape).unwrap();
+    let floor = (0..faces.len())
+        .find(|&f| near(faces[f].centroid[2], 15.0) && near(faces[f].normal[2], 1.0))
+        .unwrap() as u32;
+    let (r, b) = w.sketch_plane_reference(floor).unwrap();
+    assert_eq!(r, "cut1.end");
+    let b = b.expect("a lazy binding");
+    assert_eq!(b.text, "cut1 = ");
+    // applied, a sketch on it at the end of the body evaluates
+    let mut applied = src.to_string();
+    applied.insert_str(b.at.into(), &b.text);
+    applied.push_str("  sketch on: cut1.end\n    circle d: 2\n");
+    eval(&applied);
+    // curved faces have none
+    let side = (0..faces.len())
+        .find(|&f| faces[f].surface != makeshift_kernel::SurfaceKind::Plane)
+        .unwrap();
+    assert_eq!(w.sketch_plane_reference(side as u32), None);
+}

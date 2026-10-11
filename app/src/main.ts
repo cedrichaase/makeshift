@@ -14,8 +14,10 @@ import {
   saveFile,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
-import { createEditor } from "./editor";
+import { createEditor, type TextChange } from "./editor";
 import { EdgeTool, type Rendered } from "./edge-tool";
+import { SketchTool } from "./sketch-tool";
+import type { PreviewResult } from "./preview-loop";
 import { attachPointerLog } from "./pointer-log";
 import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
 import type { MeshData } from "./mesh";
@@ -50,7 +52,8 @@ async function main(): Promise<void> {
       let text = "";
       if (item?.kind === "face" && meta?.faces[item.id]) {
         const face = meta.faces[item.id];
-        text = `${face.name}${face.edit ? " · drag to edit" : face.note ? ` · ${face.note}` : ""}`;
+        const drag = face.edit?.param ? ` · drag to edit param ${face.edit.param}` : " · drag to edit";
+        text = `${face.name}${face.edit ? drag : face.note ? ` · ${face.note}` : ""}`;
       } else if (item?.kind === "edge" && meta?.edges?.[item.id]) {
         const e = meta.edges[item.id];
         text = e.reference ?? `edge between ${e.faces.map((f) => meta.faces[f]?.name).join(" and ")}`;
@@ -126,6 +129,7 @@ async function main(): Promise<void> {
       current = { data, tracker, source };
       viewport.setMesh(data, { fit });
       edgeTool.afterRender(current);
+      sketchTool.afterRender();
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
       const warnings = meta.diagnostics.length;
@@ -187,31 +191,35 @@ async function main(): Promise<void> {
     },
   );
 
-  // --- fillet / chamfer from the viewport (design doc §4.2) ----------------
-  const edgeTool = new EdgeTool({
+  // --- fillet / chamfer and sketching from the viewport (design doc §4.2, §5)
+  const preview = async (source: string): Promise<PreviewResult> => {
+    try {
+      const data = await renderMesh(source);
+      if (data.meta.stale) return { ok: false, stale: true };
+      if (!data.meta.ok) {
+        const err = data.meta.diagnostics.find((d) => d.severity === "error");
+        return { ok: false, message: err?.message ?? "evaluation failed" };
+      }
+      viewport.setMesh(data, { fit: false, preview: true });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: String(e) };
+    }
+  };
+  const toolDeps = {
     viewport,
     container: $("viewport"),
     doc: () => editor.view.state.doc.toString(),
     rendered: () => current,
-    apply: (changes) => editor.applyChanges(changes),
-    async preview(source) {
-      try {
-        const data = await renderMesh(source);
-        if (data.meta.stale) return { ok: false, stale: true };
-        if (!data.meta.ok) {
-          const err = data.meta.diagnostics.find((d) => d.severity === "error");
-          return { ok: false, message: err?.message ?? "evaluation failed" };
-        }
-        viewport.setMesh(data, { fit: false, preview: true });
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, message: String(e) };
-      }
+    apply: (changes: TextChange[]) => editor.applyChanges(changes),
+    preview,
+    restore: () => {
+      if (current) viewport.setMesh(current.data, { fit: false });
     },
-    restore: () => current && viewport.setMesh(current.data, { fit: false }),
-    status: (text, error) => setStatus(text, error),
-    showInCode: (span) => editor.highlightFeature(span, null),
-  });
+    status: (text: string, error?: boolean) => setStatus(text, error),
+  };
+  const edgeTool = new EdgeTool({ ...toolDeps, showInCode: (span) => editor.highlightFeature(span, null) });
+  const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
 
   // --- document: which file the text belongs to, and unsaved changes ------
   const fileName = $("file-name");
@@ -474,6 +482,77 @@ async function main(): Promise<void> {
     }
     out.undo_restored = editor.view.state.doc.toString() === before;
     log(`SELFTEST-FILLET ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-sketch") {
+    // Rectangle on a face → cut 5 mm into it; circle on the bed → extruded
+    // 10 mm as a new body. All through the real UI and evaluator.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const step = (what: string) => log(`SELFTEST-SKETCH step ${what}`);
+    window.addEventListener("error", (e) => step(`error ${e.message}`));
+    window.addEventListener("unhandledrejection", (e) => step(`rejection ${String(e.reason)}`));
+    const canvas = viewport.renderer.domElement;
+    const fire = (target: Element, type: string, x: number, y: number) =>
+      target.dispatchEvent(
+        new PointerEvent(type, { pointerId: 11, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y, bubbles: true }),
+      );
+    const drag = async (target: Element, from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire(target, "pointerdown", from.x, from.y);
+      for (let i = 1; i <= 8; i++) {
+        fire(target, "pointermove", from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      fire(target, "pointerup", to.x, to.y);
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const line = (re: RegExp) => doc().split("\n").find((l) => re.test(l))?.trim();
+    const handle = document.querySelector<HTMLElement>(".extrude-handle")!;
+    const center = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.source.includes("body block"));
+    const original = doc();
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+
+    // 1. a rectangle on the top face, cut 5 mm into the block
+    sketchTool.setTool("rect");
+    await drag(canvas, P(-8, -5, 20), P(8, 5, 20));
+    out.face_sketch = (await settle(() => /sketch sketch1 on:/.test(doc()))) ? line(/sketch sketch1/) : doc();
+    out.rect = line(/rect at:/);
+    out.handle1 = await settle(() => !handle.hidden && !!current?.data.meta.sketches?.some((s) => s.name === "sketch1"));
+    step(`face sketch ${out.face_sketch}; handle ${out.handle1}`);
+    if (out.handle1) {
+      step(`handle at ${JSON.stringify(center(handle))} → ${JSON.stringify(P(0, 0, 15))}`);
+      await drag(handle, center(handle), P(0, 0, 15));
+      step(`dragged; hud ${document.getElementById("hud")?.textContent}`);
+      await settle(() => /cut sketch1/.test(doc()));
+      out.cut = line(/cut sketch1/);
+      step(`cut ${out.cut}`);
+    }
+    await settle(() => !!current?.source.includes("cut sketch1"));
+
+    // 2. a circle on the bed beside the block, extruded 10 mm up as a new body
+    sketchTool.setTool("circle");
+    await drag(canvas, P(30, 0, 0), P(34, 0, 0));
+    out.bed_sketch = (await settle(() => /sketch sketch2 on: xy/.test(doc()))) ? line(/circle at:/) : doc();
+    out.handle2 = await settle(() => !handle.hidden && !!current?.data.meta.sketches?.some((s) => s.name === "sketch2"));
+    if (out.handle2) {
+      await drag(handle, center(handle), P(30, 0, 10));
+      await settle(() => /extrude sketch2/.test(doc()));
+      out.extrude = line(/extrude sketch2/);
+      out.new_body = line(/^body body1/);
+    }
+    await settle(() => !!current?.source.includes("extrude sketch2"));
+    out.bodies = current?.data.meta.bodies?.map((b) => b.name);
+    out.changed_lines = doc().split("\n").length - original.split("\n").length;
+    log(`SELFTEST-SKETCH ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

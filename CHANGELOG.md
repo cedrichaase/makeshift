@@ -21,6 +21,23 @@ yet, so changes are grouped by date until 0.1.0.
     (`cut1 = `). Loop and Parallel expansions. It rewrites every corpus
     fillet/chamfer subject back to an equivalent reference.
   - `select_reference` app command.
+- **Sketch on a face, Rust side** (design doc §4.1, §5; spec §13):
+  - Planar rows of `meta.faces` carry `plane` (the exact `sketch on:`
+    frame, from the evaluator's own `Frame::on_face`) and `sketch_on` (the
+    most stable reference valid in a `sketch on:` slot at the end of the
+    body, e.g. `b.top`, `cut1.end` with a lazy binding `cut1 = `).
+  - `meta.sketches`: every evaluated sketch block with its name, body,
+    span, append point, indent, frame, and its profile's material regions
+    as polygons (outer CCW, holes CW), read back from the kernel the way
+    `extrude` builds them (`sketch::outlines`). Blocks evaluated more than
+    once are listed once, marked `repeated`. `Outcome::sketches` in the
+    evaluator.
+  - Push/pull follows a bare `param` name: a face whose value is just a
+    top-level `param` with a literal default (`by: height`, or a box
+    `size:` component like 04_enclosure's `height`) drags that default.
+    `FaceEdit` gains `param` and `uses` (for "used N×"). Expressions stay
+    read-only; a face whose `at:` compensation would also need a param is
+    refused with a note.
 - **Edge selection and fillet/chamfer in the app** (design doc §3, §4.2):
   - The viewport draws the kernel's B-rep edges and picks them within a
     screen-space band (6 px mouse, 10 px pen, 22 px finger) unless they are
@@ -43,6 +60,24 @@ yet, so changes are grouped by date until 0.1.0.
     resolves to light up in the viewport.
   - "Demo: fillet and chamfer edges" in the example picker.
   - `MAKESHIFT_BENCH=selftest-fillet` runs that flow end to end.
+- **Sketching on faces and the bed in the app** (design doc §5, spec §13):
+  - A tool strip on the viewport: Select (V), Rectangle (R), Circle (C).
+    With a shape tool, dragging on a flat face draws on its plane; on empty
+    space, on the bed. Values snap to a grid that follows the zoom (Alt:
+    0.01 mm), with live dimensions. Fingers only draw while no Pencil has
+    been seen.
+  - The first shape writes a named sketch (`sketch sketch1 on: b.top`, with
+    a lazy binding when the face's feature is unbound) at the end of the
+    face's body, or `sketch sketchN on: xy` at the end of the file; further
+    shapes on the same plane are added to it.
+  - The sketch being worked on, and named sketches nothing uses yet, are
+    shown filled; clicking one selects it. Its handle drags along the
+    normal: out extrudes (`extrude sketch1 by: …`, a new `body bodyN` for a
+    bed sketch), in cuts (`cut sketch1 depth: …`), and past the far side
+    snaps to `depth: through`. Candidates are previewed; the release writes
+    the last one that evaluated.
+  - `MAKESHIFT_BENCH=selftest-sketch` cuts a rectangle into a face and
+    extrudes a circle from the bed.
   - `body.edge_near(p)` picks (spec §8), with a "fragile" warning.
     `face_near` reports `unsupported`.
 - **The app renders with the real evaluator** (macOS). `render` runs
@@ -138,6 +173,11 @@ yet, so changes are grouped by date until 0.1.0.
   - Coplanar faces left by 3D booleans aren't merged.
   - Evaluation stops at the first error.
 - **Untested:**
+  - `selftest-sketch` was only run with the screen locked, where WebKit
+    suspends the page's timers after a few seconds. It got as far as the
+    face sketch being written and the cut previewing live; the commit on
+    release and the bed half are covered by unit tests of the text plans and
+    by rendering the text they produce, not end to end.
   - 3MF output hasn't been opened in a slicer.
   - Linux (WebKitGTK).
   - Real iPad and Pencil hardware.

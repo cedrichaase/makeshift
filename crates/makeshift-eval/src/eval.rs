@@ -69,6 +69,9 @@ pub enum Lit {
         value: f64,
         /// mm per unit of the literal: `mm` and bare → 1, `cm` → 10, `in` → 25.4.
         unit_mm: f64,
+        /// The value was written as a bare `param` name: `range` is then
+        /// the param's default literal, not the label value (§13).
+        param: Option<String>,
     },
     Tuple(Vec<Option<Lit>>),
 }
@@ -102,6 +105,7 @@ impl Lit {
                     range: TextRange::at(start, (digits as u32).into()),
                     value: n.v,
                     unit_mm,
+                    param: None,
                 })
             }
             Expr::Prefix(p) => {
@@ -114,10 +118,12 @@ impl Lit {
                         range,
                         value,
                         unit_mm,
+                        param,
                     } => Some(Lit::Num {
                         range: TextRange::new(op.text_range().start(), range.end()),
                         value: -value,
                         unit_mm,
+                        param,
                     }),
                     Lit::Tuple(_) => None,
                 }
@@ -245,6 +251,20 @@ pub(crate) struct Evaluator<'a> {
     /// Sketch entity id → the first name it was bound to, for printing
     /// generator references (`plate.side(r.left)`).
     pub entity_names: HashMap<u32, String>,
+    /// Top-level `param`s whose default is a plain number literal (and not
+    /// overridden): name → (name token range, the default as a [`Lit`]).
+    /// A label written as just that name is draggable (§13).
+    pub params: HashMap<String, (TextRange, Lit)>,
+    /// Every sketch block evaluated, in order (for the GUI, §13).
+    pub sketches: Vec<SketchRec>,
+}
+
+/// One evaluation of a sketch block.
+pub(crate) struct SketchRec {
+    /// The whole `sketch` statement.
+    pub range: TextRange,
+    pub body: Option<usize>,
+    pub sketch: Rc<SketchVal>,
 }
 
 /// Names that evaluate to themselves as symbols (§6.3, §7.1 label values,
@@ -397,6 +417,8 @@ impl<'a> Evaluator<'a> {
             depth: 0,
             solve: None,
             entity_names: HashMap::new(),
+            params: HashMap::new(),
+            sketches: Vec::new(),
         }
     }
 
@@ -656,6 +678,20 @@ impl<'a> Evaluator<'a> {
             let text = self.overrides[i].1.clone();
             v = self.eval_override(&n, &text, &default, erange(&e))?;
             origin = format!(" (from -D {n}={text})");
+        } else if let Some(Lit::Num {
+            range,
+            value,
+            unit_mm,
+            ..
+        }) = Lit::of(&e)
+        {
+            let lit = Lit::Num {
+                range,
+                value,
+                unit_mm,
+                param: Some(n.clone()),
+            };
+            self.params.insert(n.clone(), (name.text_range(), lit));
         }
         // min/max/options
         for l in p.labels() {
@@ -688,6 +724,24 @@ impl<'a> Evaluator<'a> {
             }
         }
         self.bind(&n, v, name.text_range())
+    }
+
+    /// [`Lit::of`] for a feature label, where a bare name of a top-level
+    /// `param` with a literal default (not shadowed) stands for that
+    /// default literal (§13: dragging such a face edits the param).
+    fn label_lit(&self, e: &Expr) -> Option<Lit> {
+        match e {
+            Expr::NameRef(n) => {
+                let t = n.ident()?;
+                let (at, lit) = self.params.get(t.text())?;
+                (self.lookup(t.text())?.range == *at).then(|| lit.clone())
+            }
+            Expr::Paren(p) => self.label_lit(&p.expr()?),
+            Expr::Tuple(t) => Some(Lit::Tuple(
+                t.elements().map(|e| self.label_lit(&e)).collect(),
+            )),
+            _ => Lit::of(e),
+        }
     }
 
     fn eval_override(
@@ -904,13 +958,21 @@ impl<'a> Evaluator<'a> {
         for (n, slot) in scope.names {
             self.bind_leaked(&n, slot.value, slot.range, &label);
         }
-        let v = Value::Sketch(Rc::new(SketchVal {
+        let sv = Rc::new(SketchVal {
             name: name.clone(),
             frame: sb.frame,
             on_face: sb.on_face,
             items: sb.items,
             names,
-        }));
+        });
+        if self.record_refs {
+            self.sketches.push(SketchRec {
+                range,
+                body: self.current_body(),
+                sketch: sv.clone(),
+            });
+        }
+        let v = Value::Sketch(sv);
         if let Some(t) = sk.name() {
             self.bind(t.text(), v, t.text_range())?;
         }
@@ -1186,7 +1248,7 @@ impl<'a> Evaluator<'a> {
                 value: v,
                 range: erange(&e),
                 name_range: n.text_range(),
-                lit: Lit::of(&e),
+                lit: self.label_lit(&e),
             });
         }
         let args = Args {

@@ -27,7 +27,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use makeshift_kernel::naming::Origin;
-use makeshift_kernel::{CurveKind, EdgeIdx, EdgeInfo, FaceIdx, Kernel, SurfaceKind, Vec3};
+use makeshift_kernel::{
+    CurveKind, EdgeIdx, EdgeInfo, FaceIdx, FaceInfo, Kernel, SurfaceKind, Vec3,
+};
 use makeshift_syntax::ast::{AstNode, Stmt};
 use makeshift_syntax::{TextRange, TextSize};
 
@@ -125,7 +127,7 @@ pub struct Writer<'o> {
     face_edges: Vec<Vec<EdgeIdx>>,
     edge_faces: Vec<Vec<FaceIdx>>,
     edges: Vec<EdgeInfo>,
-    planar: Vec<bool>,
+    faces: Vec<FaceInfo>,
     /// Usable generator names per face, best first.
     face_gens: Vec<Vec<Gen>>,
     /// (step, key) → the faces it resolves to.
@@ -252,10 +254,7 @@ impl<'o> Writer<'o> {
             body,
             face_edges,
             edge_faces,
-            planar: faces
-                .iter()
-                .map(|f| f.surface == SurfaceKind::Plane)
-                .collect(),
+            faces,
             edges,
             face_gens,
             gen_faces,
@@ -361,7 +360,7 @@ impl<'o> Writer<'o> {
             Expansion::Loop { face } => {
                 let f = face
                     .filter(|f| adj.contains(f))
-                    .or_else(|| adj.iter().copied().find(|&f| self.planar[f as usize]))
+                    .or_else(|| adj.iter().copied().find(|&f| self.planar(f)))
                     .or_else(|| adj.first().copied())
                     .ok_or("the edge has no faces")?;
                 Ok(self.loop_of(&[f]))
@@ -410,6 +409,45 @@ impl<'o> Writer<'o> {
             _ => None,
         };
         common.or_else(|| sets.iter().flatten().max().copied())
+    }
+
+    fn planar(&self, f: FaceIdx) -> bool {
+        self.faces[f as usize].surface == SurfaceKind::Plane
+    }
+
+    fn planar_checked(&self, f: FaceIdx) -> bool {
+        (f as usize) < self.faces.len() && self.planar(f)
+    }
+
+    /// The most stable reference to planar face `f` that is valid in a
+    /// `sketch on:` slot appended at the end of the body (spec §8.1: a
+    /// coplanar face set is fine), with the lazy binding it needs, if any.
+    /// Checked natively: the generator name resolves to faces that are all
+    /// planar and coplanar with `f` (the evaluator's own test). `None` if
+    /// only a pick would name it.
+    pub fn sketch_plane_reference(&self, f: FaceIdx) -> Option<(String, Option<BindingInsert>)> {
+        if !self.planar_checked(f) {
+            return None;
+        }
+        // as `plane_of` checks it: every face against the set's first
+        let coplanar = |f0: &FaceInfo, g: FaceIdx| {
+            let gi = &self.faces[g as usize];
+            gi.surface == SurfaceKind::Plane
+                && dot(gi.normal, f0.normal) >= 1.0 - 1e-9
+                && dot(geom::sub(gi.centroid, f0.centroid), f0.normal).abs() <= 1e-6
+        };
+        self.face_gens[f as usize]
+            .iter()
+            .filter(|g| g.key != SIDES_KEY)
+            .find(|g| {
+                let faces = self.faces_of(g);
+                let Some(&first) = faces.first() else {
+                    return false;
+                };
+                let f0 = &self.faces[first as usize];
+                faces.contains(&f) && faces.iter().all(|&x| coplanar(f0, x))
+            })
+            .map(|g| (g.text.clone(), self.binding(g.step)))
     }
 
     /// The best generator name of a face.

@@ -23,11 +23,51 @@ export interface FaceEdit {
   scale: number;
   /** Other numbers rewritten in the same edit. */
   linked: LinkedEdit[];
+  /** The value is a `param`'s default: dragging changes it everywhere it is used. */
+  param?: string | null;
+  /** How often that param is referenced. */
+  uses?: number;
 }
 
 export interface Span {
   from: number;
   to: number;
+}
+
+/** A sketch plane in world space (spec §6.2): `origin + a·u + b·v`, normal `n`. */
+export interface PlaneFrame {
+  origin: [number, number, number];
+  u: [number, number, number];
+  v: [number, number, number];
+  n: [number, number, number];
+}
+
+/** A reference naming one face, plus the lazy binding it needs (spec §13). */
+export interface FaceRef {
+  reference: string;
+  binding: { at: number; text: string } | null;
+}
+
+/** A material region of a sketch profile, in the sketch's (u, v) coordinates (mm). */
+export interface Region2 {
+  outer: [number, number][];
+  holes: [number, number][][];
+}
+
+/** An evaluated sketch block (spec §6). */
+export interface SketchRow {
+  /** Null for an anonymous `sketch on: …`. */
+  name: string | null;
+  /** The enclosing body; null at top level. */
+  body: string | null;
+  span: Span;
+  /** UTF-16 start of the line after the block's last statement. */
+  append_at: number;
+  indent: string;
+  frame: PlaneFrame;
+  regions: Region2[];
+  /** Evaluated more than once (loop, macro): not editable from the viewport. */
+  repeated: boolean;
 }
 
 export interface FaceInfo {
@@ -41,6 +81,10 @@ export interface FaceInfo {
   edit: FaceEdit | null;
   /** Why the face is not draggable. */
   note: string | null;
+  /** Planar faces: the frame `sketch on:` this face would use. */
+  plane?: PlaneFrame | null;
+  /** Planar faces: how to name it in `sketch on:`. */
+  sketch_on?: FaceRef | null;
 }
 
 export interface Diag {
@@ -96,6 +140,7 @@ export interface MeshMeta {
   edges?: EdgeRow[];
   bodies?: BodyRow[];
   refs?: RefSpan[];
+  sketches?: SketchRow[];
   diagnostics: Diag[];
   eval_us: number;
   render_us: number;

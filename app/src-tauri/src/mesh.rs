@@ -3,7 +3,7 @@
 //! The bulk data (positions, normals, indices, per-triangle face ids, edge
 //! line segments) goes over IPC as raw little-endian bytes, so the webview
 //! can wrap it in typed arrays without parsing. The small, structured part
-//! (the face and edge tables with source spans, bodies, diagnostics,
+//! (the face, edge and sketch tables with source spans, bodies, diagnostics,
 //! timings) rides along as a JSON trailer.
 //!
 //! All source offsets in the trailer are **UTF-16 code units** (what
@@ -138,6 +138,65 @@ pub struct FaceInfo {
     pub edit: Option<FaceEdit>,
     /// Why the face is not draggable, when it is not.
     pub note: Option<String>,
+    /// Planar faces: the frame a `sketch on:` this face gets (spec §6.2),
+    /// computed by the evaluator's own frame function.
+    pub plane: Option<PlaneFrame>,
+    /// Planar faces: the most stable reference naming this face that is
+    /// valid in a `sketch on:` appended at the end of its body (spec §8.1),
+    /// or `None` when only a pick would name it.
+    pub sketch_on: Option<FaceRef>,
+}
+
+/// A sketch frame in world coordinates (mm): `origin`, in-plane axes `u`
+/// and `v`, normal `n` (spec §6.2).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct PlaneFrame {
+    pub origin: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+    pub n: [f64; 3],
+}
+
+/// A face reference to write, e.g. `b.top`, or `cut1.end` together with the
+/// binding `cut1 = ` that has to be inserted first (spec §13 lazy naming).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FaceRef {
+    pub reference: String,
+    pub binding: Option<BindingInsert>,
+}
+
+/// One evaluated sketch block (spec §6, §13).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SketchRow {
+    /// `None` for an anonymous `sketch on: …`.
+    pub name: Option<String>,
+    /// The enclosing body, `None` at top level.
+    pub body: Option<String>,
+    /// The whole sketch block, header to last statement.
+    pub span: Span,
+    /// Where a new last statement of the sketch is inserted: the start of
+    /// the line after its last statement, or the end of the file.
+    pub append_at: u32,
+    /// Indentation of the sketch's statements, e.g. `"    "`.
+    pub indent: String,
+    /// The sketch's frame (world).
+    pub frame: PlaneFrame,
+    /// The profile's material regions (spec §6.4) in frame (u, v)
+    /// coordinates, mm. Empty when there is no closed profile.
+    pub regions: Vec<Region2>,
+    /// The block was evaluated more than once (a loop, or a macro called
+    /// several times): the GUI must not edit it. Frame and regions are
+    /// those of the first evaluation.
+    pub repeated: bool,
+}
+
+/// A material region as polygons: `outer` counter-clockwise, `holes`
+/// clockwise, curves sampled (0.1 mm deflection / 10°), no repeated
+/// closing point.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Region2 {
+    pub outer: Vec<[f64; 2]>,
+    pub holes: Vec<Vec<[f64; 2]>>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -162,6 +221,12 @@ pub struct FaceEdit {
     /// Other numbers that change with it in the same edit, e.g. a box's
     /// `at:` so the opposite face stays put.
     pub linked: Vec<LinkedEdit>,
+    /// The face's value is a bare `param` name: `from`/`to` is then that
+    /// param's default literal, and the edit is global (spec §13).
+    pub param: Option<String>,
+    /// How often the param name is used in the source ("used N×"); 0 when
+    /// `param` is `None`.
+    pub uses: u32,
 }
 
 /// A number that moves with a [`FaceEdit`]: new value = `value_mm +
@@ -211,6 +276,8 @@ pub struct Meta {
     pub edges: Vec<EdgeRow>,
     pub bodies: Vec<BodyRow>,
     pub refs: Vec<RefSpan>,
+    /// Every evaluated sketch block, once each.
+    pub sketches: Vec<SketchRow>,
     pub diagnostics: Vec<DiagInfo>,
     /// Time spent evaluating (parse, features, kernel ops), microseconds.
     pub eval_us: u64,

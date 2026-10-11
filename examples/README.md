@@ -25,7 +25,7 @@ python3 -I tools/shiftcheck.py examples/*.shift
 | `10_hex_bit_holder` | 1/4" bit holder | inch units, polygon across flats, broadcasting `at:`, `edge()` on sets |
 | `11_funnel` | funnel | `revolve`, multi-line lists, export orientation |
 | `12_wall_hook` | single or double hook | `if … then … else`, `mirror`, placing primitives at a face centre |
-| `13_gridfinity_baseplate` | gridfinity baseplate | a helper body subtracted from another, a macro with `if`/`else` and a nested `for`, drafted extrusions that overshoot on purpose |
+| `13_gridfinity_baseplate` | gridfinity baseplate | a helper body subtracted from another, a macro with `if`/`else` and a nested `for`, drafted extrusions that overshoot on purpose, region arithmetic on list elements, filleting edges between two generator-named face sets |
 
 ## What writing the corpus changed in the spec
 

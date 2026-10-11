@@ -323,6 +323,13 @@ fn gridfinity_baseplate() {
     bbox(r.mesh("baseplate"), [-42.0, -21.0, 0.0], [42.0, 21.0, 7.85]);
     assert_eq!(r.k.solid_count(r.body("baseplate")).unwrap(), 1);
     let v = r.volume("baseplate");
+    // `lite` opens each cell's floor: about a third less than a solid floor
+    assert!(v > 8_300.0 && v < 8_900.0, "{v}");
+    let solid = render(
+        "13_gridfinity_baseplate.shift",
+        &[("units_x", "2"), ("units_y", "1"), ("lite", "false")],
+    );
+    let v = solid.volume("baseplate");
     assert!(v > 12_700.0 && v < 13_500.0, "{v}");
     let open = render(
         "13_gridfinity_baseplate.shift",

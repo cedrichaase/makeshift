@@ -546,6 +546,27 @@ body x
 }
 
 #[test]
+fn corner_constrains_the_inside_angle() {
+    // l2 leaves l1's end at 120° inside, so it rises at 60° from +x.
+    let src = "\
+sketch s
+  l1 = line from: (0, 0) to: (20, 0)
+  l2 = line from: l1.end to: ~(28, 15)
+  l3 = line from: l2.end to: l1.start
+  constrain corner(l1, l2) == 120deg
+  constrain l2.length == 20
+body b
+  extrude s by: 5
+";
+    let r = render_src(std::path::Path::new("corner.shift"), src, &[]);
+    let top = 20.0 * 60f64.to_radians().sin();
+    bbox(r.mesh("b"), [0.0, 0.0, 0.0], [30.0, top, 5.0]);
+
+    let d = fail(&src.replace("from: l1.end to: ~(28, 15)", "from: (21, 0) to: ~(28, 15)"));
+    assert!(d.message.contains("share an end point"), "{}", d.message);
+}
+
+#[test]
 fn strings_interpolate_and_assert() {
     let ok = "param w = 60mm\nparam d = 40mm\nlabel = \"{w}x{d}\"\nassert label == \"60x40\" message: \"interpolation\"\n";
     let mut k = OcctKernel::new();

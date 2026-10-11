@@ -1,12 +1,9 @@
 # Interaction concept: viewport, text, desktop and iPad
 
-Status: **proposal** (2026-10-11), for review. Revised 2026-10-11: the
-seven decisions in §13 are agreed; dimension locks (§5.6) and angle
-editing (§5.5, §4.3) added. Nothing here is implemented
-beyond what `CHANGELOG.md` lists (face selection, push/pull of
-literal-driven faces). Where it changes the normative GUI ↔ text mapping
-(spec §13), §11 lists the edits; the spec is not changed until this is
-agreed.
+Status: **agreed** (2026-10-11); all decisions in §13 are settled, and the
+normative parts are in the spec (§11). Implementation is tracked in
+`CHANGELOG.md`; §12 is the build order. The spec wins where the two
+disagree.
 
 Builds on: spec §1 (text is the source of truth), §8 (references), §13
 (gesture → text edit), and `docs/research/ui-spike.md` (input plumbing,
@@ -490,8 +487,7 @@ undirected lines, 0–90° (spec §6.5). A 120° corner can only be written as
 `angle(l1, l2) == 60deg`, with the hints choosing the branch, which reads
 wrong next to a label showing `120°`. Proposal: a measure
 `corner(a, b)`, the inside angle at the shared end point of two connected
-lines, 0–180°. Until that is decided, corner locks are offered only at
-90° (`perpendicular`) and below 90° (`angle(a, b) == x`).
+lines, 0–180°. Added to spec §6.5 on 2026-10-11.
 
 ### 5.7 Extrude and cut from a sketch
 
@@ -722,14 +718,14 @@ Not designed here, but the concept keeps these cheap:
 
 ---
 
-## 11. Implications for spec §13 (to apply once agreed)
+## 11. Changes to the spec (applied 2026-10-11)
 
 | Change | Kind |
 |---|---|
 | Replace the row "Add a sketch constraint → append `constrain …`" with "Lock a sketch dimension → append one of the lock forms (§5.6) and turn the chain's free end points into hints; unlocking removes the line, and a sketch with no constraints left gets plain literals back". Other constraints are authored in text only. | narrow |
 | "Drawing a line from the end of another writes `from: <prev>.end`." | new |
 | "Rotating a sketch line or corner rewrites its end point; rect/slot rotation writes `angle:` / the end points." | new |
-| §6.5: add `corner(a, b)`, the inside angle 0–180° at the shared end point of two connected lines (§5.6). | new, needs a decision |
+| §6.5: add `corner(a, b)`, the inside angle 0–180° at the shared end point of two connected lines (§5.6). Implemented in the evaluator. | new |
 | Fillet/chamfer: "Toggle Fillet/Chamfer rewrites the command and keeps the value; dragging the radius to 0 removes the line; re-selecting the same edges or the fillet's faces edits the existing line." | extend |
 | "A value that is a bare `param` name is edited at the `param`'s default." | new |
 | "A value driven by any other expression is not draggable." (Current behaviour; make it normative.) | new |
@@ -788,11 +784,11 @@ Each step is usable on its own and keeps the corpus green.
 6. **`hole` stays code-only for v1** (§9).
 7. **`move` changes the model** until spec §15.8 is decided (§4.3).
 
-**Open, from the second draft:**
+**Agreed 2026-10-11, from the second draft:**
 
 8. **Typing a value into a lockable label locks it** (§6.1, §5.6).
    Recommended: yes, since a typed number is an exact intent.
 9. **`corner(a, b)`** as a spec addition for obtuse corner locks (§5.6).
-   Recommended: yes. Until then, corner locks only at ≤ 90°.
+   Now in spec §6.5 and the evaluator.
 10. **The line tool writes chained `line`s** instead of a `polyline`
     (§5.2), so segments can carry locks.

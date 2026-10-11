@@ -278,6 +278,7 @@ pub(crate) const FUNCTIONS: &[&str] = &[
     "edge",
     "distance",
     "angle",
+    "corner",
 ];
 
 pub(crate) fn is_anchor(s: &str) -> bool {

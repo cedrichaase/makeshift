@@ -343,7 +343,7 @@ impl Evaluator<'_> {
         Ok(())
     }
 
-    /// `distance(p, q)` and `angle(a, b)` for constraint relations.
+    /// `distance(p, q)`, `angle(a, b)` and `corner(a, b)` for constraint relations.
     pub(crate) fn measure(
         &self,
         name: &str,
@@ -362,6 +362,39 @@ impl Evaluator<'_> {
         }
         let (a1, b1) = self.line_of_value(&args[0].0, args[0].1)?;
         let (a2, b2) = self.line_of_value(&args[1].0, args[1].1)?;
+        if name == "corner" {
+            // inside angle at the shared end point, in [0°, 180°] (§6.5)
+            let dist = |p: Vec2, q: Vec2| (p[0] - q[0]).hypot(p[1] - q[1]);
+            let (s, u, v) = [
+                (a1, b1, a2, b2),
+                (a1, b1, b2, a2),
+                (b1, a1, a2, b2),
+                (b1, a1, b2, a2),
+            ]
+            .into_iter()
+            .map(|(p, pf, q, qf)| (dist(p, q), p, pf, qf))
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(d, p, pf, qf)| {
+                (
+                    d,
+                    [pf[0] - p[0], pf[1] - p[1]],
+                    [qf[0] - p[0], qf[1] - p[1]],
+                )
+            })
+            .expect("four pairs");
+            if s > 1e-6 {
+                return err(
+                    "`corner(a, b)` needs two lines that share an end point",
+                    range,
+                );
+            }
+            let c =
+                (u[0] * v[0] + u[1] * v[1]) / ((u[0].hypot(u[1])) * (v[0].hypot(v[1]))).max(1e-300);
+            return Ok(Value::Num(Num {
+                v: c.clamp(-1.0, 1.0).acos(),
+                dim: Dim::ANGLE,
+            }));
+        }
         let d1 = [b1[0] - a1[0], b1[1] - a1[1]];
         let d2 = [b2[0] - a2[0], b2[1] - a2[1]];
         let c = (d1[0] * d2[0] + d1[1] * d2[1]).abs()

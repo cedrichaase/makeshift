@@ -412,13 +412,19 @@ sketch clip on: xz
   - `distance(p, q) == 10`, `angle(a, b) == 30deg`. `angle` is the
     unsigned angle between the undirected lines, in [0°, 90°]. Hints
     decide which of the mirror-image solutions is chosen.
+  - `corner(a, b) == 120deg`: the inside angle at the end point two lines
+    share, in [0°, 180°], measured between the directions from that point
+    along each line. It is an error if the lines share no end point. Use it
+    for corners of a drawn outline, where `angle` would have to say `60deg`
+    for a 120° corner. Added 2026-10-11.
 - **Determinism:** the solver satisfies all constraints and, among the
   solutions, picks the one closest to the hints (least squares on hinted
   unknowns). An under-constrained sketch is therefore still deterministic.
   The editor shows the remaining degrees of freedom.
 - A constraint that would move a fixed value is **over-constrained** and is
   an error that names every conflicting constraint. When the GUI adds a
-  constraint, it turns the values that constraint drives into hints.
+  constraint (a lock, §13), it turns the values that constraint drives into
+  hints.
 - When you drag a point in the GUI, the editor rewrites the corresponding
   hint (§13).
 - Solver choice is [open]: PlaneGCS (LGPL), SolveSpace (GPL), or our own.
@@ -755,13 +761,35 @@ work.
 | Drag a primitive's face | Edit the matching `size:` component, and `at:` so the opposite face stays put |
 | Drag a side face driven by a single sketch dimension | Edit that dimension (`size:`, `d:`, a `line` endpoint), keeping the opposite side fixed |
 | Drag any other face | Append `push <ref> by: <d>`. Repeated drags of the same face edit the same `push` line |
-| Select edges, then Fillet / Chamfer | Append `fillet <edges> r: <r>`. Adjusting the radius edits that line |
-| Add a sketch constraint | Append `constrain …`, and turn the values it drives into `~` hints |
-| Drag a sketch point | Rewrite the hint (or plain value) that controls it |
+| Drag a face whose value is a bare `param` name | Edit the `param`'s default (added 2026-10-11) |
+| Select edges, drag the edge handle | Append `fillet <edges> r: <r>` at the end of the body. Further dragging edits that line's value; dragging to 0 removes the line. Re-selecting the same edges or the fillet's `.faces` edits the existing line (extended 2026-10-11) |
+| Toggle Fillet / Chamfer | Rewrite the command and its label, keeping the value: `fillet … r: 2` ↔ `chamfer … d: 2` (added 2026-10-11) |
+| Widen a selection (Loop, Parallel, Same feature, Shared) | Write the matching selector (§8): `f.edges`, `feat.edges.parallel(d)`, `feat.sides`, `edge(a, b)` (added 2026-10-11) |
+| Draw connected lines | One `line` per segment, chained by reference: `l2 = line from: l1.end to: (…)`; closing writes `to: l1.start` (added 2026-10-11) |
+| Rotate a sketch line, or the corner between two chained lines | Rewrite the moved end point, keeping the line's length. A rect rotates through `angle:`, a slot through its end points (added 2026-10-11) |
+| Lock a sketch dimension | Append one `constrain` of a fixed form at the end of the sketch: `l.length == v`, `horizontal(l)`, `vertical(l)`, `l.angle == v`, `perpendicular(a, b)`, `corner(a, b) == v`. Turn the free end points of the line chain into `~` hints; the chain's first point stays plain. Typing a value into a lockable label sets it and locks it (added 2026-10-11) |
+| Unlock a sketch dimension | Remove that `constrain` line. A sketch with no `constrain` left gets plain values for its hints back (added 2026-10-11) |
+| Drag a sketch point | Rewrite the hint (or plain value) that controls it. In a sketch with constraints, then rewrite every hint of the chain to its solved position, rounded |
+| Drag a body | Append `move by: (…)` at the end of the body; repeated moves edit that line (added 2026-10-11) |
+| Drag a body's rotation ring | Append `rotate axis: <a> angle: <v>` at the end of the body; rotating again about the same axis edits that line (added 2026-10-11) |
 | Rename in the GUI | Rename the binding and every reference (a language-server rename) |
 | Delete a feature | Remove its line. References to it become errors shown in place, which the user can fix or accept with "delete dependants" |
 
+The interaction design behind this table, including what has no viewport
+UI at all, is in `docs/design/interaction.md` (not normative).
+
 Editor rules:
+- **What the GUI writes** (added 2026-10-11): literals, `~` hints, command
+  names, appended and deleted statements, and three kinds of relationship:
+  references (§8), chained line end points, and the lock constraints
+  above. It never writes `param`, `def`, `for`, `if`, other constraints,
+  or arithmetic expressions.
+- **Driven values are read-only** (added 2026-10-11). A value given by an
+  expression (anything but a literal or a bare `param` name) has no drag
+  handle; the viewport shows the expression instead.
+- **No broken commits** (added 2026-10-11). If a dragged value fails to
+  evaluate (a fillet too large for its edge), the GUI commits the last value
+  that did evaluate and shows the kernel's reason.
 - **Rounding:** the GUI writes values snapped to the active grid, or
   rounded to 0.01 mm and 0.1°. It never writes `12.48291`.
 - **Minimal edits:** change only the tokens that need to change, then run

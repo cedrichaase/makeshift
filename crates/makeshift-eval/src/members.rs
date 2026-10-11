@@ -1149,7 +1149,7 @@ impl Evaluator<'_> {
                         .collect(),
                 ))
             }
-            "distance" | "angle" => self.measure(name, &pos, range),
+            "distance" | "angle" | "corner" => self.measure(name, &pos, range),
             "intersect" => {
                 let (a, _) = need(0, "a")?;
                 let (b, _) = need(1, "b")?;

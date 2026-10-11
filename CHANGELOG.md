@@ -41,6 +41,20 @@ yet, so changes are grouped by date until 0.1.0.
     `by:` rewrite and the new geometry, then undoes it with Cmd+Z.
 - **Spec §13:** a row for dragging a blind cut's floor, which edits
   `depth:`.
+- **Interaction concept** (`docs/design/interaction.md`): what the viewport
+  does and what stays in code, selection, fillet/chamfer by edge handle,
+  sketching on faces, dimension locks, angle dragging, one-number entry,
+  and the desktop and iPad layouts and input mapping.
+- **Spec §13, from the interaction concept:** rows for the fillet/chamfer
+  handle and toggle, selection expansions, chained line drawing, rotating
+  sketch lines, locking and unlocking sketch dimensions, body move and
+  rotation rings, and dragging param-driven faces; editor rules for what
+  the GUI may write, read-only driven values, and never committing a value
+  that fails to evaluate. The old "add a sketch constraint" row is narrowed
+  to locks; other constraints are authored in text only.
+- **`corner(a, b)`** (spec §6.5): the inside angle, 0–180°, at the end
+  point two lines share, for constraints such as
+  `constrain corner(l1, l2) == 120deg`.
 - **File → Open… (⌘O), Save (⌘S) and Save As… (⇧⌘S)** in the app, also as
   toolbar buttons. They use native dialogs (`tauri-plugin-dialog`) and are
   desktop only.

@@ -10,13 +10,17 @@
 //! - [`naming`] resolves generator references (spec §8) through those
 //!   history maps; it is kernel-independent.
 //! - [`occt::OcctKernel`] is the OCCT implementation (C++ facade in `cpp/`).
+//! - [`memo::MemoKernel`] wraps a kernel and reuses op results across
+//!   evaluations (the app's persistent kernel, ADR 0002).
 
 pub mod export;
 mod ffi;
+pub mod memo;
 pub mod mesh;
 pub mod naming;
 pub mod occt;
 
+pub use memo::{MemoKernel, MemoStats};
 pub use mesh::Mesh;
 pub use occt::OcctKernel;
 
@@ -417,6 +421,14 @@ pub trait Kernel {
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh>;
     /// Drop a shape handle.
     fn release(&mut self, s: ShapeId);
+    /// Drop caches derived from shapes that have been released. Released
+    /// shapes free their own entries; this covers caches shared between
+    /// shapes.
+    fn compact(&mut self) {}
+    /// An evaluation is starting: the ops that follow describe a model from
+    /// the beginning. A kernel that reuses results across evaluations
+    /// ([`MemoKernel`]) counts repeated ops from here.
+    fn begin_evaluation(&mut self) {}
 
     /// Revolve copies of planar faces of `s` about the axis through
     /// `axis_origin` along `axis_dir` (model space) by `angle` radians. The

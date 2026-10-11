@@ -18,6 +18,9 @@ pub struct OcctKernel {
     /// shape ([`Kernel::set_check_rebuilds`]).
     check_rebuilds: bool,
     cancel: Cancel,
+    /// Whether meshing leaves its triangulations on the shape
+    /// ([`OcctKernel::set_keep_meshes`]).
+    keep_meshes: bool,
     /// Face/edge queries per shape. Shapes never change once created, so
     /// the cache is always valid (evaluation queries the same shape often).
     face_cache: std::cell::RefCell<std::collections::HashMap<u32, Vec<FaceInfo>>>,
@@ -33,6 +36,7 @@ impl Default for OcctKernel {
             validate: true,
             check_rebuilds: true,
             cancel: Cancel::default(),
+            keep_meshes: true,
             face_cache: Default::default(),
             face_info_cache: std::cell::RefCell::new(ffi::new_face_info_cache()),
             edge_cache: Default::default(),
@@ -153,6 +157,16 @@ impl OcctKernel {
     /// Make `cancel` stop this kernel's work ([`Kernel::cancelled`]).
     pub fn set_cancel(&mut self, cancel: Cancel) {
         self.cancel = cancel;
+    }
+
+    /// Whether meshing leaves its triangulations on the shape (the default).
+    /// OCCT stores them on shared topology, so they can change later
+    /// results: a later mesh of a shape sharing those faces reuses them.
+    /// Off, every mesh starts from scratch and the shape stays exactly as
+    /// the op made it, which a kernel reused across evaluations needs
+    /// ([`crate::MemoKernel`]).
+    pub fn set_keep_meshes(&mut self, keep: bool) {
+        self.keep_meshes = keep;
     }
 
     fn get(&self, s: ShapeId, op: &'static str) -> KResult<&ffi::Shape> {
@@ -619,7 +633,14 @@ impl Kernel for OcctKernel {
 
     fn mesh_with(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Mesh> {
         let mut out = ffi::MeshOut::default();
-        ffi::tessellate(self.get(s, "mesh")?, linear, angular, &mut out).map_err(err("mesh"))?;
+        ffi::tessellate(
+            self.get(s, "mesh")?,
+            linear,
+            angular,
+            self.keep_meshes,
+            &mut out,
+        )
+        .map_err(err("mesh"))?;
         Ok(Mesh::weld(
             &out.positions,
             &out.indices,
@@ -720,7 +741,14 @@ impl Kernel for OcctKernel {
 
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh> {
         let mut out = ffi::MeshOut::default();
-        ffi::tessellate(self.get(s, "mesh")?, tolerance, 0.35, &mut out).map_err(err("mesh"))?;
+        ffi::tessellate(
+            self.get(s, "mesh")?,
+            tolerance,
+            0.35,
+            self.keep_meshes,
+            &mut out,
+        )
+        .map_err(err("mesh"))?;
         Ok(Mesh::weld(
             &out.positions,
             &out.indices,
@@ -735,6 +763,11 @@ impl Kernel for OcctKernel {
         }
         self.face_cache.borrow_mut().remove(&s.0);
         self.edge_cache.borrow_mut().remove(&s.0);
+    }
+
+    fn compact(&mut self) {
+        // per-face entries can't tell which shapes still use them
+        *self.face_info_cache.borrow_mut() = ffi::new_face_info_cache();
     }
 
     fn revolve_faces(

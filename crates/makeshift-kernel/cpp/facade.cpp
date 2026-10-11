@@ -30,6 +30,7 @@
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRepTools.hxx>
 #include <BRepTools_History.hxx>
 #include <BRep_Builder.hxx>
 #include <GC_MakeArcOfCircle.hxx>
@@ -1191,10 +1192,21 @@ double volume(const Shape& s) {
 
 bool is_valid(const Shape& s) { return BRepCheck_Analyzer(s.shape).IsValid(); }
 
-void tessellate(const Shape& s, double lin_defl, double ang_defl, MeshOut& out) {
+void tessellate(const Shape& s, double lin_defl, double ang_defl, bool keep, MeshOut& out) {
   guarded("tessellate", [&] {
     // NB: BRepMesh stores the triangulation on the (shared) TShape of each
     // face, i.e. it mutates faces that may also belong to earlier shapes.
+    // Without `keep`, the shape is meshed from scratch and its
+    // triangulations are removed again afterwards, so it stays exactly as
+    // an op made it (shapes reused across evaluations, `MemoKernel`).
+    struct Cleaner {
+      const TopoDS_Shape& shape;
+      bool on;
+      ~Cleaner() {
+        if (on) BRepTools::Clean(shape);
+      }
+    } cleaner{s.shape, !keep};
+    if (!keep) BRepTools::Clean(s.shape);
     BRepMesh_IncrementalMesh mesh(s.shape, lin_defl, false, ang_defl, false);  // not parallel: deterministic output
     if (!mesh.IsDone()) fail("tessellate: BRepMesh failed");
     for (int fi = 1; fi <= s.faces.Extent(); ++fi) {

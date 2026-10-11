@@ -17,11 +17,17 @@
 //!   Open… / Save / Save As… (`files.rs`). The File menu's items emit `menu-file`.
 //! - `export_file(source, suggested_name)`: File → Export… to `.3mf` /
 //!   `.stl`, like `makeshift render -o` (`export.rs`).
+//! - `rename_target`, `rename_symbol`, `delete_statement`,
+//!   `delete_dependants`, `unresolved_uses`, `format_touched`,
+//!   `param_list`: text-only editor services (`edit.rs`): rename, delete a
+//!   feature and its dependants, formatting GUI-written statements, the
+//!   customizer's params (spec §13).
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
 //!   measurements can be collected from the terminal without looking at the
 //!   window.
 
 pub mod bench_mesh;
+pub mod edit;
 pub mod export;
 pub mod files;
 pub mod mesh;
@@ -198,6 +204,43 @@ fn select_reference_now(
     }
 }
 
+// --- text-only editor services (spec §13), off the main thread ----------
+
+#[tauri::command]
+async fn rename_target(source: String, offset: u32) -> edit::EditResult {
+    edit::rename_target(&source, offset)
+}
+
+#[tauri::command]
+async fn rename_symbol(source: String, offset: u32, new_name: String) -> edit::EditResult {
+    edit::rename(&source, offset, &new_name)
+}
+
+#[tauri::command]
+async fn delete_statement(source: String, offset: u32) -> edit::EditResult {
+    edit::delete_statement(&source, offset)
+}
+
+#[tauri::command]
+async fn delete_dependants(source: String, name: String) -> edit::EditResult {
+    edit::delete_dependants(&source, &name)
+}
+
+#[tauri::command]
+async fn unresolved_uses(source: String, names: Vec<String>) -> Vec<edit::NameUse> {
+    edit::unresolved_uses(&source, &names)
+}
+
+#[tauri::command]
+async fn format_touched(source: String, ranges: Vec<[u32; 2]>) -> Vec<edit::Change> {
+    edit::format_touched(&source, &ranges)
+}
+
+#[tauri::command]
+async fn param_list(source: String) -> Vec<edit::ParamRow> {
+    edit::params(&source)
+}
+
 /// A synthetic mesh of about `triangles` triangles (benchmark).
 #[tauri::command]
 async fn bench_mesh(triangles: usize) -> Response {
@@ -279,6 +322,13 @@ pub fn run() {
             files::save_file,
             files::forget_file,
             export::export_file,
+            rename_target,
+            rename_symbol,
+            delete_statement,
+            delete_dependants,
+            unresolved_uses,
+            format_touched,
+            param_list,
             bench_mesh,
             bench_mesh_json,
             log,

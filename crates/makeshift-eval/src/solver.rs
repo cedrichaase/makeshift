@@ -37,7 +37,7 @@ pub(crate) fn has_constraints(b: &ast::Block) -> bool {
 
 /// Constraint predicates (§6.5) and their parameter names, which also
 /// serve as labels (`symmetric(a, b, about: l)`).
-const PREDICATES: &[(&str, &[&str])] = &[
+pub(crate) const PREDICATES: &[(&str, &[&str])] = &[
     ("horizontal", &["l"]),
     ("vertical", &["l"]),
     ("parallel", &["a", "b"]),

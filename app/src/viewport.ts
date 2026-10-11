@@ -135,6 +135,7 @@ const COLORS = {
   edges: 0x2a2f38,
   hover: 0x7fb8ff,
   selected: 0xff9f3c,
+  error: 0xff4d4d,
   modelEdges: 0x15181d,
   bed: 0x23272f,
 };
@@ -173,6 +174,11 @@ export class Viewport {
   /** Faces and edges a reference under the editor's caret resolves to (design doc §3.5). */
   private refFaces: number[] = [];
   private refEdges: number[] = [];
+  /** Where the current error is, in the last good model (spec §13). */
+  private readonly errorMesh: Mesh;
+  private readonly errorEdges: Mesh;
+  private errFaces: number[] = [];
+  private errEdges: number[] = [];
   private selection: Item[] = [];
   /** Segment indices per edge id. */
   private edgeSegs: number[][] = [];
@@ -273,6 +279,11 @@ export class Viewport {
     this.selectEdges.renderOrder = 4;
     this.partGroup.add(this.hoverMesh, this.selectMesh, this.hoverEdges, this.selectEdges);
     this.glowObjects.push(this.selectMesh, this.selectEdges);
+    this.errorMesh = overlay(COLORS.error, 0.55);
+    this.errorEdges = overlay(COLORS.error, 1);
+    this.errorMesh.renderOrder = 5;
+    this.errorEdges.renderOrder = 6;
+    this.partGroup.add(this.errorMesh, this.errorEdges);
 
     container.prepend(renderer.domElement);
     this.attachInput(renderer.domElement);
@@ -325,13 +336,15 @@ export class Viewport {
       // A candidate during a drag: geometry only. Picking and selection keep
       // referring to the last real render until it is replaced.
       this.previewing = true;
-      for (const m of [this.selectMesh, this.hoverMesh, this.selectEdges, this.hoverEdges]) m.visible = false;
+      for (const m of [this.selectMesh, this.hoverMesh, this.selectEdges, this.hoverEdges, this.errorMesh, this.errorEdges]) m.visible = false;
       this.requestRender();
       return;
     }
     this.previewing = false;
     this.refFaces = [];
     this.refEdges = [];
+    this.errFaces = [];
+    this.errEdges = [];
     const before = this.data?.meta ?? null;
     this.data = data;
     this.full = full;
@@ -416,6 +429,18 @@ export class Viewport {
     this.requestRender();
   }
 
+  /**
+   * Show where an error is (spec §13): faces and edges of the last good
+   * model, in red (empty lists clear it).
+   */
+  showError(faces: number[], edges: number[]): void {
+    if (faces.join() === this.errFaces.join() && edges.join() === this.errEdges.join()) return;
+    this.errFaces = faces;
+    this.errEdges = edges;
+    this.refreshOverlays();
+    this.requestRender();
+  }
+
   /** Replace the selection (e.g. with an expansion's edges) without a click. */
   setSelection(items: Item[]): void {
     this.selection = items;
@@ -488,6 +513,8 @@ export class Viewport {
     const h = this.hovered && !this.selection.some((s) => sameItem(s, this.hovered!)) ? this.hovered : null;
     this.setOverlay(this.hoverMesh, new Set([...(h?.kind === "face" ? [h.id] : []), ...this.refFaces]));
     this.setEdgeOverlay(this.hoverEdges, [...(h?.kind === "edge" ? [h.id] : []), ...this.refEdges]);
+    this.setOverlay(this.errorMesh, new Set(this.errFaces));
+    this.setEdgeOverlay(this.errorEdges, this.errEdges);
   }
 
   /** Highlight geometry: a copy of the faces' triangles, nudged along their normals. */

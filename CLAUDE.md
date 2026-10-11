@@ -116,3 +116,20 @@ Work on a branch, commit with descriptive messages, and push the branch to
 first release, when a deliverable is finished, merge the branch into `main`
 (`--no-ff`) and push `main` too, without asking. Once there is a release,
 the user merges into `main` again.
+
+**Clean up after every merged deliverable.** Once your branch is merged
+into `main` and pushed, remove your own worktree and delete its branch,
+locally and on `origin`. Then sweep for strays, removing only what is
+safe:
+- worktrees whose branch is fully merged into `main` and that have no
+  uncommitted changes. **Skip locked worktrees** whose lock names a
+  process that is still running (`ps -p <pid>`): another session is using
+  them. A lock whose pid is gone is stale, and that worktree can go.
+- local and `origin` branches that are fully merged into `main`
+  (`git branch --merged main`, `git branch -r --merged main`), except
+  `main`, the GitHub default branch (`origin/HEAD`), and branches checked
+  out in a remaining worktree.
+- then `git worktree prune` and `git fetch --prune`.
+
+Never delete anything unmerged or dirty; mention it in your report
+instead.

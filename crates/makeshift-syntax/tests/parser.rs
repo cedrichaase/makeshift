@@ -341,6 +341,43 @@ fn missing_block() {
 }
 
 #[test]
+fn keywords_as_label_names() {
+    // `through` is a keyword (`depth: through`), but `through:` is a label.
+    let Stmt::Command(c) = stmt("arc from: (0, 0) through: (5, 5) to: (10, 0)\n") else {
+        panic!()
+    };
+    let names: Vec<_> = c
+        .labels()
+        .map(|l| l.name().unwrap().text().to_string())
+        .collect();
+    assert_eq!(names, ["from", "through", "to"]);
+    for l in c.labels() {
+        assert_eq!(l.name().unwrap().kind(), SyntaxKind::IDENT);
+    }
+    // The keyword still works as a value next to it, and on continuation
+    // lines, in bindings and in call arguments.
+    stmt("cut s depth: through through: 1\n");
+    stmt("a = arc from: p\n    through: q\n    to: r\n");
+    stmt("x = f(through: 1, if: 2)\n");
+    // A label with no value before a keyword label.
+    let errs = errors("arc from: through: (1, 2)\n");
+    assert_eq!(
+        errs,
+        [("label `from:` has no value".into(), "from:".into())]
+    );
+    // `def` parameters cannot be keywords: the body could not name them.
+    let errs = errors("def f through: 1\n  x = 1\n");
+    assert_eq!(
+        errs,
+        [(
+            "a parameter cannot be named `through`: it is a keyword".into(),
+            "through".into()
+        )]
+    );
+    stmt("def f at: grid(through: 1)\n  x = 1\n");
+}
+
+#[test]
 fn label_without_value() {
     let errs = errors("fillet e r:\ncircle at: d: 3\nx = f(a: , b: 1)\n");
     assert_eq!(errs.len(), 3, "{errs:?}");

@@ -34,6 +34,7 @@ pub(crate) fn parse_source(src: &str) -> (GreenNode, Vec<SyntaxError>) {
         errors: Vec::new(),
         line_has_error: false,
         stmt_indent: 0,
+        in_def_head: false,
     };
     p.source_file();
     errors.append(&mut p.errors);
@@ -57,11 +58,20 @@ struct Parser<'a> {
     line_has_error: bool,
     /// Indentation of the statement being parsed.
     stmt_indent: usize,
+    /// Parsing a `def` head, whose labels declare parameter names.
+    in_def_head: bool,
 }
 
 /// Tokens that may start a command subject (spec §3.2).
 fn starts_subject(kind: SyntaxKind) -> bool {
     matches!(kind, IDENT | NUMBER | STRING) || kind.is_literal_keyword()
+}
+
+/// Tokens that may name a label. Keywords are allowed because `:` is never
+/// an operator, so `through:` can only be a label (`arc through: p`); the
+/// name is stored as an `IDENT` token in the tree.
+fn names_label(kind: SyntaxKind) -> bool {
+    kind == IDENT || kind.is_keyword()
 }
 
 impl Parser<'_> {
@@ -92,9 +102,9 @@ impl Parser<'_> {
         self.at(NEWLINE) || self.at_eof()
     }
 
-    /// At `IDENT :`.
+    /// At `IDENT :`, or a keyword used as a label name (`through:`).
     fn at_label(&self) -> bool {
-        self.at(IDENT) && self.nth(1) == COLON
+        names_label(self.current()) && self.nth(1) == COLON
     }
 
     fn current_range(&self) -> TextRange {
@@ -138,6 +148,18 @@ impl Parser<'_> {
             if !t.kind.is_virtual() && !t.range.is_empty() {
                 self.builder.token(t.kind.into(), &self.src[t.range]);
             }
+            self.pos = i + 1;
+            self.sig_pos += 1;
+        }
+    }
+
+    /// Like [`Self::bump`], but stores the token as `kind` (a keyword used
+    /// as a label name becomes an `IDENT`).
+    fn bump_as(&mut self, kind: SyntaxKind) {
+        self.eat_trivia();
+        if let Some(&i) = self.sig.get(self.sig_pos) {
+            let t = self.tokens[i];
+            self.builder.token(kind.into(), &self.src[t.range]);
             self.pos = i + 1;
             self.sig_pos += 1;
         }
@@ -397,8 +419,10 @@ impl Parser<'_> {
         self.bump();
         self.expect_name("a definition name");
         let mut seen = HashSet::new();
+        self.in_def_head = true;
         self.labels(&mut seen);
         if self.eat(EQ) {
+            self.in_def_head = false;
             self.expr();
             self.expect_newline();
             if self.at(INDENT) {
@@ -415,6 +439,7 @@ impl Parser<'_> {
         } else {
             self.expect_newline();
             self.continuation(&mut seen);
+            self.in_def_head = false;
             self.block(true, head);
         }
         self.finish();
@@ -490,7 +515,7 @@ impl Parser<'_> {
         self.bump(); // name
         self.bump(); // =
         // `x = cmd` followed by continuation lines is a command too.
-        let continued = self.nth(1) == NEWLINE && self.nth(2) == IDENT && self.nth(3) == COLON;
+        let continued = self.nth(1) == NEWLINE && names_label(self.nth(2)) && self.nth(3) == COLON;
         if self.at(IDENT) && (starts_subject(self.nth(1)) || continued) {
             self.command();
         } else {
@@ -569,8 +594,17 @@ impl Parser<'_> {
     fn label(&mut self, seen: &mut HashSet<String>) {
         let name_range = self.current_range();
         let name = self.current_text().to_string();
+        if self.in_def_head && self.current().is_keyword() {
+            self.push_error(
+                SyntaxError::new(
+                    format!("a parameter cannot be named `{name}`: it is a keyword"),
+                    name_range,
+                )
+                .with_help("choose another name; the body could not refer to this one"),
+            );
+        }
         self.start(LABEL);
-        self.bump();
+        self.bump_as(IDENT);
         let colon = self.current_range();
         self.bump();
         if !seen.insert(name.clone()) {
@@ -830,12 +864,7 @@ impl Parser<'_> {
 
     fn primary(&mut self) {
         match self.current() {
-            NUMBER | STRING | TRUE_KW | FALSE_KW | NONE_KW | THROUGH_KW => {
-                self.start(LITERAL);
-                self.bump();
-                self.finish();
-            }
-            IDENT if self.nth(1) == COLON => {
+            _ if self.at_label() => {
                 let range = self.current_range().cover(self.nth_token(1).unwrap().range);
                 let name = self.current_text().to_string();
                 self.push_error(
@@ -845,6 +874,11 @@ impl Parser<'_> {
                     )
                     .with_help("a label needs a value before the next label"),
                 );
+            }
+            NUMBER | STRING | TRUE_KW | FALSE_KW | NONE_KW | THROUGH_KW => {
+                self.start(LITERAL);
+                self.bump();
+                self.finish();
             }
             IDENT => {
                 self.start(NAME_REF);
@@ -919,6 +953,8 @@ impl Parser<'_> {
         self.start(ARG_LIST);
         self.bump();
         let mut seen = HashSet::new();
+        // call arguments in a `def` default are not parameter names
+        let in_def_head = std::mem::replace(&mut self.in_def_head, false);
         while !self.at(R_PAREN) && !self.at_line_end() {
             if self.at_label() {
                 self.label(&mut seen);
@@ -929,6 +965,7 @@ impl Parser<'_> {
                 break;
             }
         }
+        self.in_def_head = in_def_head;
         self.close(R_PAREN, open);
         self.finish();
     }

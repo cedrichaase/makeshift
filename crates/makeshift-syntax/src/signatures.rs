@@ -50,7 +50,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     Entity "polygon": ["sides", "at", "d", "across", "angle", "construction"],
     Entity "polyline": ["points", "closed", "round", "construction"],
     Entity "text": ["at", "size", "font", "align", "valign", "construction"],
-    Entity "offset": ["by"],
+    Entity "offset": ["by", "construction"],
     // body features (§7.1)
     Feature "extrude": ["by", "symmetric", "draft"],
     Feature "cut": ["depth", "draft"],

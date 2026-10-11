@@ -7,6 +7,11 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Undo/redo outside the editor** (design doc §8): ⌘Z / ⇧⌘Z (Ctrl+Z,
+  Ctrl+Shift+Z or Ctrl+Y elsewhere) now undo and redo while you work in
+  the viewport or on a toolbar button, not only while the editor has
+  focus. It is the editor's own text history either way. Other text fields,
+  such as the fillet radius input, keep their native undo.
 - **Sketch mode with an orthographic camera** (design doc §5.1):
   double-clicking a flat face (or **Sketch** in its context bar) turns the
   camera to face it and animates into an orthographic view (a dolly zoom,

@@ -1,7 +1,7 @@
 // CodeMirror 6 editor for `.shift` source, plus the plumbing that lets the
 // viewport rewrite the text (spec §13: every gesture is a text edit).
 
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { bracketMatching, indentUnit } from "@codemirror/language";
 import { ChangeSet, EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
@@ -18,6 +18,49 @@ import {
 import type { Diag, FaceEdit, Span } from "./mesh";
 import { formatLiteral, linkedValue, parseLiteral } from "./numbers";
 import { shiftHighlight, shiftLanguage } from "./shift-lang";
+
+/**
+ * Which history command a key press asks for, matching CodeMirror's
+ * `historyKeymap`: Mod-Z undoes, Mod-Shift-Z redoes, and so does Ctrl-Y off
+ * the Mac. Mod is Cmd on Apple platforms and Ctrl elsewhere. Pure, for testing.
+ */
+export function historyKey(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  mac: boolean,
+): "undo" | "redo" | null {
+  const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!mod || e.altKey) return null;
+  const k = e.key.toLowerCase();
+  if (k === "z") return e.shiftKey ? "redo" : "undo";
+  if (k === "y" && !mac && !e.shiftKey) return "redo";
+  return null;
+}
+
+/**
+ * Make undo/redo work wherever focus is (the viewport, a toolbar button), not
+ * only inside the editor: every viewport gesture is a text edit, so the
+ * editor's history is the app's history. The editor itself and other text
+ * fields (e.g. the fillet radius input) keep their own handling.
+ */
+export function installGlobalHistoryKeys(view: EditorView): void {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+    const cmd = historyKey(e, mac);
+    if (!cmd) return;
+    const t = e.target;
+    if (t instanceof Node && view.dom.contains(t)) return;
+    if (t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLTextAreaElement || isTextInput(t))) return;
+    // Also keeps the native Edit > Undo menu item from firing a second time.
+    e.preventDefault();
+    (cmd === "undo" ? undo : redo)(view);
+  });
+}
+
+function isTextInput(el: HTMLElement): boolean {
+  if (!(el instanceof HTMLInputElement)) return false;
+  return !["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"].includes(el.type);
+}
 
 /**
  * Accumulates every change made to the document after a point in time, so a

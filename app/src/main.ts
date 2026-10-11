@@ -40,6 +40,21 @@ async function main(): Promise<void> {
     statusRender.classList.toggle("error", error);
   };
 
+  // A candidate render while dragging (design doc principle 6): its mesh if it evaluates.
+  const renderCandidate = async (source: string): Promise<PreviewResult & { data?: MeshData }> => {
+    try {
+      const data = await renderMesh(source);
+      if (data.meta.stale) return { ok: false, stale: true };
+      if (!data.meta.ok) {
+        const err = data.meta.diagnostics.find((d) => d.severity === "error");
+        return { ok: false, message: err?.message ?? "evaluation failed" };
+      }
+      return { ok: true, data };
+    } catch (e) {
+      return { ok: false, message: String(e) };
+    }
+  };
+
   // --- viewport ------------------------------------------------------------
   const viewport = await Viewport.create($("viewport"), $("hud"), {
     commitFaceEdit(face, valueMm) {
@@ -48,6 +63,12 @@ async function main(): Promise<void> {
       if (err) setStatus(err, true);
       return err === null;
     },
+    // Push/pull preview: render the candidate text without touching the editor.
+    faceEditSource(face, valueMm) {
+      if (!inTauri || !current || !face.edit) return null;
+      return editor.faceEditSource(face.edit, valueMm, current.tracker);
+    },
+    renderCandidate,
     hoverChanged(item) {
       const meta = current?.data.meta;
       let text = "";
@@ -124,6 +145,7 @@ async function main(): Promise<void> {
         // mesh, dimmed. Its spans stay mapped through its own tracker.
         editor.untrack(tracker);
         viewport.setDimmed(true);
+        viewport.resetDragPreview();
         const first = errors[0];
         const line = first ? editor.view.state.doc.lineAt(Math.min(first.from, editor.view.state.doc.length)).number : 0;
         setStatus(first ? `line ${line}: ${first.message}` : "evaluation failed", true);
@@ -162,6 +184,7 @@ async function main(): Promise<void> {
       editor.untrack(tracker);
       // Errors do not blank the viewport (spec §13): keep the last good mesh, dimmed.
       viewport.setDimmed(true);
+      viewport.resetDragPreview();
       setStatus(`render failed: ${String(e)}`, true);
     }
   };
@@ -199,18 +222,9 @@ async function main(): Promise<void> {
 
   // --- fillet / chamfer and sketching from the viewport (design doc §4.2, §5)
   const preview = async (source: string): Promise<PreviewResult> => {
-    try {
-      const data = await renderMesh(source);
-      if (data.meta.stale) return { ok: false, stale: true };
-      if (!data.meta.ok) {
-        const err = data.meta.diagnostics.find((d) => d.severity === "error");
-        return { ok: false, message: err?.message ?? "evaluation failed" };
-      }
-      viewport.setMesh(data, { fit: false, preview: true });
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, message: String(e) };
-    }
+    const { data, ...res } = await renderCandidate(source);
+    if (data) viewport.setMesh(data, { fit: false, preview: true });
+    return res;
   };
   const toolDeps = {
     viewport,
@@ -357,7 +371,8 @@ async function main(): Promise<void> {
     await quit();
   } else if (bench === "selftest") {
     // End-to-end check of the bidirectional plumbing without a human:
-    // synthetic pointer drag on the extrude cap -> `by:` rewritten ->
+    // synthetic pointer drag on the extrude cap, held pushed in and pulled
+    // out until the ghost shows the candidate -> `by:` rewritten ->
     // re-evaluated; then Cmd+Z restores the text and the geometry.
     const settle = async (pred: () => boolean) => {
       for (let i = 0; i < 100 && !pred(); i++) await new Promise((r) => setTimeout(r, 50));
@@ -384,8 +399,18 @@ async function main(): Promise<void> {
           bubbles: true,
         }),
       );
+    const pushed = viewport.toClient(new Vector3(0, 0, height - 6));
+    const hold = async (to: { x: number; y: number }) => {
+      ev("pointermove", to.x, to.y);
+      await settle(() => viewport.ghostShown === "candidate");
+      const shown = viewport.ghostShown;
+      await new Promise((r) => setTimeout(r, 1500)); // time for a screenshot
+      return shown;
+    };
     ev("pointerdown", start.x, start.y);
+    const ghostPush = await hold(pushed);
     for (let i = 1; i <= 10; i++) ev("pointermove", start.x + ((end.x - start.x) * i) / 10, start.y + ((end.y - start.y) * i) / 10);
+    const ghostPull = await hold(end);
     ev("pointerup", end.x, end.y);
     await settle(() => !!current && zmax(current.data) !== height);
     const after = editor.view.state.doc.toString();
@@ -401,7 +426,8 @@ async function main(): Promise<void> {
     await settle(() => !!current && zmax(current.data) === height);
     const undone = editor.view.state.doc.toString() === before;
     log(
-      `SELFTEST face=${top?.name} draggable=${!!top?.edit} height_before=${height} edited_line="${changed.trim()}" ` +
+      `SELFTEST face=${top?.name} draggable=${!!top?.edit} height_before=${height} ghost_push=${ghostPush} ` +
+        `ghost_pull=${ghostPull} edited_line="${changed.trim()}" ghost_after=${viewport.ghostShown || "none"} ` +
         `height_after=${heightAfter} undo_restored_text=${undone} height_after_undo=${current ? zmax(current.data) : NaN}`,
     );
     await quit();

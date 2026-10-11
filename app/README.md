@@ -148,8 +148,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   also appends to `tmp/makeshift.log` in the app container.
 - Bench modes (`SIMCTL_CHILD_MAKESHIFT_BENCH=…`, or `MAKESHIFT_BENCH` on
   desktop): `1` (full), `lite` (no 1M mesh), `webgl`, `idle`, `100k` (orbit),
-  `selftest` (drags the extrude demo's cap 7 mm up, checks the `by:` rewrite
-  and the new geometry, then Cmd+Z), `selftest-fillet` (clicks a box edge,
+  `selftest` (drags the extrude demo's cap 6 mm down and then 7 mm up,
+  checks the ghost shows the candidate both ways, the `by:` rewrite and the
+  new geometry, then Cmd+Z), `selftest-fillet` (clicks a box edge,
   drags its handle, checks the appended `fillet`, toggles to `chamfer`,
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), and `layout` (touch, scroll and

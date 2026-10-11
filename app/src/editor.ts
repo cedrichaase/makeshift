@@ -154,6 +154,8 @@ export interface ShiftEditor {
    * if the span is stale.
    */
   applyFaceEdit(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
+  /** The document as `applyFaceEdit` would leave it, without changing it; null if the span is stale. */
+  faceEditSource(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
   /** Apply changes (live document offsets) as one undoable viewport edit, flashed. */
   applyChanges(changes: TextChange[]): void;
   /** Show diagnostics from the rendered revision (`tracker`) in the text. */
@@ -241,6 +243,11 @@ export function createEditor(
       if (!plan) return null;
       this.applyChanges(plan);
       return null;
+    },
+    faceEditSource(edit, valueMm, tracker) {
+      const plan = planFaceEdit(view.state, edit, valueMm, tracker.changes);
+      if (typeof plan === "string") return null;
+      return view.state.update({ changes: plan ?? [] }).state.doc.toString();
     },
     applyChanges(plan) {
       if (!plan.length) return;

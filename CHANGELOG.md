@@ -7,6 +7,14 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Push/pull preview** (design doc §4.1): while a face is dragged, the
+  volume it adds shows as a translucent blue ghost; pushing in shows the
+  resulting part solid with the removed volume as the ghost. The ghost is
+  the evaluated candidate, rendered while dragging like a fillet preview;
+  a flat face's swept prism stands in until the candidate arrives. A value
+  that doesn't evaluate is no longer committed: the drag holds at the last
+  one that did (the label says why), and the release writes that
+  (principle 6). The `selftest` bench mode checks the ghost both ways.
 - **Sketch mode with an orthographic camera** (design doc §5.1):
   double-clicking a flat face (or **Sketch** in its context bar) turns the
   camera to face it and animates into an orthographic view (a dolly zoom,

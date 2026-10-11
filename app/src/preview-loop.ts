@@ -21,7 +21,7 @@ export class PreviewLoop<V> {
     private readonly key: (v: V) => string,
     /** The candidate source for a value; null = nothing to render. */
     private readonly source: (v: V) => string | null,
-    private readonly preview: (source: string) => Promise<PreviewResult>,
+    private readonly preview: (source: string, v: V) => Promise<PreviewResult>,
   ) {
     this.want = start;
     this.lastGood = start;
@@ -55,7 +55,7 @@ export class PreviewLoop<V> {
     if (this.inflight || this.known.has(k)) return;
     const src = this.source(v);
     if (src === null) return;
-    this.inflight = this.preview(src).then((res) => {
+    this.inflight = this.preview(src, v).then((res) => {
       this.inflight = null;
       if (!res.stale) this.known.set(k, res.ok);
       if (res.ok) this.lastGood = v;

@@ -222,6 +222,12 @@ face).
 - The text edit is spec §13: `by:` of an extrude cap, `depth:` of a blind
   cut floor, a primitive's `size:` with `at:` compensation, otherwise
   `push` (blocked on spec §15.3).
+- **Preview while dragging** (principle 6): the volume the drag adds is a
+  translucent ghost on the part; pushing in shows the result solid with
+  the volume it removes as the ghost. The ghost is the evaluated candidate
+  (a swept prism of a flat face stands in until it arrives). If a value
+  doesn't evaluate, the ghost and label stay at the last one that did, and
+  the release commits that.
 - **A face driven by a bare `param` name** (`by: height`) is draggable and
   edits the param's default. The handle label says so: `height = 32 (used
   4×)`, so it's clear the change is global. A face driven by an expression

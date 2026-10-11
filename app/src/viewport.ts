@@ -50,6 +50,8 @@ import { outline } from "three/addons/tsl/display/OutlineNode.js";
 import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceInfo, MeshData } from "./mesh";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
+import { PreviewLoop, type PreviewResult } from "./preview-loop";
+import { facePrism } from "./prism";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
 
 export interface ViewportCallbacks {
@@ -64,6 +66,13 @@ export interface ViewportCallbacks {
   /** A face was double-clicked or double-tapped; true = handled (the face stays selected). */
   faceDoubleClicked?(face: FaceInfo, point: Vector3): boolean;
   pointerInfo(text: string): void;
+  /**
+   * Push/pull preview: the source with the face's literal at `valueMm`, or
+   * null if there is nothing to render (no backend, stale literal).
+   */
+  faceEditSource?(face: FaceInfo, valueMm: number): string | null;
+  /** Render a candidate source; `data` is its mesh when it evaluates. */
+  renderCandidate?(source: string): Promise<PreviewResult & { data?: MeshData }>;
 }
 
 interface Pick {
@@ -93,6 +102,14 @@ interface Drag {
   startY: number;
   /** The selection before the press: restored if it turns out to be a click. */
   before: Item[];
+  /** Candidate renders while dragging; null without a backend. */
+  loop: PreviewLoop<number> | null;
+  /** Candidate meshes by value (few: a drag visits a handful of grid steps). */
+  candidates: Map<number, MeshData>;
+  /** The value of the newest candidate that arrived. */
+  newest: number | null;
+  /** What the ghost shows now, so moves that change nothing don't rebuild it. */
+  ghostKey: string;
 }
 
 type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
@@ -106,6 +123,7 @@ export interface PointerTool {
 
 const COLORS = {
   background: 0x1b1e24,
+  ghost: 0x7fb8ff,
   part: 0xb9c1cc,
   edges: 0x2a2f38,
   hover: 0x7fb8ff,
@@ -118,6 +136,8 @@ const COLORS = {
 const GRID_MM = 0.5;
 /** Edge overlay is skipped above this, to keep big meshes cheap to load. */
 const EDGE_TRI_LIMIT = 300_000;
+/** Candidate meshes kept per push/pull drag. */
+const CANDIDATE_CACHE = 8;
 
 export class Viewport {
   readonly renderer: WebGPURenderer;
@@ -147,6 +167,38 @@ export class Viewport {
   private downShift = false;
   /** Showing a candidate mesh during a fillet drag: no overlays, no picking. */
   private previewing = false;
+  /**
+   * Push/pull preview: the volume a drag adds or removes, as a translucent
+   * ghost. Pulling out shows the candidate as a ghost over the current part;
+   * pushing in shows the candidate solid with the current part as a ghost,
+   * so the part that goes away turns see-through.
+   */
+  private readonly ghost = new Group();
+  /** What the ghost shows now (read by the self-test). */
+  ghostShown: "" | "prism" | "candidate" = "";
+  private readonly ghostMat = new MeshStandardMaterial({
+    color: COLORS.ghost,
+    roughness: 0.6,
+    transparent: true,
+    opacity: 0.28,
+    side: DoubleSide,
+    depthWrite: false,
+    // Surfaces the ghost shares with the solid lose the depth test, so only
+    // the added or removed volume shows.
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 4,
+  });
+  /** The quick stand-in for a push inside the solid: drawn through it. */
+  private readonly ghostXrayMat = new MeshBasicMaterial({
+    color: COLORS.ghost,
+    transparent: true,
+    opacity: 0.22,
+    side: DoubleSide,
+    depthWrite: false,
+    depthTest: false,
+  });
+  private readonly ghostLineMat = new LineBasicMaterial({ color: COLORS.ghost, transparent: true, opacity: 0.7 });
   private readonly raycaster = new Raycaster();
   /** What glows: the selection overlays (design doc §3.1). */
   private readonly glowObjects: Object3D[] = [];
@@ -158,6 +210,8 @@ export class Viewport {
   private drag: Drag | null = null;
   private pinch: { dist: number; cx: number; cy: number } | null = null;
   private downAt: { x: number; y: number } | null = null;
+  /** Where the push/pull HUD goes: the pointer's last position. */
+  private hudAt = { x: 0, y: 0 };
 
   private dirty = false;
   private rafPending = false;
@@ -185,6 +239,7 @@ export class Viewport {
 
     this.scene.add(makeBed());
     this.scene.add(this.partGroup);
+    this.scene.add(this.ghost);
     this.scene.add(this.overlays);
 
     const overlay = (color: number, opacity: number) =>
@@ -231,6 +286,7 @@ export class Viewport {
   // Mesh
 
   setMesh(data: MeshData, opts: { fit: boolean; preview?: boolean }): void {
+    this.clearGhost();
     if (this.part) {
       this.part.geometry.dispose();
       this.partGroup.remove(this.part);
@@ -240,28 +296,10 @@ export class Viewport {
       this.partGroup.remove(this.edges);
       this.edges = null;
     }
-    const geo = new BufferGeometry();
-    // The typed arrays are views on the IPC buffer: no copy until upload.
-    geo.setAttribute("position", new BufferAttribute(data.positions, 3));
-    geo.setAttribute("normal", new BufferAttribute(data.normals, 3));
-    geo.setIndex(new BufferAttribute(data.indices, 1));
-    geo.computeBoundingBox();
-    geo.computeBoundingSphere();
-    this.part = new Mesh(
-      geo,
-      new MeshStandardMaterial({ color: COLORS.part, roughness: 0.65, metalness: 0.0, side: DoubleSide }),
-    );
+    this.part = new Mesh(meshGeometry(data), this.partMaterial);
     this.partGroup.add(this.part);
-    if (data.edgeIds.length > 0) {
-      // Real B-rep edges from the kernel.
-      const eg = new BufferGeometry();
-      eg.setAttribute("position", new BufferAttribute(data.edgePoints, 3));
-      this.edges = new LineSegments(eg, new LineBasicMaterial({ color: COLORS.modelEdges }));
-      this.partGroup.add(this.edges);
-    } else if (data.indices.length / 3 <= EDGE_TRI_LIMIT) {
-      this.edges = new LineSegments(new EdgesGeometry(geo, 25), new LineBasicMaterial({ color: COLORS.edges }));
-      this.partGroup.add(this.edges);
-    }
+    this.edges = edgeLines(data, this.part.geometry, this.edgeMaterial(data));
+    if (this.edges) this.partGroup.add(this.edges);
 
     if (opts.preview) {
       // A candidate during a drag: geometry only. Picking and selection keep
@@ -291,6 +329,20 @@ export class Viewport {
     this.hideHud();
     if (opts.fit) this.fit();
     this.requestRender();
+  }
+
+  private readonly partMaterial = new MeshStandardMaterial({
+    color: COLORS.part,
+    roughness: 0.65,
+    metalness: 0.0,
+    side: DoubleSide,
+  });
+  private readonly brepEdgeMaterial = new LineBasicMaterial({ color: COLORS.modelEdges });
+  private readonly meshEdgeMaterial = new LineBasicMaterial({ color: COLORS.edges });
+
+  /** Real B-rep edges from the kernel, or crease edges found in the mesh. */
+  private edgeMaterial(data: MeshData): LineBasicMaterial {
+    return data.edgeIds.length ? this.brepEdgeMaterial : this.meshEdgeMaterial;
   }
 
   /** Highlight what a reference in the code resolves to (empty lists clear it). */
@@ -773,7 +825,7 @@ export class Viewport {
       this.tool?.up(e, cancelled);
     } else if (this.drag?.pointerId === e.pointerId) {
       if (cancelled) this.cancelDrag();
-      else this.finishDrag(e);
+      else void this.finishDrag(e);
     } else if ((this.mode === "orbit" || (this.mode === "pan" && this.downShift)) && this.downAt && !cancelled) {
       // A click or tap (not a drag) selects (design doc §3).
       if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.click(e);
@@ -868,16 +920,41 @@ export class Viewport {
     this.hovered = null;
     this.refreshOverlays();
     this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
-    this.drag = {
+    const start = face.edit!.value_mm;
+    const d: Drag = {
       pointerId: e.pointerId,
       face,
       anchor: hit.point,
       normal: new Vector3(...face.normal).normalize(),
-      value: face.edit!.value_mm,
+      value: start,
       startX: e.clientX,
       startY: e.clientY,
       before: prev,
+      loop: null,
+      candidates: new Map(),
+      newest: null,
+      ghostKey: "",
     };
+    const { faceEditSource, renderCandidate } = this.cb;
+    if (faceEditSource && renderCandidate && faceEditSource(face, start) !== null) {
+      d.loop = new PreviewLoop<number>(
+        start,
+        (v) => v.toFixed(2),
+        (v) => faceEditSource(face, v),
+        async (src, v) => {
+          const res = await renderCandidate(src);
+          if (res.ok && res.data) {
+            d.candidates.delete(v);
+            d.candidates.set(v, res.data);
+            if (d.candidates.size > CANDIDATE_CACHE) d.candidates.delete(d.candidates.keys().next().value!);
+            d.newest = v;
+          }
+          if (this.drag === d) this.showDrag(d);
+          return res;
+        },
+      );
+    }
+    this.drag = d;
     this.renderer.domElement.style.cursor = "grabbing";
     this.updateDrag(e);
   }
@@ -889,24 +966,112 @@ export class Viewport {
 
   private updateDrag(e: PointerEvent): void {
     const d = this.drag!;
+    d.value = pushPullValue(d.face.edit!, this.travelAt(e, d), e.altKey ? 0 : GRID_MM);
+    d.loop?.request(d.value);
+    this.hudAt = { x: e.clientX, y: e.clientY };
+    this.showDrag(d);
+  }
+
+  /**
+   * The face, ghost and HUD for the dragged value, or for the last value
+   * that evaluated if the kernel rejects it (design doc principle 6).
+   */
+  private showDrag(d: Drag): void {
     const edit = d.face.edit!;
-    const travel = this.travelAt(e, d);
-    d.value = pushPullValue(edit, travel, e.altKey ? 0 : GRID_MM);
-    const shown = travelFor(edit, d.value);
-    this.selectMesh.position.copy(d.normal).multiplyScalar(shown);
-    const delta = d.value - edit.value_mm;
+    const bad = d.loop?.status(d.value) === false;
+    const value = bad ? d.loop!.lastGood : d.value;
+    const travel = travelFor(edit, value);
+    this.selectMesh.position.copy(d.normal).multiplyScalar(travel);
+    this.showGhost(d, value, travel);
+    const delta = value - edit.value_mm;
     // A param's default changes everywhere it is used: say so (design doc §4.1).
     const what = edit.param ? `${edit.param} =` : d.face.name;
     const uses = edit.param && (edit.uses ?? 1) > 1 ? `  · used ${edit.uses}×` : "";
+    const why = bad ? `  · max ≈ ${formatLiteral(value, 1)} mm: ${d.loop!.lastMessage}` : "";
     this.showHud(
-      e.clientX,
-      e.clientY,
-      `${what}  ${formatLiteral(d.value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}`,
+      this.hudAt.x,
+      this.hudAt.y,
+      `${what}  ${formatLiteral(value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}${why}`,
     );
     this.requestRender();
   }
 
-  private finishDrag(e: PointerEvent): void {
+  /**
+   * Ghost for a face moved `travel` mm along its normal. Best first: the
+   * candidate for this value; a prism swept by the (planar) face, which is
+   * instant and exact for most pulls; the newest candidate on the same side;
+   * the prism drawn through the part for a push.
+   */
+  private showGhost(d: Drag, value: number, travel: number): void {
+    const moved = Math.abs(travel) >= 1e-9;
+    const out = travel > 0;
+    let shown: number | null = moved && d.candidates.has(value) ? value : null;
+    let prism = false;
+    if (moved && shown === null) {
+      const sameSide = d.newest !== null && travelFor(d.face.edit!, d.newest) > 0 === out;
+      if (out && this.facePlanar(d.face)) prism = true;
+      else if (sameSide) shown = d.newest;
+      else prism = this.facePlanar(d.face);
+    }
+    const key = shown !== null ? `c${shown}` : prism ? `p${travel}` : "";
+    if (key === d.ghostKey) return;
+    d.ghostKey = key;
+    this.clearGhost();
+    const cand = shown !== null ? d.candidates.get(shown)! : null;
+    this.ghostShown = cand ? "candidate" : prism ? "prism" : "";
+    if (cand && out) {
+      this.addGhost(cand);
+    } else if (cand) {
+      // Pushing in: the candidate is the solid, the current part the ghost.
+      this.part!.visible = false;
+      if (this.edges) this.edges.visible = false;
+      const solid = new Mesh(meshGeometry(cand), this.partMaterial);
+      const lines = edgeLines(cand, solid.geometry, this.edgeMaterial(cand));
+      this.ghost.add(solid, ...(lines ? [lines] : []));
+      this.addGhost(this.data!);
+    } else if (prism) {
+      const geo = new BufferGeometry();
+      const pos = facePrism(this.data!, d.face.id, d.normal.clone().multiplyScalar(travel));
+      geo.setAttribute("position", new BufferAttribute(pos, 3));
+      geo.computeVertexNormals();
+      this.ghost.add(new Mesh(geo, out ? this.ghostMat : this.ghostXrayMat));
+      this.ghost.add(new LineSegments(new EdgesGeometry(geo, 25), this.ghostLineMat));
+    }
+  }
+
+  private addGhost(data: MeshData): void {
+    const mesh = new Mesh(meshGeometry(data), this.ghostMat);
+    const lines = edgeLines(data, mesh.geometry, this.ghostLineMat);
+    this.ghost.add(mesh, ...(lines ? [lines] : []));
+  }
+
+  private clearGhost(): void {
+    // The candidate solid shares the part's materials: dispose geometry only.
+    for (const o of this.ghost.children) (o as Mesh | LineSegments).geometry.dispose();
+    this.ghost.clear();
+    this.ghostShown = "";
+    if (this.part) this.part.visible = true;
+    if (this.edges) this.edges.visible = true;
+  }
+
+  /** Whether all of a face's triangles face its normal (a prism sweep is right for it). */
+  private facePlanar(face: FaceInfo): boolean {
+    const d = this.data;
+    if (!d) return false;
+    const [nx, ny, nz] = face.normal;
+    let any = false;
+    for (let t = 0; t < d.faceIds.length; t++) {
+      if (d.faceIds[t] !== face.id) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = d.indices[t * 3 + k] * 3;
+        if (d.normals[v] * nx + d.normals[v + 1] * ny + d.normals[v + 2] * nz < 0.999) return false;
+      }
+      any = true;
+    }
+    return any;
+  }
+
+  private async finishDrag(e: PointerEvent): Promise<void> {
     const d = this.drag!;
     this.drag = null;
     this.mode = "none";
@@ -915,25 +1080,34 @@ export class Viewport {
     if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) {
       // Not a drag but a click on a draggable face: select like any click,
       // so double-clicks work there too.
-      this.selectMesh.position.set(0, 0, 0);
+      this.resetDragPreview();
       this.selection = d.before;
       this.click(e);
       return;
     }
-    const changed = Math.abs(d.value - d.face.edit!.value_mm) > 1e-9;
-    // Keep the preview offset until the re-rendered mesh replaces it, so the
-    // face does not snap back for a frame.
-    if (!changed || !this.cb.commitFaceEdit(d.face, d.value)) {
-      this.selectMesh.position.set(0, 0, 0);
-    }
+    // The GUI never commits a broken model (design doc principle 6): wait
+    // for the released value's render, and fall back to the last good one.
+    const value = d.loop ? await d.loop.settle() : d.value;
+    if (this.drag) return; // a new drag started meanwhile and owns the preview
+    const changed = Math.abs(value - d.face.edit!.value_mm) > 1e-9;
+    // Keep the preview until the re-rendered mesh replaces it, so the face
+    // does not snap back for a frame.
+    if (!changed || !this.cb.commitFaceEdit(d.face, value)) this.resetDragPreview();
     this.requestRender();
   }
 
   private cancelDrag(): void {
     this.drag = null;
     this.mode = this.pointers.size ? this.mode : "none";
-    this.selectMesh.position.set(0, 0, 0);
+    this.resetDragPreview();
     this.hideHud();
+  }
+
+  /** Back to the last real render: no face offset, no ghost (e.g. the committed edit failed). */
+  resetDragPreview(): void {
+    if (this.drag) return;
+    this.selectMesh.position.set(0, 0, 0);
+    this.clearGhost();
     this.requestRender();
   }
 
@@ -1051,4 +1225,26 @@ function makeBed(): Group {
   axes.setAttribute("color", new Float32BufferAttribute([1, 0.3, 0.3, 1, 0.3, 0.3, 0.3, 1, 0.3, 0.3, 1, 0.3], 3));
   g.add(new LineSegments(axes, new LineBasicMaterial({ vertexColors: true })));
   return g;
+}
+
+/** A mesh's triangles as geometry. The typed arrays are views on the IPC buffer: no copy until upload. */
+function meshGeometry(data: MeshData): BufferGeometry {
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(data.positions, 3));
+  geo.setAttribute("normal", new BufferAttribute(data.normals, 3));
+  geo.setIndex(new BufferAttribute(data.indices, 1));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** The kernel's B-rep edges, or creases found in the mesh (skipped for big meshes). */
+function edgeLines(data: MeshData, geo: BufferGeometry, material: LineBasicMaterial): LineSegments | null {
+  if (data.edgeIds.length > 0) {
+    const eg = new BufferGeometry();
+    eg.setAttribute("position", new BufferAttribute(data.edgePoints, 3));
+    return new LineSegments(eg, material);
+  }
+  if (data.indices.length / 3 <= EDGE_TRI_LIMIT) return new LineSegments(new EdgesGeometry(geo, 25), material);
+  return null;
 }

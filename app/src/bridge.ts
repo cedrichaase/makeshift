@@ -17,6 +17,14 @@ export async function renderMesh(source: string): Promise<MeshData> {
   return decodeMesh(buf);
 }
 
+/**
+ * Cancel the render that is running, if any: the source changed, so its
+ * result would be stale (it comes back with `meta.stale`). Fire and forget.
+ */
+export function cancelRender(): void {
+  if (inTauri) void invoke("cancel_render");
+}
+
 /** A synthetic torus of about `triangles` triangles (IPC / viewport benchmark). */
 export async function benchMesh(triangles: number): Promise<MeshData> {
   return decodeMesh(await invoke<ArrayBuffer>("bench_mesh", { triangles }));

@@ -21,6 +21,8 @@ pub use mesh::Mesh;
 pub use occt::OcctKernel;
 
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type Vec3 = [f64; 3];
 pub type Vec2 = [f64; 2];
@@ -28,6 +30,25 @@ pub type Vec2 = [f64; 2];
 pub type FaceIdx = u32;
 /// Index of an edge within one shape.
 pub type EdgeIdx = u32;
+
+/// Asks running work to stop. Clones share the flag, so one thread can
+/// cancel what another is evaluating (the app cancels a render that a newer
+/// edit has made pointless). Cancelled kernel ops fail early, and the
+/// evaluator stops at the next statement.
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 /// Opaque handle to a shape owned by a [`Kernel`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -378,6 +399,20 @@ pub trait Kernel {
     fn solid_count(&self, s: ShapeId) -> KResult<u32>;
     fn volume(&self, s: ShapeId) -> KResult<f64>;
     fn is_valid(&self, s: ShapeId) -> KResult<bool>;
+    /// Whether ops that rebuild a shape the caller already holds (booleans,
+    /// fillet, chamfer, shell, unify) check their result with
+    /// [`Kernel::is_valid`] and fail if it is invalid. On by default. Each
+    /// check costs time in proportion to the whole shape, so a caller that
+    /// builds a body in many steps can turn it off and check the result once
+    /// (and, if it is invalid, the steps before it). Returns the old setting.
+    fn set_check_rebuilds(&mut self, on: bool) -> bool {
+        let _ = on;
+        true
+    }
+    /// Whether this kernel's work has been cancelled ([`Cancel`]).
+    fn cancelled(&self) -> bool {
+        false
+    }
     /// Triangulate; `tolerance` is the linear deflection in mm.
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh>;
     /// Drop a shape handle.

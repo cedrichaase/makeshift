@@ -513,6 +513,66 @@ body b
     assert_eq!(&src[d.range], "c.top.edges.parallel(z)");
 }
 
+/// Bodies are checked with BRepCheck once, at their end, not after every
+/// feature; an invalid result is still blamed on the feature that made it.
+#[test]
+fn invalid_result_is_blamed_on_its_feature() {
+    // r > half the cube: OCCT says done, but the solid is invalid
+    let src = "body b\n  c = box size: (10, 10, 10)\n  fillet c.edges r: 6\n  cylinder d: 2 h: 30 at: (0, 0, -10)\n";
+    let d = fail(src);
+    assert!(d.message.contains("not a valid solid"), "{}", d.message);
+    assert!(d.message.starts_with("fillet r: 6 failed"), "{}", d.message);
+    assert_eq!(line_of(src, &d), 3);
+}
+
+#[test]
+fn cancelled_kernel_stops_evaluation() {
+    let cancel = makeshift_kernel::Cancel::new();
+    let mut k = OcctKernel::new();
+    k.set_cancel(cancel.clone());
+    let src = "body b\n  c = box size: (10, 10, 10)\n  cylinder d: 2 h: 30\n";
+    assert!(evaluate(&mut k, src, &Options { overrides: vec![] }).is_ok());
+    cancel.cancel();
+    let f = evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap_err();
+    assert_eq!(f.diagnostics[0].message, "cancelled");
+    // a kernel op stops too, not only the evaluator between statements
+    let a = k.make_box([0.0; 3], [10.0; 3]).unwrap().shape;
+    let b = k.make_box([5.0; 3], [10.0; 3]).unwrap().shape;
+    let e = k.boolean(makeshift_kernel::BoolOp::Fuse, a, b).unwrap_err();
+    assert!(e.message.contains("cancelled"), "{e}");
+}
+
+/// The app cancels a render as soon as the text changes; it has to stop
+/// soon, also in the middle of a long boolean.
+#[test]
+fn cancel_stops_a_running_evaluation() {
+    let (_, src) = example("13_gridfinity_baseplate.shift");
+    let cancel = makeshift_kernel::Cancel::new();
+    let mut k = OcctKernel::new();
+    k.set_cancel(cancel.clone());
+    let c = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        c.cancel();
+    });
+    let t = std::time::Instant::now();
+    let opts = Options {
+        overrides: vec![
+            ("units_x".into(), "4".into()),
+            ("units_y".into(), "3".into()),
+        ],
+    };
+    let f = evaluate(&mut k, &src, &opts).unwrap_err();
+    let ms = t.elapsed().as_millis();
+    println!("stopped {} ms after the cancel", ms.saturating_sub(300));
+    assert!(
+        f.diagnostics
+            .iter()
+            .any(|d| d.message == "cancelled" || d.message.contains("cancelled"))
+    );
+    assert!(ms < 3000, "took {ms} ms");
+}
+
 #[test]
 fn single_face_slot_rejects_non_coplanar_sets() {
     let d = fail("body b\n  c = box size: (10, 10, 10)\n  hole 2 at: (0, 0) on: c.top + c.left\n");

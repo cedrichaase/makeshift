@@ -2,7 +2,10 @@
 //!
 //! Commands:
 //! - `render(source)` → binary mesh payload (see `mesh.rs`): the source
-//!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`).
+//!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`). A new
+//!   request cancels the one running.
+//! - `cancel_render()`: cancel the running render (the source changed, so
+//!   its result is stale; the debounced `render` follows).
 //! - `select_reference(source, body, edges, expand, face)` → `RefResult`:
 //!   the most stable reference text for viewport-selected edges (global
 //!   edge ids of a render of exactly `source`), optionally widened by an
@@ -25,47 +28,106 @@ pub mod mesh;
 #[cfg(not(target_os = "ios"))]
 pub mod model;
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+#[cfg(not(target_os = "ios"))]
+use makeshift_kernel::Cancel;
 use tauri::ipc::Response;
+
+/// iOS has no evaluator yet (no OCCT), so there is nothing to cancel.
+#[cfg(target_os = "ios")]
+#[derive(Clone)]
+struct Cancel;
+
+#[cfg(target_os = "ios")]
+impl Cancel {
+    fn new() -> Self {
+        Cancel
+    }
+    fn cancel(&self) {}
+}
 
 static START: OnceLock<Instant> = OnceLock::new();
 
-/// The newest render request. Evaluation can take a second (06_knob), so
-/// requests queue behind [`EVAL`]; one that is no longer the newest when
-/// its turn comes is skipped instead of evaluated.
-static LATEST: AtomicU64 = AtomicU64::new(0);
+/// Render requests. Evaluation can take seconds (13_gridfinity_baseplate
+/// with many cells), so requests queue behind [`EVAL`], and one that is no
+/// longer the newest when its turn comes is skipped instead of evaluated.
+/// A new request also cancels the render that is running: its result
+/// would be stale.
+struct Renders {
+    /// Generation of the newest request.
+    latest: u64,
+    /// The render evaluating now: its generation and how to stop it.
+    running: Option<(u64, Cancel)>,
+}
+
+impl Renders {
+    fn cancel_running(&self) {
+        if let Some((_, c)) = &self.running {
+            c.cancel();
+        }
+    }
+}
+
+static RENDERS: Mutex<Renders> = Mutex::new(Renders { latest: 0, running: None });
 /// One evaluation at a time: they are CPU-bound, and the machine has 8 GB.
 static EVAL: Mutex<()> = Mutex::new(());
+
+fn renders() -> std::sync::MutexGuard<'static, Renders> {
+    RENDERS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Evaluate the source and return the binary mesh payload.
 ///
 /// The work runs on a blocking worker thread, never on the main (UI) thread.
 #[tauri::command]
 async fn render(source: String) -> Response {
-    let generation = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    let generation = {
+        let mut r = renders();
+        r.latest += 1;
+        r.cancel_running();
+        r.latest
+    };
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
-        if LATEST.load(Ordering::SeqCst) != generation {
-            return stale_bytes();
+        let cancel = {
+            let mut r = renders();
+            if r.latest != generation {
+                return stale_bytes();
+            }
+            let c = Cancel::new();
+            r.running = Some((generation, c.clone()));
+            c
+        };
+        let bytes = render_bytes(&source, &cancel);
+        let mut r = renders();
+        if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
+            r.running = None;
         }
-        render_bytes(&source)
+        bytes
     })
     .await
     .unwrap_or_else(|e| failed_bytes(&format!("render worker failed: {e}")));
     Response::new(bytes)
 }
 
+/// Cancel the running render, if any. The frontend calls this as soon as
+/// the source changes, before its debounced `render`, so the worker stops
+/// evaluating text that is already out of date.
+#[tauri::command]
+fn cancel_render() {
+    renders().cancel_running();
+}
+
 #[cfg(not(target_os = "ios"))]
-pub fn render_bytes(source: &str) -> Vec<u8> {
-    let (mesh, meta) = model::render(source);
+pub fn render_bytes(source: &str, cancel: &Cancel) -> Vec<u8> {
+    let (mesh, meta) = model::render_cancellable(source, cancel);
     mesh.encode(&meta)
 }
 
 #[cfg(target_os = "ios")]
-pub fn render_bytes(_source: &str) -> Vec<u8> {
+pub fn render_bytes(_source: &str, _cancel: &Cancel) -> Vec<u8> {
     failed_bytes("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)")
 }
 
@@ -210,6 +272,7 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             render,
+            cancel_render,
             select_reference,
             files::new_file,
             files::open_file,

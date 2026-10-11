@@ -80,6 +80,8 @@ An 8 GB, fanless M1 MacBook Air. Keep it usable:
   returns `Result` plus a history map (spec §8, ADR 0001).
 - **OCCT pitfalls** (`docs/research/kernel-spike.md`):
   - Validate every result with BRepCheck: `IsDone()` doesn't mean valid.
+    The evaluator does it once per body, at its end, and blames the first
+    invalid step (`Evaluator::check_body`); keep that when adding features.
   - Don't trust `IsDeleted` alone; check the output topology.
   - Copy history lists immediately.
   - Keep meshing single-threaded so output stays deterministic.

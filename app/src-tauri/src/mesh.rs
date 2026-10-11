@@ -308,8 +308,8 @@ pub struct Meta {
     /// The evaluation succeeded. When false the mesh is empty and the
     /// viewport keeps the last good one (spec §13).
     pub ok: bool,
-    /// A newer render request arrived before this one started, so it was
-    /// skipped. The frontend drops it.
+    /// A newer render request (or an edit) superseded this one, so it was
+    /// skipped or cancelled partway. The frontend drops it.
     pub stale: bool,
     pub faces: Vec<FaceInfo>,
     pub edges: Vec<EdgeRow>,

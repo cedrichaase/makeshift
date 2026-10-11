@@ -23,11 +23,19 @@ pub fn suggest_refs(files: &[Input], write: bool, reporter: &mut Reporter) -> Re
             }
         };
         let mut k = OcctKernel::new();
-        let sugs = match suggest::suggest_refs(&mut k, &src, &Options { overrides: Vec::new() }) {
+        let sugs = match suggest::suggest_refs(
+            &mut k,
+            &src,
+            &Options {
+                overrides: Vec::new(),
+            },
+        ) {
             Ok(s) => s,
             Err(f) => {
                 reporter.eval_diagnostics(&name, &src, &f.diagnostics);
-                reporter.note(&format!("{name}: no suggestions because it does not evaluate"));
+                reporter.note(&format!(
+                    "{name}: no suggestions because it does not evaluate"
+                ));
                 ok = false;
                 continue;
             }
@@ -60,13 +68,23 @@ fn diagnostic(src: &str, s: &RefSuggestion) -> Diagnostic {
     let d = Diagnostic::warning(format!("fragile pick `{}`", s.pick), s.range);
     match &s.replacement {
         Ok(r) => {
-            let mut help = format!("replace it with `{}` ({})", r.reference, r.stability.as_str());
+            let mut help = format!(
+                "replace it with `{}` ({})",
+                r.reference,
+                r.stability.as_str()
+            );
             if let Some(b) = &r.binding {
                 let line = src[..usize::from(b.at)].matches('\n').count() + 1;
-                help.push_str(&format!(" and bind the feature on line {line}: `{}…`", b.text));
+                help.push_str(&format!(
+                    " and bind the feature on line {line}: `{}…`",
+                    b.text
+                ));
             }
-            d.with_label("a stable reference names the same geometry").with_help(help)
+            d.with_label("a stable reference names the same geometry")
+                .with_help(help)
         }
-        Err(why) => d.with_label("no more stable reference").with_help(why.clone()),
+        Err(why) => d
+            .with_label("no more stable reference")
+            .with_help(why.clone()),
     }
 }

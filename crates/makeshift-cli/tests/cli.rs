@@ -213,3 +213,76 @@ fn usage_errors() {
     assert_eq!(out.status.code(), Some(1));
     assert!(bin().arg("--help").output().unwrap().status.success());
 }
+
+#[test]
+fn render_prints_every_error_with_its_help_line() {
+    let dir = scratch("render-help");
+    let src = dir.join("removed.shift");
+    std::fs::write(
+        &src,
+        "makeshift 0.1\n\nbody b\n  blk = box size: (40, 30, 20)\n  sketch s on: blk.top\n    \
+         rect size: (50, 40)\n  cut1 = cut s depth: 5\n  hole m3 at: (0, 0) on: blk.top\n\n\
+         assert 1 == 2\n",
+    )
+    .unwrap();
+    let out = bin()
+        .arg("render")
+        .arg(&src)
+        .arg("-o")
+        .arg(dir.join("out.3mf"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(
+        err.contains("reference `blk.top` no longer exists"),
+        "{err}"
+    );
+    assert!(
+        err.contains("help: refer to the faces the `cut` made instead: `cut1.end`, `cut1.sides`"),
+        "{err}"
+    );
+    // evaluation went on past the failed body
+    assert!(err.contains("assertion failed: 1 == 2"), "{err}");
+}
+
+#[test]
+fn fmt_suggest_refs_reports_and_writes() {
+    let dir = scratch("suggest-refs");
+    let src = dir.join("pick.shift");
+    let text = "makeshift 0.1\n\nbody b\n  blk = box size: (40, 30, 20)\n  \
+                fillet b.edge_near((20, 0, 20)) r: 2\n";
+    std::fs::write(&src, text).unwrap();
+    let out = bin()
+        .args(["fmt", "--suggest-refs"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(
+        err.contains("fragile pick `b.edge_near((20, 0, 20))`"),
+        "{err}"
+    );
+    assert!(
+        err.contains("help: replace it with `edge(blk.top, blk.right)` (generator)"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&src).unwrap(),
+        text,
+        "untouched without --write"
+    );
+    let out = bin()
+        .args(["fmt", "--suggest-refs", "--write"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        std::fs::read_to_string(&src).unwrap(),
+        "makeshift 0.1\n\nbody b\n  blk = box size: (40, 30, 20)\n  fillet edge(blk.top, blk.right) r: 2\n"
+    );
+    let out = bin().args(["fmt", "--write"]).arg(&src).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "--write needs --suggest-refs");
+}

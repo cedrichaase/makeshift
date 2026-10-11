@@ -153,9 +153,7 @@ pub fn apply(src: &str, suggestions: &[RefSuggestion]) -> String {
     for s in suggestions {
         let Ok(r) = &s.replacement else { continue };
         if let Some(b) = &r.binding {
-            let clash = inserts
-                .iter()
-                .any(|i| (i.at == b.at) != (i.text == b.text));
+            let clash = inserts.iter().any(|i| (i.at == b.at) != (i.text == b.text));
             if clash {
                 continue;
             }

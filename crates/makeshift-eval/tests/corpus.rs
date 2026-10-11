@@ -314,6 +314,28 @@ fn gridfinity_bin() {
 }
 
 #[test]
+fn gridfinity_baseplate() {
+    let r = render(
+        "13_gridfinity_baseplate.shift",
+        &[("units_x", "2"), ("units_y", "1")],
+    );
+    // 2.4 mm magnet pockets over 0.8 mm skin, under the 4.65 mm profile
+    bbox(r.mesh("baseplate"), [-42.0, -21.0, 0.0], [42.0, 21.0, 7.85]);
+    assert_eq!(r.k.solid_count(r.body("baseplate")).unwrap(), 1);
+    let v = r.volume("baseplate");
+    assert!(v > 12_700.0 && v < 13_500.0, "{v}");
+    let open = render(
+        "13_gridfinity_baseplate.shift",
+        &[("units_x", "3"), ("units_y", "2"), ("magnets", "false")],
+    );
+    bbox(
+        open.mesh("baseplate"),
+        [-63.0, -42.0, 0.0],
+        [63.0, 42.0, 4.65],
+    );
+}
+
+#[test]
 fn renders_are_deterministic() {
     let (p, src) = example("03_shelf_bracket.shift");
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("determinism");

@@ -206,6 +206,14 @@ yet, so changes are grouped by date until 0.1.0.
     about 80 ms and `05_name_tag` in about 40 ms.
 - **Kernel:** cubic Bézier profile segments (`Seg::Bezier`), so letters
   are smooth curves, not polygons.
+- **`examples/13_gridfinity_baseplate`:** a Gridfinity baseplate of any
+  size (`units_x`, `units_y`) that the bins of `07` fit into. It has
+  optional magnet pockets (`magnets`, `magnet_d`, `magnet_h`, and `skin`
+  under them), which add a floor; without them the cells are open at the
+  bottom. Since `draft:` on `cut` isn't supported yet, the cell
+  receptacles are built as a helper body `cells` from drafted extrudes and
+  subtracted. That body shows in the viewport but isn't exported. The
+  default 4 × 3 plate evaluates in about 13 s.
 
 ### Decided
 - **Default font for `text`:** Inter, bundled (spec §15.7).

@@ -1,0 +1,57 @@
+makeshift 0.1
+
+# Gridfinity baseplate (42 mm grid) of any size, with optional magnet
+# pockets. Without magnets the cells are open at the bottom, like the
+# original baseplate; with them a floor is added to hold the magnets.
+# Fits the bins of examples/07_gridfinity_bin.shift.
+# Shows: building the empty space as its own body and subtracting it, a
+# macro called in a loop, drafted face extrusions that overshoot on purpose.
+
+## Cells along x
+param units_x = 4 min: 1 max: 12
+## Cells along y
+param units_y = 3 min: 1 max: 12
+param magnets = true
+## Magnet pocket diameter: 6.5 mm press-fits 6 × 2 mm magnets; up to 10 mm fits the cell floor
+param magnet_d = 6.5mm min: 3mm max: 10mm
+## Magnet pocket depth
+param magnet_h = 2.4mm min: 1mm max: 5mm
+## Material left under each magnet pocket
+param skin = 0.8mm min: 0.4mm max: 3mm
+
+pitch = 42mm
+profile_h = 4.65mm  # 0.7 + 1.8 + 2.15
+floor_h = if magnets then magnet_h + skin else 0mm
+height = floor_h + profile_h
+
+## The empty space of one cell, bottom up: 36.3 mm with r = 1.15, 0.7 mm at
+## 45°, 1.8 mm straight, then 2.15 mm at 45° to 42 mm with r = 4 at the top.
+## The bin's foot (07) is this shape shrunk by 0.25 mm per side.
+def receptacle at: vec2
+  sketch s on: xy.offset(floor_h)
+    rect at: at size: (36.3, 36.3) round: 1.15
+  a = extrude s by: 0.7 draft: -45deg
+  b = extrude a.end by: 1.8
+  c = extrude b.end by: 2.15 draft: -45deg
+  # 1 mm past the top, still flaring, so neighbouring cells overlap above the
+  # plate and the ridge between them comes out of the subtraction.
+  extrude c.end by: 1 draft: -45deg
+  if magnets
+    for m in grid(count: (2, 2), pitch: 26, at: at)
+      # 0.5 mm up into the cell so the pocket fuses with it
+      cylinder d: magnet_d h: magnet_h + 0.5mm at: (m.x, m.y, floor_h - magnet_h)
+  else
+    # 1 mm below the plate: open cells, with no face flush with the underside
+    extrude a.start by: 1
+
+## Helper: the space taken out of the plate. Not exported.
+body cells
+  for p in grid(count: (units_x, units_y), pitch: pitch)
+    receptacle at: p
+
+body baseplate
+  plate = box size: (units_x * pitch, units_y * pitch, height)
+  fillet plate.edges.parallel(z) r: 4
+  subtract cells
+
+export baseplate

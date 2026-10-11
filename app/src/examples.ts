@@ -27,6 +27,15 @@ body slab
 body tray
   b = box size: (40, 30, 20)
 `,
+  "Demo: fillet and chamfer edges": `makeshift 0.1
+
+# Click an edge (Shift-click or tap for more), then drag the orange handle
+# into the material. Fillet | Chamfer switches the kind; Loop and Parallel
+# widen the selection to one stable reference (design doc §4.2).
+
+body block
+  b = box size: (40, 30, 20)
+`,
 };
 
 export const EXAMPLES: Record<string, string> = { ...DEMOS };
@@ -36,3 +45,4 @@ for (const [path, src] of Object.entries(corpus).sort(([a], [b]) => a.localeComp
 
 export const DEFAULT_EXAMPLE = "04_enclosure" in EXAMPLES ? "04_enclosure" : Object.keys(EXAMPLES)[0];
 export const EXTRUDE_DEMO = Object.keys(DEMOS)[0];
+export const FILLET_DEMO = Object.keys(DEMOS)[2];

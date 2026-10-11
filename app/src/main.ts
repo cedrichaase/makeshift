@@ -14,9 +14,10 @@ import {
   saveFile,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
-import { createEditor, type ChangeTracker } from "./editor";
+import { createEditor } from "./editor";
+import { EdgeTool, type Rendered } from "./edge-tool";
 import { attachPointerLog } from "./pointer-log";
-import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO } from "./examples";
+import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
 import type { MeshData } from "./mesh";
 import { Viewport } from "./viewport";
 import { Vector3 } from "three/webgpu";
@@ -44,14 +45,30 @@ async function main(): Promise<void> {
       if (err) setStatus(err, true);
       return err === null;
     },
-    hoverChanged(face) {
-      $("status-face").textContent = face
-        ? `${face.name}${face.edit ? " · drag to edit" : face.note ? ` · ${face.note}` : ""}`
-        : "";
+    hoverChanged(item) {
+      const meta = current?.data.meta;
+      let text = "";
+      if (item?.kind === "face" && meta?.faces[item.id]) {
+        const face = meta.faces[item.id];
+        text = `${face.name}${face.edit ? " · drag to edit" : face.note ? ` · ${face.note}` : ""}`;
+      } else if (item?.kind === "edge" && meta?.edges?.[item.id]) {
+        const e = meta.edges[item.id];
+        text = e.reference ?? `edge between ${e.faces.map((f) => meta.faces[f]?.name).join(" and ")}`;
+      }
+      $("status-face").textContent = text;
     },
-    selectionChanged(face) {
-      // Clicking a face shows the feature that made it (spec §13).
-      editor.highlightFeature(face?.feature ?? null, current?.tracker ?? null);
+    selectionChanged(items, at) {
+      // A selection shows the statement that made it (spec §13): a face's or
+      // edge's feature, a body's block.
+      const meta = current?.data.meta;
+      const first = items[0];
+      let span = null;
+      if (meta && first?.kind === "face") span = meta.faces[first.id]?.feature ?? null;
+      else if (meta && first?.kind === "edge") span = meta.faces[meta.edges?.[first.id]?.faces[0] ?? -1]?.feature ?? null;
+      else if (meta && first?.kind === "body") span = meta.bodies?.find((b) => b.name === first.name)?.span ?? null;
+      editor.highlightFeature(span, current?.tracker ?? null);
+      $("status-selection").textContent = items.length > 1 ? `${items.length} selected` : "";
+      edgeTool.onSelection(items, at);
     },
     pointerInfo(text) {
       $("status-pointer").textContent = text;
@@ -66,7 +83,7 @@ async function main(): Promise<void> {
   // `current` is the mesh on screen plus the change tracker that maps its
   // source spans onto the live document.
   // (cast so TS does not narrow it to `null`: it is assigned in callbacks)
-  let current = null as { data: MeshData; tracker: ChangeTracker } | null;
+  let current = null as Rendered | null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let seq = 0;
   let applied = 0;
@@ -106,8 +123,9 @@ async function main(): Promise<void> {
       const fit = firstMesh || exampleSwitched;
       exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
-      current = { data, tracker };
+      current = { data, tracker, source };
       viewport.setMesh(data, { fit });
+      edgeTool.afterRender(current);
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
       const warnings = meta.diagnostics.length;
@@ -144,10 +162,55 @@ async function main(): Promise<void> {
   };
 
   // --- editor ----------------------------------------------------------------
-  const editor = createEditor($("editor"), EXAMPLES[DEFAULT_EXAMPLE], (text, fromViewport) => {
-    // Typing is debounced; a viewport gesture already finished, so render now.
-    schedule(fromViewport);
-    updateTitle(text);
+  const editor = createEditor(
+    $("editor"),
+    EXAMPLES[DEFAULT_EXAMPLE],
+    (text, fromViewport) => {
+      // Typing is debounced; a viewport gesture already finished, so render now.
+      schedule(fromViewport);
+      updateTitle(text);
+    },
+    (pos) => {
+      // The caret on a reference shows what it resolves to (design doc §3.5):
+      // the innermost reference span containing it.
+      const refs = current?.data.meta.refs ?? [];
+      let best: { faces: number[]; edges: number[]; len: number } | null = null;
+      if (pos !== null && current) {
+        for (const r of refs) {
+          const from = current.tracker.changes.mapPos(r.from, 1);
+          const to = current.tracker.changes.mapPos(r.to, -1);
+          if (pos >= from && pos <= to && (!best || to - from < best.len)) best = { ...r, len: to - from };
+        }
+      }
+      viewport.showReference(best?.faces ?? [], best?.edges ?? []);
+      if (best) $("status-face").textContent = `reference: ${best.faces.length} face(s), ${best.edges.length} edge(s)`;
+    },
+  );
+
+  // --- fillet / chamfer from the viewport (design doc §4.2) ----------------
+  const edgeTool = new EdgeTool({
+    viewport,
+    container: $("viewport"),
+    doc: () => editor.view.state.doc.toString(),
+    rendered: () => current,
+    apply: (changes) => editor.applyChanges(changes),
+    async preview(source) {
+      try {
+        const data = await renderMesh(source);
+        if (data.meta.stale) return { ok: false, stale: true };
+        if (!data.meta.ok) {
+          const err = data.meta.diagnostics.find((d) => d.severity === "error");
+          return { ok: false, message: err?.message ?? "evaluation failed" };
+        }
+        viewport.setMesh(data, { fit: false, preview: true });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, message: String(e) };
+      }
+    },
+    restore: () => current && viewport.setMesh(current.data, { fit: false }),
+    status: (text, error) => setStatus(text, error),
+    showInCode: (span) => editor.highlightFeature(span, null),
   });
 
   // --- document: which file the text belongs to, and unsaved changes ------
@@ -326,6 +389,91 @@ async function main(): Promise<void> {
       `SELFTEST face=${top?.name} draggable=${!!top?.edit} height_before=${height} edited_line="${changed.trim()}" ` +
         `height_after=${heightAfter} undo_restored_text=${undone} height_after_undo=${current ? zmax(current.data) : NaN}`,
     );
+    await quit();
+  } else if (bench === "selftest-fillet") {
+    // Edge selection → reference → handle drag → `fillet … r:` appended →
+    // fillet faces selected → Chamfer toggle → undo, all through the real UI.
+    // By the clock: WebKit throttles timers in a window that isn't visible.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (target: Element, type: string, x: number, y: number) =>
+      target.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 9,
+          pointerType: "mouse",
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+        }),
+      );
+    const out: Record<string, unknown> = {};
+    const step = (what: string) => log(`SELFTEST-FILLET step ${what}`);
+    window.addEventListener("error", (e) => step(`error ${e.message}`));
+    window.addEventListener("unhandledrejection", (e) => step(`rejection ${String(e.reason)}`));
+    step("start");
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.data.meta.edges?.length && current.source.includes("body block"));
+    step("rendered");
+    const meta = current!.data.meta;
+    // the top front edge: between b.top and b.front
+    const name = (f: number) => meta.faces[f]?.name;
+    const edge = meta.edges!.find((e) => e.faces.map(name).sort().join() === "b.front,b.top");
+    out.edge_reference = edge?.reference;
+    const frame = edge ? viewport.edgeFrame(edge.id) : null;
+    if (frame) {
+      const p = viewport.toClient(frame.mid);
+      fire(canvas, "pointerdown", p.x, p.y);
+      fire(canvas, "pointerup", p.x, p.y);
+    }
+    out.selected = JSON.stringify(viewport.selected);
+    const handle = document.querySelector<HTMLElement>(".edge-handle")!;
+    out.handle_shown = await settle(() => !handle.hidden);
+    out.bar_ref = document.querySelector(".context-bar .ref")?.textContent;
+    step(`handle ${out.handle_shown} ref ${out.bar_ref}`);
+    const before = editor.view.state.doc.toString();
+    if (frame && !handle.hidden) {
+      const r = handle.getBoundingClientRect();
+      const x0 = r.left + r.width / 2;
+      const y0 = r.top + r.height / 2;
+      // 3 mm into the material along the bisector, in screen space
+      const to = viewport.toClient(frame.mid.clone().addScaledVector(frame.inward, 3 * (Math.SQRT2 - 1)));
+      step(`drag from ${x0.toFixed(0)},${y0.toFixed(0)} to ${to.x.toFixed(0)},${to.y.toFixed(0)}`);
+      fire(handle, "pointerdown", x0, y0);
+      step("down");
+      for (let i = 1; i <= 8; i++) {
+        fire(handle, "pointermove", x0 + ((to.x - x0) * i) / 8, y0 + ((to.y - y0) * i) / 8);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      step(`moved; hud ${document.getElementById("hud")?.textContent}`);
+      fire(handle, "pointerup", to.x, to.y);
+      step("up");
+    }
+    await settle(() => editor.view.state.doc.toString() !== before);
+    step("dragged");
+    const after = editor.view.state.doc.toString();
+    out.added_line = after.split("\n").find((l) => l.includes("fillet"))?.trim();
+    out.faces_selected = await settle(() => viewport.selected.some((s) => s.kind === "face"));
+    const chamfer = [...document.querySelectorAll<HTMLButtonElement>(".context-bar button")].find((b) => b.textContent === "Chamfer");
+    chamfer?.click();
+    await settle(() => editor.view.state.doc.toString().includes("chamfer"));
+    out.toggled_line = editor.view.state.doc.toString().split("\n").find((l) => l.includes("chamfer"))?.trim();
+    // undo twice: chamfer → fillet → nothing
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    for (let i = 0; i < 2; i++) {
+      editor.view.focus();
+      editor.view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", code: "KeyZ", keyCode: 90, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }),
+      );
+    }
+    out.undo_restored = editor.view.state.doc.toString() === before;
+    log(`SELFTEST-FILLET ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

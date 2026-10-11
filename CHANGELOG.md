@@ -21,6 +21,28 @@ yet, so changes are grouped by date until 0.1.0.
     (`cut1 = `). Loop and Parallel expansions. It rewrites every corpus
     fillet/chamfer subject back to an equivalent reference.
   - `select_reference` app command.
+- **Edge selection and fillet/chamfer in the app** (design doc §3, §4.2):
+  - The viewport draws the kernel's B-rep edges and picks them within a
+    screen-space band (6 px mouse, 10 px pen, 22 px finger) unless they are
+    hidden behind the part. Selected and hovered edges are drawn thick.
+  - Selection: click replaces, Shift/Cmd-click toggles; taps toggle on
+    touch and pen; a double-click or double-tap selects the whole body; Esc
+    or a click on empty space clears. The selection survives re-renders by
+    face and edge names.
+  - Selecting edges shows a context bar (Fillet | Chamfer, the value, Loop,
+    Parallel, the reference that will be written) and an orange handle on
+    the edge. Dragging the handle into the material previews the result
+    live and, on release, appends `fillet <ref> r: <v>` to the body (with a
+    lazy binding if needed) as one undoable edit. Re-selecting the same
+    edges, or the faces a fillet made, edits that statement instead:
+    drag, type a value, toggle Fillet ↔ Chamfer (the value is kept), or
+    delete it; dragging to 0 removes it. A value the kernel rejects is never
+    committed: the drag stops at the last value that evaluated and says why.
+  - With the editor's caret on a reference (`b.edges.parallel(z)`,
+    `edge(l.end, l.side(r.left))`, `plate.top`), the faces and edges it
+    resolves to light up in the viewport.
+  - "Demo: fillet and chamfer edges" in the example picker.
+  - `MAKESHIFT_BENCH=selftest-fillet` runs that flow end to end.
   - `body.edge_near(p)` picks (spec §8), with a "fragile" warning.
     `face_near` reports `unsupported`.
 - **The app renders with the real evaluator** (macOS). `render` runs
@@ -93,6 +115,8 @@ yet, so changes are grouped by date until 0.1.0.
   stub.
 - Click-dragging (or one-finger dragging) the viewport now orbits the other
   way horizontally. Vertical drag and trackpad scroll are unchanged.
+- A one-finger drag that starts on a face now orbits; only the mouse and the
+  Pencil push/pull faces directly (design doc §4.1).
 
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):

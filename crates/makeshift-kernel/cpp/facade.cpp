@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <BRepAdaptor_Curve.hxx>
@@ -54,6 +55,7 @@
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <Message_ProgressIndicator.hxx>
 #include <Message_Report.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Standard_Failure.hxx>
@@ -185,6 +187,22 @@ void collect_history(M& mk, const Shape& in, uint8_t operand, const Shape& out,
   };
   run(in.faces, 0, TopAbs_FACE, out.faces);
   run(in.edges, 1, TopAbs_EDGE, out.edges);
+}
+
+// Progress indicator that only answers UserBreak, from the Rust `Cancel`.
+class CancelIndicator : public Message_ProgressIndicator {
+ public:
+  explicit CancelIndicator(const Cancel& c) : cancel_(c) {}
+  Standard_Boolean UserBreak() override { return cancel_.is_cancelled(); }
+  void Show(const Message_ProgressScope&, const Standard_Boolean) override {}
+
+ private:
+  const Cancel& cancel_;
+};
+
+// Fail with "cancelled" if the op stopped because it was cancelled.
+void fail_if_cancelled(const Cancel& c) {
+  if (c.is_cancelled()) fail("cancelled");
 }
 
 std::string algo_errors(const BRepAlgoAPI_Algo& a) {
@@ -416,15 +434,27 @@ std::unique_ptr<Shape> extrude(V3 origin, V3 normal, V3 u_axis, rust::Slice<cons
 // ---------------------------------------------------------------------------
 // booleans, fillet, shell
 
-std::unique_ptr<Shape> boolean_op(uint8_t op, const Shape& a, const Shape& b, rust::Vec<SubHist>& hist) {
+std::unique_ptr<Shape> boolean_op(uint8_t op, const Shape& a, const Shape& b, rust::Vec<SubHist>& hist,
+                                  const Cancel& cancel) {
   return guarded("boolean", [&]() -> std::unique_ptr<Shape> {
     std::unique_ptr<BRepAlgoAPI_BooleanOperation> mk;
     switch (op) {
-      case 0: mk.reset(new BRepAlgoAPI_Fuse(a.shape, b.shape)); break;
-      case 1: mk.reset(new BRepAlgoAPI_Cut(a.shape, b.shape)); break;
-      case 2: mk.reset(new BRepAlgoAPI_Common(a.shape, b.shape)); break;
+      case 0: mk.reset(new BRepAlgoAPI_Fuse()); break;
+      case 1: mk.reset(new BRepAlgoAPI_Cut()); break;
+      case 2: mk.reset(new BRepAlgoAPI_Common()); break;
       default: fail("boolean: unknown op");
     }
+    TopTools_ListOfShape args, tools;
+    args.Append(a.shape);
+    tools.Append(b.shape);
+    mk->SetArguments(args);
+    mk->SetTools(tools);
+    // Most pairs of sub-shapes are far apart (a feature touches a small
+    // part of the body); oriented boxes reject more of them up front.
+    mk->SetUseOBB(true);
+    Handle(CancelIndicator) progress = new CancelIndicator(cancel);
+    mk->Build(progress->Start());
+    fail_if_cancelled(cancel);
     if (!mk->IsDone() || mk->HasErrors()) fail("boolean failed: " + algo_errors(*mk));
     auto s = std::make_unique<Shape>(mk->Shape());
     collect_history(*mk, a, 0, *s, hist);
@@ -434,7 +464,7 @@ std::unique_ptr<Shape> boolean_op(uint8_t op, const Shape& a, const Shape& b, ru
 }
 
 std::unique_ptr<Shape> fillet(const Shape& s, rust::Slice<const uint32_t> edges, double radius,
-                              rust::Vec<SubHist>& hist) {
+                              rust::Vec<SubHist>& hist, const Cancel& cancel) {
   return guarded("fillet", [&] {
     if (radius <= 0) fail("fillet: radius must be positive");
     if (edges.empty()) fail("fillet: no edges");
@@ -443,7 +473,9 @@ std::unique_ptr<Shape> fillet(const Shape& s, rust::Slice<const uint32_t> edges,
       if (int(e) >= s.edges.Extent()) fail("fillet: edge index out of range");
       mk.Add(radius, TopoDS::Edge(s.edges(int(e) + 1)));
     }
-    mk.Build();
+    Handle(CancelIndicator) progress = new CancelIndicator(cancel);
+    mk.Build(progress->Start());
+    fail_if_cancelled(cancel);
     if (!mk.IsDone()) fail("fillet failed (BRepFilletAPI_MakeFillet not done; radius too large?)");
     auto out = std::make_unique<Shape>(mk.Shape());
     collect_history(mk, s, 0, *out, hist);
@@ -452,7 +484,7 @@ std::unique_ptr<Shape> fillet(const Shape& s, rust::Slice<const uint32_t> edges,
 }
 
 std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_faces, double thickness,
-                             rust::Vec<SubHist>& hist) {
+                             rust::Vec<SubHist>& hist, const Cancel& cancel) {
   return guarded("shell", [&] {
     if (thickness <= 0) fail("shell: thickness must be positive");
     TopTools_ListOfShape rm;
@@ -461,7 +493,10 @@ std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_
       rm.Append(s.faces(int(f) + 1));
     }
     BRepOffsetAPI_MakeThickSolid mk;
-    mk.MakeThickSolidByJoin(s.shape, rm, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc);
+    Handle(CancelIndicator) progress = new CancelIndicator(cancel);
+    mk.MakeThickSolidByJoin(s.shape, rm, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
+                            progress->Start());
+    fail_if_cancelled(cancel);
     mk.Build();
     if (!mk.IsDone()) fail("shell failed (BRepOffsetAPI_MakeThickSolid not done)");
     auto out = std::make_unique<Shape>(mk.Shape());
@@ -849,7 +884,7 @@ std::unique_ptr<Shape> make_sphere(V3 center, double radius, rust::Vec<NamedFace
 }
 
 std::unique_ptr<Shape> chamfer(const Shape& s, rust::Slice<const uint32_t> edges, double dist,
-                               rust::Vec<SubHist>& hist) {
+                               rust::Vec<SubHist>& hist, const Cancel& cancel) {
   return guarded("chamfer", [&] {
     if (dist <= 0) fail("chamfer: distance must be positive");
     if (edges.empty()) fail("chamfer: no edges");
@@ -858,7 +893,9 @@ std::unique_ptr<Shape> chamfer(const Shape& s, rust::Slice<const uint32_t> edges
       if (int(e) >= s.edges.Extent()) fail("chamfer: edge index out of range");
       mk.Add(dist, TopoDS::Edge(s.edges(int(e) + 1)));
     }
-    mk.Build();
+    Handle(CancelIndicator) progress = new CancelIndicator(cancel);
+    mk.Build(progress->Start());
+    fail_if_cancelled(cancel);
     if (!mk.IsDone()) fail("chamfer failed (BRepFilletAPI_MakeChamfer not done; distance too large?)");
     auto out = std::make_unique<Shape>(mk.Shape());
     collect_history(mk, s, 0, *out, hist);
@@ -947,9 +984,33 @@ BBox bbox(const Shape& s) {
 uint32_t face_count(const Shape& s) { return uint32_t(s.faces.Extent()); }
 uint32_t edge_count(const Shape& s) { return uint32_t(s.edges.Extent()); }
 
-rust::Vec<FaceInfo> face_infos(const Shape& s) {
+namespace {
+struct OrientedShapeHash {
+  size_t operator()(const TopoDS_Shape& s) const {
+    return std::hash<TopoDS_Shape>{}(s) * 4 + size_t(s.Orientation());
+  }
+};
+struct OrientedShapeEq {
+  bool operator()(const TopoDS_Shape& a, const TopoDS_Shape& b) const { return a.IsEqual(b); }
+};
+}  // namespace
+
+struct FaceInfoCache::Impl {
+  std::unordered_map<TopoDS_Shape, FaceInfo, OrientedShapeHash, OrientedShapeEq> map;
+};
+FaceInfoCache::FaceInfoCache() : impl(std::make_unique<Impl>()) {}
+FaceInfoCache::~FaceInfoCache() = default;
+std::unique_ptr<FaceInfoCache> new_face_info_cache() { return std::make_unique<FaceInfoCache>(); }
+
+rust::Vec<FaceInfo> face_infos(const Shape& s, FaceInfoCache& cache) {
+  auto& map = cache.impl->map;
   rust::Vec<FaceInfo> v;
-  for (int i = 1; i <= s.faces.Extent(); ++i) v.push_back(face_info(TopoDS::Face(s.faces(i))));
+  for (int i = 1; i <= s.faces.Extent(); ++i) {
+    const TopoDS_Shape& f = s.faces(i);
+    auto it = map.find(f);
+    if (it == map.end()) it = map.emplace(f, face_info(TopoDS::Face(f))).first;
+    v.push_back(it->second);
+  }
   return v;
 }
 

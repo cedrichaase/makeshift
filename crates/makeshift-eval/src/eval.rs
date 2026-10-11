@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use makeshift_kernel::naming::Timeline;
-use makeshift_kernel::{Kernel, Vec2, Vec3};
+use makeshift_kernel::{Kernel, ShapeId, Vec2, Vec3};
 use makeshift_syntax::ast::{self, AstNode, Expr, Stmt};
 use makeshift_syntax::signatures::{SignatureKind, signature};
 use makeshift_syntax::{LineIndex, SyntaxKind, SyntaxNode, TextRange, did_you_mean};
@@ -150,6 +150,10 @@ pub struct BodyState {
     pub range: TextRange,
     pub timeline: Timeline,
     pub meta: Vec<StepMeta>,
+    /// Results of features that rebuilt the body, not checked with BRepCheck
+    /// yet, each with the error to report if it is the first invalid one.
+    /// See [`Evaluator::check_body`].
+    pub unchecked: Vec<(ShapeId, Box<Diagnostic>)>,
 }
 
 impl BodyState {
@@ -563,6 +567,14 @@ impl<'a> Evaluator<'a> {
     // ----------------------------------------------------------- program --
 
     pub fn run(&mut self, file: &ast::SourceFile) -> EResult<()> {
+        // Bodies are checked once each, when they end (`check_body`).
+        let check = self.k.set_check_rebuilds(false);
+        let r = self.run_stmts(file);
+        self.k.set_check_rebuilds(check);
+        r
+    }
+
+    fn run_stmts(&mut self, file: &ast::SourceFile) -> EResult<()> {
         let stmts: Vec<Stmt> = file.stmts().collect();
         // defs are hoisted (§5)
         for s in &stmts {
@@ -611,6 +623,9 @@ impl<'a> Evaluator<'a> {
 
     pub fn stmt(&mut self, s: &Stmt) -> EResult<()> {
         let range = trim(s.syntax());
+        if self.k.cancelled() {
+            return err("cancelled", range);
+        }
         match s {
             Stmt::Header(_) | Stmt::Def(_) => Ok(()),
             Stmt::Param(p) => self.param(p, range),
@@ -994,6 +1009,7 @@ impl<'a> Evaluator<'a> {
             range: name.text_range(),
             timeline: Timeline::new(),
             meta: Vec::new(),
+            unchecked: Vec::new(),
         });
         self.bind(name.text(), Value::Body(idx), name.text_range())?;
         self.ctx.push(Ctx::Body(idx));
@@ -1004,6 +1020,8 @@ impl<'a> Evaluator<'a> {
         }
         self.pop_scope();
         self.ctx.pop();
+        // An invalid step is the likelier cause of a later error, so it wins.
+        self.check_body(idx)?;
         r?;
         let body = &self.bodies[idx];
         match body.timeline.current() {
@@ -1020,6 +1038,29 @@ impl<'a> Evaluator<'a> {
                     let r = body.range;
                     self.warn(Diagnostic::warning(msg, r));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the body's unchecked results (kernel ops that rebuild the
+    /// body skip BRepCheck during evaluation, see [`Self::run`]). Checking
+    /// costs time in proportion to the whole body, so only the newest result
+    /// is checked; if it is invalid, the first invalid step is the error,
+    /// which names the same feature that checking every step would have.
+    pub(crate) fn check_body(&mut self, body: usize) -> EResult<()> {
+        let unchecked = std::mem::take(&mut self.bodies[body].unchecked);
+        let valid = |ev: &Self, s: ShapeId| ev.k.is_valid(s).unwrap_or(false);
+        let n = unchecked.len();
+        match unchecked.last() {
+            None => return Ok(()),
+            Some(&(s, _)) if valid(self, s) => return Ok(()),
+            Some(_) => {}
+        }
+        // the newest is invalid: report the first one that is
+        for (i, (s, d)) in unchecked.into_iter().enumerate() {
+            if i + 1 == n || !valid(self, s) {
+                return Err(d);
             }
         }
         Ok(())

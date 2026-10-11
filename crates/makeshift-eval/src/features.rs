@@ -204,6 +204,15 @@ impl Evaluator<'_> {
                 .with_help("the exported mesh may not be watertight; avoid edges that land exactly on existing ones (e.g. reorder the features)"),
             );
         }
+        if !c.started_empty {
+            let invalid = KernelError {
+                op,
+                message: "the result is not a valid solid (BRepCheck failed)".into(),
+            };
+            let first = args.labels.first().map(|l| l.name.as_str());
+            let d = self.kfail(args, first.as_slice(), invalid);
+            self.bodies[body].unchecked.push((shape, d));
+        }
         let hist = if c.started_empty { None } else { c.hist };
         let b = &mut self.bodies[body];
         b.timeline

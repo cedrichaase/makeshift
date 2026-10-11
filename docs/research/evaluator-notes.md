@@ -36,7 +36,7 @@ parts. The other two (02, 05) stop at `text` with a clear
 
 Timings are the median of three release runs of `--example corpus`. Eval is
 parse plus evaluation plus every kernel op, including BRepCheck after each
-op. Mesh uses linear deflection 0.02 mm and angular 0.15 rad.
+op (since 2026-10-12, once per body; see "Performance: long bodies"). Mesh uses linear deflection 0.02 mm and angular 0.15 rad.
 
 Renders are in `target/eval/renders/<example>/`: `spacer.3mf`,
 `bracket.3mf`, `base.3mf`, `lid.3mf`, `knob.3mf`, `bin.3mf`,
@@ -137,6 +137,62 @@ A face has no driver in these cases:
 - its feature ran more than once (a loop or a repeated macro)
 - the number is not a literal in the feature itself
 
+### Performance: long bodies (added 2026-10-12)
+
+Benchmark: `examples/13_gridfinity_baseplate.shift` (2 × 2 cells by
+default since this change; `-D units_x=4 -D units_y=3` for the old
+default). Every cell adds about ten features to the helper body `cells`,
+and every feature fuses its tool into the whole body, so each op costs
+time in proportion to the body so far and the whole body is quadratic in
+the number of cells (3 × the cells took 7 × the time). `MAKESHIFT_TRACE=1`
+prints the time of every feature and boolean.
+
+A sample of the 4 × 3 evaluation (macOS `sample`) split it into OCCT
+booleans 41 %, BRepCheck of the result after every op 37 %, face
+properties (`face_infos`: Gauss integration of every face's area, for the
+sliver check and the naming signatures) 19 %, fillets 4 %. The changes:
+
+| Change | 2 × 2 eval | Output |
+|---|---|---|
+| before | 2.97 s | |
+| face infos cached per face (TShape + location + orientation), across shapes | 2.69 s | identical |
+| bodies checked once at their end, not after every op on them | 1.93 s | identical |
+| oriented bounding boxes in booleans (`SetUseOBB`) | 1.90 s | identical |
+
+At 4 × 3: 20.9 s → 8.6 s. 06_knob: 0.76 s.
+
+- **Deferred BRepCheck.** Ops that rebuild a shape the caller holds
+  (boolean, fillet, chamfer, shell, unify) no longer check their result
+  while the evaluator runs (`Kernel::set_check_rebuilds`). Tool shapes
+  (extrude, revolve, face extrude) are still checked when they are made:
+  they are small. Each feature that rebuilt the body records its result
+  and the error it would have reported; at the end of the body
+  (`Evaluator::check_body`, also when the body stopped with an error) the
+  newest result is checked, and only if it is invalid the earlier ones,
+  in order. The first invalid one is reported at its feature, which is
+  the same feature checking every op would have named. The difference:
+  a later op runs on an invalid intermediate before the error shows, and
+  a later op that turns an invalid shape back into a valid one is now
+  accepted. The kernel's default is unchanged (check every op).
+- **Tried, not kept:** parallel booleans (`SetRunParallel`, no gain here),
+  parallel BRepCheck (−11 % while it ran after every op, nothing once it
+  runs once per body), and skipping the inverted-solid check (`SetCheckInverted(false)`, −5 %,
+  but it guards against wrong results).
+- **What is left** is the OCCT booleans themselves, mostly face/face
+  intersection (`IntTools_FaceFace`, its tolerance computation in
+  particular) and rebuilding the whole solid on every boolean. The final
+  `subtract cells` is about 0.4 s at 2 × 2. Going further needs fewer,
+  larger booleans, or reusing results across evaluations (e.g. memoised
+  kernel ops in the app, so editing `baseplate` doesn't rebuild `cells`).
+
+**Cancellation.** `makeshift_kernel::Cancel` is a shared flag. The
+evaluator stops at the next statement, and the booleans, fillets,
+chamfers and shells poll it through an OCCT progress indicator
+(`UserBreak`), so a long op stops partway: a cancelled 4 × 3 baseplate
+stops about 15 ms after the cancel (test `cancel_stops_a_running_evaluation`).
+The app cancels the running render when the text changes and when a new
+render is requested; a cancelled render comes back `stale`.
+
 ## Edits to examples
 
 1. **06_knob:** `chamfer edge(k.bottom, k.side) d: 0.4` →
@@ -210,7 +266,9 @@ No other example changed. All still pass `fmt --check` and `check`.
   55 ms per groove of cylinder/cylinder/cone intersection. BRepCheck after
   every op is on (spike recommendation 2); turning it off saves only about
   10–20 %. Parallel BOP was not tried, because it could put determinism at
-  risk.
+  risk. (2026-10-12: 0.76 s. BRepCheck now runs once per body, and
+  parallel BOP was tried on the baseplate without gain; see "Performance:
+  long bodies".)
 - The 3MF output has not been opened in a slicer yet (same as the spike).
 - Errors stop evaluation at the first one. There is no recovery, so a
   "last good model" for the viewport (§13) needs the caller to keep the

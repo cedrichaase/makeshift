@@ -5,8 +5,17 @@
 //! 0-based indices into the shape's `TopTools_IndexedMapOfShape` of faces or
 //! edges (built once per shape, so stable for the lifetime of that shape).
 
+use crate::Cancel;
+
 #[cxx::bridge(namespace = "makeshift")]
 pub(crate) mod bridge {
+    extern "Rust" {
+        /// Polled by long OCCT algorithms (their progress indicator's
+        /// UserBreak), so a cancelled boolean stops partway.
+        type Cancel;
+        fn is_cancelled(self: &Cancel) -> bool;
+    }
+
     #[derive(Debug, Clone, Copy, Default)]
     struct V3 {
         x: f64,
@@ -141,7 +150,13 @@ pub(crate) mod bridge {
         /// A list of shapes, for ops that take any number of them.
         type ShapeList;
 
+        /// Face infos by face (same TShape, location and orientation), kept
+        /// across shapes: a boolean keeps most faces of its inputs as they
+        /// are, so only the new ones need their area integrated.
+        type FaceInfoCache;
+
         fn new_shape_list() -> UniquePtr<ShapeList>;
+        fn new_face_info_cache() -> UniquePtr<FaceInfoCache>;
         fn shape_list_push(list: Pin<&mut ShapeList>, s: &Shape);
         /// History operand k = the k-th shape pushed.
         fn make_compound(list: &ShapeList, hist: &mut Vec<SubHist>) -> Result<UniquePtr<Shape>>;
@@ -169,18 +184,21 @@ pub(crate) mod bridge {
             a: &Shape,
             b: &Shape,
             hist: &mut Vec<SubHist>,
+            cancel: &Cancel,
         ) -> Result<UniquePtr<Shape>>;
         fn fillet(
             s: &Shape,
             edges: &[u32],
             radius: f64,
             hist: &mut Vec<SubHist>,
+            cancel: &Cancel,
         ) -> Result<UniquePtr<Shape>>;
         fn shell(
             s: &Shape,
             remove_faces: &[u32],
             thickness: f64,
             hist: &mut Vec<SubHist>,
+            cancel: &Cancel,
         ) -> Result<UniquePtr<Shape>>;
 
         #[allow(clippy::too_many_arguments)]
@@ -225,6 +243,7 @@ pub(crate) mod bridge {
             edges: &[u32],
             dist: f64,
             hist: &mut Vec<SubHist>,
+            cancel: &Cancel,
         ) -> Result<UniquePtr<Shape>>;
         /// kind 0 = translate by a; 1 = rotate about axis (a, b) by angle;
         /// 2 = mirror in the plane through a with normal b.
@@ -242,7 +261,7 @@ pub(crate) mod bridge {
 
         fn face_count(s: &Shape) -> u32;
         fn edge_count(s: &Shape) -> u32;
-        fn face_infos(s: &Shape) -> Vec<FaceInfo>;
+        fn face_infos(s: &Shape, cache: Pin<&mut FaceInfoCache>) -> Vec<FaceInfo>;
         fn edge_infos(s: &Shape) -> Vec<EdgeInfo>;
         fn face_edges(s: &Shape, face: u32) -> Result<Vec<u32>>;
         fn solid_count(s: &Shape) -> u32;

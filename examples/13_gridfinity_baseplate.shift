@@ -10,9 +10,9 @@ makeshift 0.1
 # macro called in a loop, drafted face extrusions that overshoot on purpose.
 
 ## Cells along x
-param units_x = 4 min: 1 max: 12
+param units_x = 2 min: 1 max: 12
 ## Cells along y
-param units_y = 3 min: 1 max: 12
+param units_y = 2 min: 1 max: 12
 param magnets = true
 ## Magnet pocket diameter: 6.5 mm press-fits 6 × 2 mm magnets; up to 10 mm fits the cell floor
 param magnet_d = 6.5mm min: 3mm max: 10mm

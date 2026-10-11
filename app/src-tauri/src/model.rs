@@ -13,7 +13,7 @@ use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
 use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
 use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
-use makeshift_kernel::{CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
+use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
 
@@ -30,11 +30,22 @@ pub const ANGULAR_RAD: f64 = 0.25;
 /// Evaluate `source` and build the viewport mesh. On failure the mesh is
 /// empty, `meta.ok` is false and `meta.diagnostics` says why.
 pub fn render(source: &str) -> (Mesh, Meta) {
+    render_cancellable(source, &Cancel::new())
+}
+
+/// [`render`] that stops early once `cancel` is cancelled; the result is
+/// then empty and `meta.stale`.
+pub fn render_cancellable(source: &str, cancel: &Cancel) -> (Mesh, Meta) {
     let t0 = Instant::now();
     let pos = Utf16::new(source);
     let mut meta = Meta { source_kind: "eval".into(), ..Default::default() };
+    let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     let mut k = OcctKernel::new();
+    k.set_cancel(cancel.clone());
     let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() });
+    if cancel.is_cancelled() {
+        return stale();
+    }
     meta.eval_us = t0.elapsed().as_micros() as u64;
     let outcome = match outcome {
         Ok(o) => o,
@@ -52,6 +63,9 @@ pub fn render(source: &str) -> (Mesh, Meta) {
     let ids = GlobalIds::new(&k, &outcome);
     for (bi, body) in outcome.bodies.iter().enumerate() {
         let Some(shape) = body.shape else { continue };
+        if cancel.is_cancelled() {
+            return stale();
+        }
         let built = k
             .mesh_with(shape, LINEAR_MM, ANGULAR_RAD)
             .and_then(|m| Ok((m, k.faces(shape)?, face_sources(&k, &outcome, bi)?)))
@@ -733,6 +747,15 @@ mod tests {
     }
 
     const BOX: &str = "body t\n  b = box size: (40, 30, 20)\n";
+
+    #[test]
+    fn cancelled_render_is_stale() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let (m, meta) = render_cancellable(BOX, &cancel);
+        assert!(meta.stale && !meta.ok);
+        assert_eq!(m.triangle_count(), 0);
+    }
 
     fn edge_by_ref<'a>(meta: &'a Meta, r: &str) -> &'a EdgeRow {
         meta.edges

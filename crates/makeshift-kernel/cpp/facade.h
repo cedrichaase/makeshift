@@ -28,6 +28,7 @@ struct EdgePolylines;
 struct Seg2;
 struct RegionOp;
 struct BBox;
+struct Cancel;
 
 class Shape {
  public:
@@ -40,6 +41,18 @@ class Shape {
 struct ShapeList {
   std::vector<const Shape*> items;
 };
+// Face infos by face (TopoDS_Shape::IsEqual: same TShape, location and
+// orientation), shared by every shape of one kernel. Every FaceInfo field
+// depends only on the face, so a face that an op keeps keeps its info.
+class FaceInfoCache {
+ public:
+  FaceInfoCache();
+  ~FaceInfoCache();
+  struct Impl;
+  std::unique_ptr<Impl> impl;
+};
+std::unique_ptr<FaceInfoCache> new_face_info_cache();
+
 std::unique_ptr<ShapeList> new_shape_list();
 void shape_list_push(ShapeList& list, const Shape& s);
 std::unique_ptr<Shape> make_compound(const ShapeList& list, rust::Vec<SubHist>& hist);
@@ -51,11 +64,11 @@ std::unique_ptr<Shape> extrude(V3 origin, V3 normal, V3 u_axis, rust::Slice<cons
                                double distance, rust::Vec<NamedFaces>& named,
                                rust::Vec<rust::String>& notes);
 std::unique_ptr<Shape> boolean_op(uint8_t op, const Shape& a, const Shape& b,
-                                  rust::Vec<SubHist>& hist);
+                                  rust::Vec<SubHist>& hist, const Cancel& cancel);
 std::unique_ptr<Shape> fillet(const Shape& s, rust::Slice<const uint32_t> edges, double radius,
-                              rust::Vec<SubHist>& hist);
+                              rust::Vec<SubHist>& hist, const Cancel& cancel);
 std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_faces,
-                             double thickness, rust::Vec<SubHist>& hist);
+                             double thickness, rust::Vec<SubHist>& hist, const Cancel& cancel);
 
 std::unique_ptr<Shape> extrude_profile(V3 origin, V3 normal, V3 u_axis, rust::Slice<const Seg2> segs,
                                        rust::Slice<const RegionOp> program, double distance, double draft,
@@ -68,7 +81,7 @@ std::unique_ptr<Shape> extrude_faces(const Shape& s, rust::Slice<const uint32_t>
                                      double draft, rust::Vec<NamedFaces>& named);
 std::unique_ptr<Shape> make_sphere(V3 center, double radius, rust::Vec<NamedFaces>& named);
 std::unique_ptr<Shape> chamfer(const Shape& s, rust::Slice<const uint32_t> edges, double dist,
-                               rust::Vec<SubHist>& hist);
+                               rust::Vec<SubHist>& hist, const Cancel& cancel);
 std::unique_ptr<Shape> transform_shape(const Shape& s, uint8_t kind, V3 a, V3 b, double angle,
                                        rust::Vec<SubHist>& hist);
 std::unique_ptr<Shape> unify(const Shape& s, rust::Vec<SubHist>& hist);
@@ -76,7 +89,7 @@ BBox bbox(const Shape& s);
 
 uint32_t face_count(const Shape& s);
 uint32_t edge_count(const Shape& s);
-rust::Vec<FaceInfo> face_infos(const Shape& s);
+rust::Vec<FaceInfo> face_infos(const Shape& s, FaceInfoCache& cache);
 rust::Vec<EdgeInfo> edge_infos(const Shape& s);
 rust::Vec<uint32_t> face_edges(const Shape& s, uint32_t face);
 uint32_t solid_count(const Shape& s);

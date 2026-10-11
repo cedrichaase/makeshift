@@ -246,6 +246,26 @@ yet, so changes are grouped by date until 0.1.0.
 - **Default font for `text`:** Inter, bundled (spec §15.7).
 
 ### Changed
+- **Faster evaluation of bodies built in many steps:** the Gridfinity
+  baseplate (`13`) evaluates in 1.9 s instead of 3.0 s at 2 × 2 cells, and
+  in 8.6 s instead of 20.9 s at 4 × 3; the output files are byte-identical.
+  Each body is now checked with BRepCheck once, when it ends, instead of
+  after every boolean, fillet, chamfer, shell and unify (each check cost
+  time in proportion to the whole body). An invalid result is still
+  reported at the feature that made it: the evaluator then checks the
+  body's earlier steps and blames the first invalid one. Face properties
+  (area, normal, bounding box) are computed once per face instead of once
+  per face per shape, and booleans use oriented bounding boxes. Details in
+  `docs/research/evaluator-notes.md`.
+- **Editing cancels the render in progress:** in the app, changing the text
+  stops the running evaluation within a few tens of milliseconds, also in
+  the middle of a long OCCT boolean or fillet, and the debounced render of
+  the new text (150 ms) starts right away instead of queueing behind it.
+  A new render request cancels the running one too (`cancel_render`
+  command, `makeshift_kernel::Cancel`).
+- **`examples/13_gridfinity_baseplate` is 2 × 2 cells by default** (was
+  4 × 3), so it renders quickly in the app and serves as the evaluation
+  benchmark. `-D units_x=… units_y=…` still sets any size up to 12 × 12.
 - **Sketch mode has no extrude/cut handle** (design doc §5.1): there a
   sketch is only drawn, moved and sized. Leave sketch mode (✓ or Esc) to
   extrude or cut it.

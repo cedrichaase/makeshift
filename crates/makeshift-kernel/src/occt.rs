@@ -14,9 +14,15 @@ pub struct OcctKernel {
     /// turn an invalid result into an error. OCCT sometimes reports success
     /// for garbage (e.g. a fillet radius larger than the adjacent faces).
     pub validate: bool,
+    /// With `validate`: also check the results of ops that rebuild a held
+    /// shape ([`Kernel::set_check_rebuilds`]).
+    check_rebuilds: bool,
+    cancel: Cancel,
     /// Face/edge queries per shape. Shapes never change once created, so
     /// the cache is always valid (evaluation queries the same shape often).
     face_cache: std::cell::RefCell<std::collections::HashMap<u32, Vec<FaceInfo>>>,
+    /// The same by face, across shapes (see `ffi::FaceInfoCache`).
+    face_info_cache: std::cell::RefCell<UniquePtr<ffi::FaceInfoCache>>,
     edge_cache: std::cell::RefCell<std::collections::HashMap<u32, Vec<EdgeInfo>>>,
 }
 
@@ -25,7 +31,10 @@ impl Default for OcctKernel {
         OcctKernel {
             shapes: Vec::new(),
             validate: true,
+            check_rebuilds: true,
+            cancel: Cancel::default(),
             face_cache: Default::default(),
+            face_info_cache: std::cell::RefCell::new(ffi::new_face_info_cache()),
             edge_cache: Default::default(),
         }
     }
@@ -141,6 +150,11 @@ impl OcctKernel {
         Self::default()
     }
 
+    /// Make `cancel` stop this kernel's work ([`Kernel::cancelled`]).
+    pub fn set_cancel(&mut self, cancel: Cancel) {
+        self.cancel = cancel;
+    }
+
     fn get(&self, s: ShapeId, op: &'static str) -> KResult<&ffi::Shape> {
         self.shapes
             .get(s.0 as usize)
@@ -161,6 +175,15 @@ impl OcctKernel {
             });
         }
         Ok(())
+    }
+
+    /// [`Self::check`] for the result of an op on a held shape.
+    fn check_rebuild(&self, op: &'static str, s: &UniquePtr<ffi::Shape>) -> KResult<()> {
+        if self.check_rebuilds {
+            self.check(op, s)
+        } else {
+            Ok(())
+        }
     }
 
     fn insert(&mut self, s: UniquePtr<ffi::Shape>) -> ShapeId {
@@ -341,9 +364,10 @@ impl Kernel for OcctKernel {
             self.get(a, "boolean")?,
             self.get(b, "boolean")?,
             &mut raw,
+            &self.cancel,
         )
         .map_err(err("boolean"))?;
-        self.check("boolean", &s)?;
+        self.check_rebuild("boolean", &s)?;
         let history = self.history(raw, &[a, b]);
         Ok(OpResult {
             shape: self.insert(s),
@@ -354,9 +378,15 @@ impl Kernel for OcctKernel {
 
     fn fillet(&mut self, s: ShapeId, edges: &[EdgeIdx], radius: f64) -> KResult<OpResult> {
         let mut raw = Vec::new();
-        let out =
-            ffi::fillet(self.get(s, "fillet")?, edges, radius, &mut raw).map_err(err("fillet"))?;
-        self.check("fillet", &out)?;
+        let out = ffi::fillet(
+            self.get(s, "fillet")?,
+            edges,
+            radius,
+            &mut raw,
+            &self.cancel,
+        )
+        .map_err(err("fillet"))?;
+        self.check_rebuild("fillet", &out)?;
         let history = self.history(raw, &[s]);
         // `.faces` of the fillet feature: everything generated from the filleted edges.
         let mut faces: Vec<FaceIdx> = edges
@@ -379,9 +409,15 @@ impl Kernel for OcctKernel {
 
     fn shell(&mut self, s: ShapeId, open: &[FaceIdx], thickness: f64) -> KResult<OpResult> {
         let mut raw = Vec::new();
-        let out =
-            ffi::shell(self.get(s, "shell")?, open, thickness, &mut raw).map_err(err("shell"))?;
-        self.check("shell", &out)?;
+        let out = ffi::shell(
+            self.get(s, "shell")?,
+            open,
+            thickness,
+            &mut raw,
+            &self.cancel,
+        )
+        .map_err(err("shell"))?;
+        self.check_rebuild("shell", &out)?;
         let history = self.history(raw, &[s]);
         let mut inner: Vec<FaceIdx> = history.operands[0]
             .faces
@@ -493,9 +529,15 @@ impl Kernel for OcctKernel {
 
     fn chamfer(&mut self, s: ShapeId, edges: &[EdgeIdx], distance: f64) -> KResult<OpResult> {
         let mut raw = Vec::new();
-        let out = ffi::chamfer(self.get(s, "chamfer")?, edges, distance, &mut raw)
-            .map_err(err("chamfer"))?;
-        self.check("chamfer", &out)?;
+        let out = ffi::chamfer(
+            self.get(s, "chamfer")?,
+            edges,
+            distance,
+            &mut raw,
+            &self.cancel,
+        )
+        .map_err(err("chamfer"))?;
+        self.check_rebuild("chamfer", &out)?;
         let history = self.history(raw, &[s]);
         let mut faces: Vec<FaceIdx> = edges
             .iter()
@@ -546,7 +588,7 @@ impl Kernel for OcctKernel {
     fn unify(&mut self, s: ShapeId) -> KResult<OpResult> {
         let mut raw = Vec::new();
         let out = ffi::unify(self.get(s, "unify")?, &mut raw).map_err(err("unify"))?;
-        self.check("unify", &out)?;
+        self.check_rebuild("unify", &out)?;
         let history = self.history(raw, &[s]);
         Ok(OpResult {
             shape: self.insert(out),
@@ -591,7 +633,7 @@ impl Kernel for OcctKernel {
             return Ok(v.clone());
         }
         let sh = self.get(s, "faces")?;
-        let v: Vec<FaceInfo> = ffi::face_infos(sh)
+        let v: Vec<FaceInfo> = ffi::face_infos(sh, self.face_info_cache.borrow_mut().pin_mut())
             .into_iter()
             .map(|f| FaceInfo {
                 surface: match f.surface {
@@ -666,6 +708,14 @@ impl Kernel for OcctKernel {
 
     fn is_valid(&self, s: ShapeId) -> KResult<bool> {
         Ok(ffi::is_valid(self.get(s, "is_valid")?))
+    }
+
+    fn set_check_rebuilds(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.check_rebuilds, on)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
     }
 
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh> {

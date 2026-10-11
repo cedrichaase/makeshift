@@ -3,6 +3,7 @@ import {
   appReady,
   benchConfig,
   benchMesh,
+  cancelRender,
   exportFile,
   forgetFile,
   inTauri,
@@ -194,7 +195,10 @@ async function main(): Promise<void> {
     }
   };
 
+  // The source changed: stop the render of the old text now instead of when
+  // the debounced one starts (a render can take seconds).
   const schedule = (immediate: boolean) => {
+    cancelRender();
     clearTimeout(timer);
     timer = setTimeout(doRender, immediate ? 0 : DEBOUNCE_MS);
   };

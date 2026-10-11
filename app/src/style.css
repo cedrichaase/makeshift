@@ -135,6 +135,24 @@ button, select {
 }
 .context-bar .ref.fragile { color: #e5c07b; }
 
+.context-bar .dims { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* A selected face's size beside its edges (design doc §3.1). */
+.dim-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(27, 30, 36, 0.85);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dim-label[hidden] { display: none; }
+
 /* Fillet/chamfer handle: a pill on the edge, dragged into the material. */
 .edge-handle {
   position: absolute;
@@ -175,6 +193,10 @@ button, select {
 }
 .tool-strip button { width: 32px; height: 32px; padding: 0; font-size: 16px; }
 .tool-strip button.active { background: var(--accent); color: #1b1e24; border-color: var(--accent); }
+.tool-strip button.done { background: #3fb950; color: #1b1e24; border-color: #3fb950; }
+.tool-strip button[hidden] { display: none; }
+/* Sketch mode: the strip says so. */
+.tool-strip.sketching { box-shadow: 0 0 0 1px var(--accent), 0 0 12px rgba(255, 159, 60, 0.35); }
 @media (pointer: coarse) {
   .tool-strip button { width: 44px; height: 44px; font-size: 20px; }
 }

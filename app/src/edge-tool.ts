@@ -28,6 +28,7 @@ import {
 } from "./edge-ops";
 import type { MeshData, Span } from "./mesh";
 import type { PreviewResult } from "./preview-loop";
+import { edgeLength } from "./measure";
 import { formatLiteral } from "./numbers";
 import { selectionBody, selectionKind, type Item } from "./selection";
 import type { EdgeFrame, Viewport } from "./viewport";
@@ -98,6 +99,11 @@ export class EdgeTool {
         this.remove();
       }
     });
+  }
+
+  /** The bar is showing (an edge selection, or the faces of a fillet/chamfer). */
+  get active(): boolean {
+    return this.ctx !== null;
   }
 
   // -------------------------------------------------------------------------
@@ -321,6 +327,17 @@ export class EdgeTool {
     this.bar.append(label);
 
     if (ctx.kind === "edges" && ctx.edges.length === 1) {
+      // The edge's size (design doc §3.1): a full circle shows its diameter.
+      const mesh = this.d.viewport.mesh;
+      const row = mesh?.meta.edges?.[ctx.edges[0]];
+      if (mesh && row) {
+        const { length, closed } = edgeLength(mesh, this.d.viewport.edgeSegments(row.id));
+        const size = el("span", "dims");
+        size.textContent =
+          closed && row.curve === "circle" ? `⌀ ${formatLiteral(round2(length / Math.PI), 1)} mm` : `${formatLiteral(round2(length), 1)} mm`;
+        size.title = closed && row.curve === "circle" ? "diameter of the edge" : "length of the edge";
+        this.bar.append(size);
+      }
       for (const [name, how] of [
         ["Loop", "loop"],
         ["Parallel", "parallel"],
@@ -466,6 +483,10 @@ export function parseValue(text: string, current: number): number | null {
   const n = Number(m[2]) * { mm: 1, cm: 10, in: 25.4 }[m[3] ?? "mm"]!;
   const v = m[1] === "+" ? current + n : m[1] === "-" ? current - n : n;
   return Math.round(Math.max(0, v) * 100) / 100;
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
 }
 
 function sameSet(a: number[], b: number[]): boolean {

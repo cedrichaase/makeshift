@@ -41,8 +41,13 @@ import {
   Box3,
   BufferGeometry as Geo,
   Float32BufferAttribute,
+  RenderPipeline,
+  type Camera,
+  type Object3D,
 } from "three/webgpu";
-import { CameraRig } from "./camera-rig";
+import { color, float, pass } from "three/tsl";
+import { outline } from "three/addons/tsl/display/OutlineNode.js";
+import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceInfo, MeshData } from "./mesh";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
@@ -56,6 +61,8 @@ export interface ViewportCallbacks {
    * to a new render (`at` null).
    */
   selectionChanged(items: Item[], at: { x: number; y: number } | null): void;
+  /** A face was double-clicked or double-tapped; true = handled (the face stays selected). */
+  faceDoubleClicked?(face: FaceInfo, point: Vector3): boolean;
   pointerInfo(text: string): void;
 }
 
@@ -84,6 +91,8 @@ interface Drag {
   value: number;
   startX: number;
   startY: number;
+  /** The selection before the press: restored if it turns out to be a click. */
+  before: Item[];
 }
 
 type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
@@ -139,6 +148,10 @@ export class Viewport {
   /** Showing a candidate mesh during a fillet drag: no overlays, no picking. */
   private previewing = false;
   private readonly raycaster = new Raycaster();
+  /** What glows: the selection overlays (design doc §3.1). */
+  private readonly glowObjects: Object3D[] = [];
+  /** One post-processing pipeline per camera: the outline pass bakes in the projection. */
+  private readonly glow = new Map<Camera, RenderPipeline>();
 
   private readonly pointers = new Map<number, { x: number; y: number; type: string }>();
   private mode: Mode = "none";
@@ -167,8 +180,8 @@ export class Viewport {
     this.scene.add(new HemisphereLight(0xffffff, 0x445066, 1.1));
     const key = new DirectionalLight(0xffffff, 1.6);
     key.position.set(-0.4, 0.6, 1);
-    this.rig.camera.add(key);
-    this.scene.add(this.rig.camera);
+    this.rig.head.add(key);
+    this.scene.add(this.rig.head);
 
     this.scene.add(makeBed());
     this.scene.add(this.partGroup);
@@ -188,6 +201,7 @@ export class Viewport {
     this.hoverEdges.renderOrder = 3;
     this.selectEdges.renderOrder = 4;
     this.partGroup.add(this.hoverMesh, this.selectMesh, this.hoverEdges, this.selectEdges);
+    this.glowObjects.push(this.selectMesh, this.selectEdges);
 
     container.prepend(renderer.domElement);
     this.attachInput(renderer.domElement);
@@ -316,6 +330,12 @@ export class Viewport {
     return this.data ? this.data.indices.length / 3 : 0;
   }
 
+  /** Sketch mode: the selected face is mostly outline, so shapes drawn on it stay readable. */
+  setQuietSelection(quiet: boolean): void {
+    (this.selectMesh.material as MeshBasicMaterial).opacity = quiet ? 0.15 : 0.6;
+    this.requestRender();
+  }
+
   setDimmed(dimmed: boolean): void {
     this.container.classList.toggle("dimmed", dimmed);
   }
@@ -324,6 +344,18 @@ export class Viewport {
     const box = this.part?.geometry.boundingBox?.clone() ?? new Box3(new Vector3(-50, -50, 0), new Vector3(50, 50, 50));
     this.rig.fit(box);
     this.requestRender();
+  }
+
+  /** Animate the camera to `to` and/or the given projection (design doc §5.1). */
+  animateCamera(to: Partial<Pose> & { ortho?: boolean }): void {
+    this.rig.animateTo(to);
+    this.requestRender();
+  }
+
+  /** Viewport width / height. */
+  get aspect(): number {
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    return w && h ? w / h : 1;
   }
 
   private refreshOverlays(): void {
@@ -385,13 +417,23 @@ export class Viewport {
     }
     const r = this.tubeRadius();
     this.tubeDistance = this.rig.distance;
+    // Lift each tube out of the solid along its faces' outward bisector, so it
+    // doesn't z-fight with them (which made the selection glow flicker in beads).
+    const lift = new Map<number, Vector3>();
+    for (const e of edges) {
+      const row = d.meta.edges?.[e];
+      const n = new Vector3();
+      for (const f of new Set(row?.faces ?? [])) n.add(new Vector3(...(d.meta.faces[f]?.normal ?? [0, 0, 0])));
+      lift.set(e, n.lengthSq() > 1e-8 ? n.normalize().multiplyScalar(r) : n);
+    }
     const pos: number[] = [];
     const a = new Vector3();
     const b = new Vector3();
     for (const s of segs) {
       const o = s * 6;
-      a.set(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]);
-      b.set(d.edgePoints[o + 3], d.edgePoints[o + 4], d.edgePoints[o + 5]);
+      const up = lift.get(d.edgeIds[s])!;
+      a.set(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]).add(up);
+      b.set(d.edgePoints[o + 3], d.edgePoints[o + 4], d.edgePoints[o + 5]).add(up);
       const dir = b.clone().sub(a);
       if (dir.lengthSq() === 0) continue;
       dir.normalize();
@@ -417,8 +459,7 @@ export class Viewport {
 
   /** Millimetres per CSS pixel at the orbit target's distance. */
   mmPerPx(): number {
-    const h = this.renderer.domElement.clientHeight || 600;
-    return (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
+    return this.rig.worldPerPx(this.renderer.domElement.clientHeight || 600);
   }
 
   private tubeRadius(): number {
@@ -465,7 +506,10 @@ export class Viewport {
           screen[s * 4 + k * 2 + 1] = behind ? NaN : r.top + ((1 - p.y) / 2) * r.height;
         }
       }
-      const eye = this.rig.camera.position;
+      // Depth along the pick ray: also right for the orthographic camera,
+      // whose rays don't start at the camera position.
+      this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
+      const { origin, direction } = this.raycaster.ray;
       for (const near of segmentsNear(screen, clientX, clientY, band)) {
         const id = d.edgeIds[near.seg];
         const row = d.meta.edges?.[id];
@@ -476,11 +520,18 @@ export class Viewport {
         const point = a.lerp(b, near.t);
         // Hidden behind the face under the pointer? Its own faces never hide it.
         const visible =
-          !f || row.faces.includes(f.face.id) || point.distanceTo(eye) <= f.distance + 0.05 + 0.003 * this.rig.distance;
+          !f ||
+          row.faces.includes(f.face.id) ||
+          point.clone().sub(origin).dot(direction) <= f.distance + 0.05 + 0.003 * this.rig.distance;
         if (visible) return { item: { kind: "edge", id }, face: f?.face ?? null, point };
       }
     }
     return f ? { item: { kind: "face", id: f.face.id }, face: f.face, point: f.point } : null;
+  }
+
+  /** Segment indices (into `mesh.edgePoints`) of an edge. */
+  edgeSegments(edge: number): number[] {
+    return this.edgeSegs[edge] ?? [];
   }
 
   /** Handle placement for an edge: its middle, and the inside bisector of its two faces there. */
@@ -546,9 +597,7 @@ export class Viewport {
     const b = rd.dot(dir);
     const denom = 1 - b * b;
     if (denom < 1e-4) {
-      const h = this.renderer.domElement.clientHeight;
-      const mmPerPx = (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
-      return (startY - clientY) * mmPerPx;
+      return (startY - clientY) * this.mmPerPx();
     }
     return (w.dot(dir) - b * w.dot(rd)) / denom;
   }
@@ -748,8 +797,12 @@ export class Viewport {
     this.lastClick = double ? null : { t: now, x: e.clientX, y: e.clientY };
     // Taps add and remove on touch and pen; clicks replace unless Shift/Cmd/Ctrl.
     const toggle = e.pointerType !== "mouse" || e.shiftKey || e.metaKey || e.ctrlKey;
-    if (double && hit?.face) {
-      // Double-click/tap: the whole body. Undo the first click's toggle.
+    if (double && hit?.item.kind === "face" && hit.face && this.cb.faceDoubleClicked?.(hit.face, hit.point)) {
+      // Double-click/tap on a face: sketch on it (design doc §5.1). The
+      // first click may have toggled it off on touch; it stays selected.
+      this.selection = [hit.item];
+    } else if (double && hit?.face) {
+      // Double-click/tap elsewhere: the whole body. Undo the first click's toggle.
       this.selection = [{ kind: "body", name: hit.face.body }];
     } else {
       this.selection = clickSelect(this.selection, hit?.item ?? null, toggle);
@@ -809,6 +862,7 @@ export class Viewport {
   // Push/pull: drag a face along its normal; the release rewrites the text.
 
   private startDrag(e: PointerEvent, hit: Pick, face: FaceInfo): void {
+    const prev = this.selection;
     this.mode = "pushpull";
     this.selection = [hit.item];
     this.hovered = null;
@@ -822,6 +876,7 @@ export class Viewport {
       value: face.edit!.value_mm,
       startX: e.clientX,
       startY: e.clientY,
+      before: prev,
     };
     this.renderer.domElement.style.cursor = "grabbing";
     this.updateDrag(e);
@@ -851,12 +906,20 @@ export class Viewport {
     this.requestRender();
   }
 
-  private finishDrag(_e: PointerEvent): void {
+  private finishDrag(e: PointerEvent): void {
     const d = this.drag!;
     this.drag = null;
     this.mode = "none";
     this.renderer.domElement.style.cursor = "default";
     this.hideHud();
+    if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) {
+      // Not a drag but a click on a draggable face: select like any click,
+      // so double-clicks work there too.
+      this.selectMesh.position.set(0, 0, 0);
+      this.selection = d.before;
+      this.click(e);
+      return;
+    }
     const changed = Math.abs(d.value - d.face.edit!.value_mm) > 1e-9;
     // Keep the preview offset until the re-rendered mesh replaces it, so the
     // face does not snap back for a frame.
@@ -899,11 +962,15 @@ export class Viewport {
   private frame(t: number): void {
     this.rafPending = false;
     if (this.frameHook) this.frameHook(t);
-    if (!this.dirty && !this.frameHook) return;
+    // A camera animation draws every frame, including the one that ends it.
+    const tweening = this.rig.animating;
+    const animating = this.rig.step(performance.now());
+    if (!this.dirty && !this.frameHook && !tweening) return;
     this.dirty = false;
     // Keep the edge highlight about 3 px wide as the view zooms.
     if (this.tubeDistance && Math.abs(this.rig.distance / this.tubeDistance - 1) > 0.25) this.refreshOverlays();
-    this.renderer.render(this.scene, this.rig.camera);
+    if (this.glowObjects.some((o) => o.visible)) this.glowPipeline().render();
+    else this.renderer.render(this.scene, this.rig.camera);
     for (const f of this.frameHooks) f();
     if (this.lastFrame && t - this.lastFrame < 250) {
       this.frameTimes.push(t - this.lastFrame);
@@ -914,7 +981,30 @@ export class Viewport {
       }
     }
     this.lastFrame = t;
-    if (this.frameHook) this.requestRender();
+    if (this.frameHook || animating) this.requestRender();
+  }
+
+  /**
+   * The scene plus a soft outline glow around the selection overlays. Only
+   * used while something is selected; otherwise the plain render is cheaper.
+   */
+  private glowPipeline(): RenderPipeline {
+    const cam = this.rig.camera;
+    let p = this.glow.get(cam);
+    if (!p) {
+      const scenePass = pass(this.scene, cam, { samples: 4 });
+      const o = outline(this.scene, cam, {
+        selectedObjects: this.glowObjects,
+        edgeThickness: float(1.6),
+        edgeGlow: float(0.9),
+        downSampleRatio: 2,
+      });
+      const c = color(COLORS.selected);
+      const halo = o.visibleEdge.mul(c).mul(2.2).add(o.hiddenEdge.mul(c).mul(0.6));
+      p = new RenderPipeline(this.renderer, scenePass.add(halo));
+      this.glow.set(cam, p);
+    }
+    return p;
   }
 
   /** Render every frame for `ms`, calling `perFrame` first; resolves with frame intervals. */

@@ -13,6 +13,10 @@
 //   normal: out = extrude (a new body on the bed), in = cut, past the far side
 //   = `depth: through`. Candidates are previewed; the release commits the
 //   last one that evaluated.
+// - Sketch mode (design doc §5.1): double-clicking a flat face, or Sketch in
+//   its context bar, locks drawing to that face's plane and turns the camera
+//   to face it, animating into an orthographic view. Done, Esc, or turning
+//   the sketch into material leaves it and animates back to perspective.
 
 import {
   BufferGeometry,
@@ -49,6 +53,7 @@ import {
   type Solid,
 } from "./sketch-text";
 import { applyChanges } from "./edge-ops";
+import { faceExtent } from "./measure";
 import type { PointerTool, Viewport } from "./viewport";
 
 type ToolName = "select" | "rect" | "circle";
@@ -86,6 +91,9 @@ export class SketchTool implements PointerTool {
   private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
   private readonly handle: HTMLElement;
   private dragging = false;
+  /** Sketch mode: every shape goes on this plane, whatever is under the pointer. */
+  private locked: Target | null = null;
+  private readonly done: HTMLButtonElement;
 
   constructor(d: SketchToolDeps) {
     this.d = d;
@@ -102,6 +110,13 @@ export class SketchTool implements PointerTool {
       d.strip.append(b);
       this.buttons.set(name, b);
     }
+    this.done = document.createElement("button");
+    this.done.textContent = "✓";
+    this.done.title = "Done: leave the sketch (Esc)";
+    this.done.className = "done";
+    this.done.hidden = true;
+    this.done.addEventListener("click", () => this.exitSketch());
+    d.strip.append(this.done);
     this.handle = document.createElement("div");
     this.handle.className = "extrude-handle";
     this.handle.hidden = true;
@@ -121,6 +136,7 @@ export class SketchTool implements PointerTool {
       else if (e.key === "Escape") {
         this.setTool("select");
         this.active = null;
+        this.exitSketch();
         this.redraw();
       }
     });
@@ -130,6 +146,58 @@ export class SketchTool implements PointerTool {
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
     this.d.viewport.renderer.domElement.style.cursor = t === "select" ? "default" : "crosshair";
+  }
+
+  get sketching(): boolean {
+    return this.locked !== null;
+  }
+
+  /**
+   * Enter sketch mode on a flat face (design doc §5.1). False for a curved
+   * face; a flat face that can't be named yet says so and stays selected.
+   */
+  sketchOn(face: FaceInfo): boolean {
+    if (!face.plane) return false;
+    if (!face.sketch_on) {
+      this.d.status(`can't name ${face.name} in code yet: sketch on another face`, true);
+      return true;
+    }
+    const key = `face:${face.body}/${face.name}`;
+    const again = this.locked?.key === key;
+    this.locked = { key, frame: face.plane, face };
+    if (this.active?.key !== key) this.active = null;
+    if (this.tool === "select") this.setTool("rect");
+    this.done.hidden = false;
+    this.d.strip.classList.add("sketching");
+    this.d.viewport.setQuietSelection(true);
+    this.d.status(`sketching on ${face.name}: draw a shape, ✓ or Esc when done`);
+    if (!again) this.lookAt(face);
+    this.redraw();
+    return true;
+  }
+
+  /** Leave sketch mode; the camera animates back to perspective where it is. */
+  exitSketch(): void {
+    if (!this.locked) return;
+    this.locked = null;
+    this.done.hidden = true;
+    this.d.strip.classList.remove("sketching");
+    this.d.viewport.setQuietSelection(false);
+    this.setTool("select");
+    this.d.viewport.animateCamera({ ortho: false });
+  }
+
+  /** Face the plane head-on, orthographic, with the face filling about half the view. */
+  private lookAt(face: FaceInfo): void {
+    const v = this.d.viewport;
+    const f = face.plane!;
+    const mesh = v.mesh;
+    const ext = mesh ? faceExtent(mesh, face.id, f) : null;
+    const center = new Vector3(...(ext?.center ?? f.origin));
+    let distance: number | undefined;
+    if (ext) distance = v.rig.distanceShowing(Math.max(ext.h, ext.w / v.aspect, 1) / 2 / 0.55);
+    const pose = v.rig.facing(center, new Vector3(...f.n), new Vector3(...f.u), distance);
+    v.animateCamera({ ...pose, ortho: true });
   }
 
   /** After every real render: redraw the visible sketches and the handle. */
@@ -193,6 +261,7 @@ export class SketchTool implements PointerTool {
 
   /** A flat face under the pointer, or the bed if there is nothing; null for a curved face. */
   private targetAt(x: number, y: number): Target | null {
+    if (this.locked) return this.locked;
     const hit = this.d.viewport.faceAt(x, y);
     if (!hit) return { key: "bed", frame: BED, face: null };
     const f = hit.face;
@@ -498,6 +567,7 @@ export class SketchTool implements PointerTool {
         const plan = this.planFor(row, v);
         if (plan) {
           this.active = null;
+          this.exitSketch();
           this.d.apply(plan);
         }
       };

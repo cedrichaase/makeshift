@@ -110,11 +110,18 @@ build and learn); only layout and input mapping differ (§7, §8).
 
 | Level | How (mouse / Pencil) | How (finger) | Shown as | Editor |
 |---|---|---|---|---|
-| Face | click | tap | orange fill | feature statement highlighted |
-| Edge | click within the edge band | tap within the (wider) edge band | thick orange line | feature statement highlighted |
-| Body | double-click a face | double-tap a face | orange outline + tint | `body` header highlighted |
+| Face | click | tap | orange fill with a soft glowing outline; its size beside its edges | feature statement highlighted |
+| Edge | click within the edge band | tap within the (wider) edge band | thick glowing orange line; its length (⌀ for a circle) in the context bar | feature statement highlighted |
+| Body | **Body** in a face's context bar, or double-click/tap a curved face or an edge | same | orange outline + tint | `body` header highlighted |
 | Sketch entity | click (in a sketch) | tap | orange stroke | entity line highlighted |
 | Sketch region | click inside a closed region | tap | orange hatch | `sketch` header highlighted |
+
+**Changed 2026-10-11 (user):** one click selects and shows sizes; a
+double-click on a flat face starts a sketch on it (§5.1) instead of
+selecting the body. A selected face's context bar shows its extent in its
+own plane (`30 mm × 20 mm`, or `⌀` for a disc), **Sketch** and **Body**.
+The selection glows: an outline pass around the selection overlays, drawn
+only while something is selected.
 
 Vertices are not selectable in 3D. Nothing in the language references a
 vertex, and they would compete with edges for taps.
@@ -260,7 +267,7 @@ fillets on edge sets the expansions can't express.
 
 ### 4.3 Bodies
 
-Selecting a body (double-click/double-tap) shows a **gizmo**: three axis
+Selecting a body (**Body** in a face's context bar) shows a **gizmo**: three axis
 arrows plus a free drag on the bed plane for moving, and three **rotation
 rings** about x, y, z through the body's centre.
 
@@ -302,21 +309,30 @@ one tap.
 
 ### 5.1 Starting a sketch
 
-There is no separate "enter sketch mode" step:
+Two ways in:
 
+- **Double-click (double-tap) a flat face**, or select it and press
+  **Sketch** in its context bar. This enters sketch mode on that face: the
+  camera turns to face it head-on and switches to an **orthographic** view,
+  animated (about 0.4 s; the perspective narrows into the orthographic
+  view as a dolly zoom, so the scale at the face doesn't jump). The
+  Rectangle tool is picked, every shape goes on that plane whatever is
+  under the pointer, and the face's fill is toned down to an outline.
+  **Done** (✓ in the tool strip), Esc, or extruding/cutting the sketch
+  leaves sketch mode and animates back to perspective, keeping the view
+  direction. Orbiting during the animation stops it where it is.
 - Pick a shape tool (strip on the left: Line, Rectangle, Circle, Arc,
   Slot, and Select). Start drawing on a **planar face**, the **bed**, or a
   selected datum plane; the surface under the first point is the sketch
   plane.
-- Alternatively select a face and press **Sketch** in the context bar: the
-  face is outlined as the active plane and the tool strip opens.
 - With a Pencil, **touching down on a planar face with a shape tool active
   starts drawing immediately**; fingers keep navigating.
 
 While a sketch is active, the plane is outlined, faces behind it fade, and
-the grid lies on the plane. The camera does **not** rotate to face it
-(disorienting, and on iPad the user often draws at an angle); a "Look at"
-button in the context bar does that on request.
+the grid lies on the plane. Drawing straight onto a face with a shape tool
+does **not** rotate the camera (disorienting, and on iPad the user often
+draws at an angle); only the deliberate double-click / **Sketch** does
+(changed 2026-10-11).
 
 The sketch ends with **Done**, Esc, or by tapping empty space twice.
 
@@ -650,7 +666,8 @@ user changes a wall thickness without the keyboard, and it is the
 | Zoom | wheel (to cursor) | pinch | pinch | — |
 | Select | click | click | tap | tap |
 | Add to selection | Shift/Cmd-click | Shift-click | tap (additive) | tap (additive) |
-| Body select | double-click | double-click | double-tap | double-tap |
+| Sketch on a face | double-click | double-click | double-tap | double-tap |
+| Body select | **Body** chip | same | same | same |
 | Drag handle | drag | drag | drag (handles only) | drag |
 | Drag face directly | drag on selected face | same | **no** (orbits) | drag on selected face |
 | Draw | with a shape tool | same | with a shape tool, when no Pencil has been seen | with a shape tool |

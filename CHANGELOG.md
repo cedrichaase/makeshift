@@ -7,6 +7,20 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Sketch mode with an orthographic camera** (design doc §5.1):
+  double-clicking a flat face (or **Sketch** in its context bar) turns the
+  camera to face it and animates into an orthographic view (a dolly zoom,
+  so the face's scale doesn't jump). Shapes then go on that plane, with the
+  Rectangle tool picked. ✓, Esc, or extruding/cutting the sketch animates
+  back to perspective. `CameraRig` has both projections at a matched scale
+  and a tween that direct input interrupts.
+- **Selection glow and sizes** (design doc §3.1): the selection gets a soft
+  outline glow (three's `OutlineNode`, rendered only while something is
+  selected). A selected face shows its extent in its own plane beside its
+  edges and in a new context bar (`30 mm × 20 mm`, `⌀` for a disc) with
+  **Sketch** and **Body**. A selected edge shows its length (`⌀` for a full
+  circle) in the fillet/chamfer bar. Edge highlights sit just outside the
+  solid so they don't z-fight.
 - **Edge selection, Rust side** (design doc §3.3–§3.4, §4.2):
   - `Kernel::edge_polylines`: every B-rep edge as a polyline.
   - Render payload **v2**: edge line segments with per-segment edge ids,
@@ -162,6 +176,11 @@ yet, so changes are grouped by date until 0.1.0.
 - **Default font for `text`:** Inter, bundled (spec §15.7).
 
 ### Changed
+- Double-clicking a flat face starts a sketch on it instead of selecting
+  the body; select the body with **Body** in the face's context bar (a
+  double-click on a curved face or an edge still selects it). A click on a
+  draggable face that doesn't move now selects like any other click, so
+  double-clicks work there too.
 - **`examples/05_name_tag`:** `text_size` is 5 mm, down from 6 mm. With
   `size:` defined as the cap height, "MAKESHIFT" in Inter Bold at 6 mm is
   about 48 mm wide, which fails the example's own 44 mm assertion.
@@ -236,6 +255,11 @@ yet, so changes are grouped by date until 0.1.0.
   handling and Pencil event plumbing are in place.
 
 ### Changed
+- Double-clicking a flat face starts a sketch on it instead of selecting
+  the body; select the body with **Body** in the face's context bar (a
+  double-click on a curved face or an edge still selects it). A click on a
+  draggable face that doesn't move now selects like any other click, so
+  double-clicks work there too.
 - **`examples/06_knob`:** the bottom chamfer now covers the whole bottom
   outline (`edge(k.bottom, k.side + g.sides)`). OCCT can't chamfer only the
   arcs between the grooves.
@@ -286,6 +310,11 @@ yet, so changes are grouped by date until 0.1.0.
   (§6.1).
 
 ### Changed
+- Double-clicking a flat face starts a sketch on it instead of selecting
+  the body; select the body with **Body** in the face's context bar (a
+  double-click on a curved face or an edge still selects it). A click on a
+  draggable face that doesn't move now selects like any other click, so
+  double-clicks work there too.
 - **§10.2 fastener presets:**
   - countersunk head diameter: M2 4.4 → 4.7, M2.5 5.5 → 5.88
   - M2.5 insert hole: 3.5 → 4.0

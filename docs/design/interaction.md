@@ -740,6 +740,18 @@ Not designed here, but the concept keeps these cheap:
 
 Each step is usable on its own and keeps the corpus green.
 
+**Status (2026-10-11):**
+- **Done:** steps 1–4.
+- **Step 5:** finger rule, typed values in the context bar, and param-name
+  dragging are done. Typing during a drag is open.
+- **Step 6:** rectangle and circle, region display, and extrude/cut/through
+  drag are done. Snapping to geometry, line chains, arcs, slots, region
+  picking within a sketch, and Join | Cut | New body are open.
+- **Not started:** steps 7–10.
+- **Code to viewport (§3.5):** done.
+
+See `CHANGELOG.md`.
+
 1. **Edges in the payload.** The kernel sends B-rep edges (polyline + id +
    the two adjacent face references) instead of the frontend computing
    `EdgesGeometry` (also a perf fix, `ui-spike.md` §6). Edge picking with

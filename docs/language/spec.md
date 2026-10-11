@@ -525,8 +525,8 @@ body tray
 | `chamfer` | edges | `d:` | `.faces` |
 | `shell` | — | `thickness:` `open:` (faces to remove) | `.inner` |
 | `hole` | fastener or diameter | `at:` (point or list) `on:` (planar face) `depth:` (default `through`) `style:` `fit:` | `.walls` `.floors` |
-| `push` | face(s) | `by:` | — (direct edit, §13) |
-| `mirror` | — | `plane:` `keep:` (default `true`, union with the original) | — |
+| `push` | planar face(s) | `by:` | `.end` (the moved faces) |
+| `mirror` | — | `plane:` `keep:` (default `true`, union with the original) | — (earlier references cover both halves, §8) |
 | `join` / `subtract` / `intersect` | body | — | — |
 | `move` | — | `by:` (vec3) | — |
 | `rotate` | — | `by:` (vec3 of angles, applied x then y then z) or `axis:` `angle:` | — |
@@ -540,21 +540,35 @@ body tray
   Extruding a face directly (`extrude a.end by: 1.8`) is the text form of
   Shapr3D's "pull a face". The new material follows the face's outline, and
   the extrude direction is the face's outward normal.
+  *(2026-10-12)* A face profile works in `extrude` (also `symmetric:`, the
+  same prism moved back by half its height), `cut` (against the outward
+  normal, into the material; `.end` is the floor) and `revolve`, where
+  `axis: u` / `v` are the axes of the face's sketch frame (§6.2) through
+  its origin, and a sketch line is taken in its own sketch's frame.
 - **Directions:**
   - `extrude` goes along the sketch normal; a negative `by:` reverses it.
   - `cut` goes *against* the sketch normal, which for a sketch on a face
     means into the material.
   - On a datum plane (`xy`, `xz`, `yz`, `….offset(d)`), `cut … depth:
     through` cuts through everything in **both** directions. A blind cut
-    there still goes against the normal.
+    there still goes against the normal. *(2026-10-12)* With `draft:`, each
+    direction tapers from the plane, so the profile is the widest section.
 - **Draft:** positive `draft:` tapers inward as the extrusion grows;
   negative flares outward. `by:` stays the height along the normal, not
   the length of the slanted side. The sides are an offset of the outline,
-  so sharp convex corners round over as they flare.
+  so sharp convex corners round over as they flare. *(2026-10-12)* The same
+  holds for a negative `by:` and for `cut`, which tapers inward as it goes
+  deeper. A drafted `through` cut stops 1 mm past the body's bounding box
+  (an undrafted one overshoots further), so the far opening is the profile
+  shrunk over the body's depth.
 - **Anchors** for primitives: `bottom` means centred in x and y and
   resting on `at:`, which is what you want for parts on a print bed. Other
   anchors are `center` and the box's face and corner names
-  (`bottom_left_front` and so on).
+  (`bottom_left_front` and so on). *(2026-10-12)* A cylinder's anchor is a
+  point of its bounding box in its own frame: `bottom` / `top` along the
+  axis, `left` / `right` and `front` / `back` along u and v of a sketch
+  frame with the axis as its normal (§6.2). For the default axis `z` these
+  are world x and y, so `bottom_left_front` puts the box corner at `at:`.
 - **`hole` placement:** `at:` coordinates are 2D, in the frame of the
   `on:` face (§6.2). The hole is drilled along the face's inward normal.
 - **`hole` styles:**
@@ -571,6 +585,19 @@ body tray
   over the clearance hole. `depth:` defaults to `through`, except for
   `insert`, which defaults to the fastener's `insert_depth` (a blind
   pocket). A plain diameter subject (`hole 6.5mm`) is a plain hole.
+- *(2026-10-12)* **`style: nut`** adds a hex pocket over the clearance hole
+  at the far side: where the drill leaves the body, or at `depth:` if one
+  is given. It is `nut_af + fit` across flats (no hidden allowance) and
+  `nut_h` deep, and two of its flats are parallel to the `on:` face's u
+  axis. Its six flats are among `.walls`; the ledge the nut sits against
+  is in `.floors`.
+- *(2026-10-12)* **`push`** (decided, §15.3) sweeps each planar face along
+  its own outward normal, like `extrude <face>`: a positive `by:` joins the
+  prism, a negative one cuts it. The body's coplanar faces are merged then, so
+  the neighbouring faces grow or shrink rather than gaining a seam, and each
+  pushed face's references follow it to its moved position (`b.top` after
+  `push b.top by: 5` is the new top). Curved faces are `unsupported: push
+  on a non-planar face`.
 - `loft` and `sweep` come later (v0.2).
 
 ---
@@ -625,6 +652,12 @@ of its generated faces, `face.edges` are a face's boundary edges, and
 so `edge(blk.top, pockets.sides)` gives every pocket's entry edge.
 Edges have no history of their own; they are always derived from resolved
 faces.
+
+*(2026-10-12)* **Mirrored copies.** `mirror keep: true` maps every face (and
+edge) to itself *and* its mirror image, so a reference made before the
+mirror means a face set covering both halves afterwards (`b.top` is both
+tops). The normal check of the history guard does not apply across a
+mirror, whose images have reflected normals.
 
 ### 8.1 Resolution rules
 
@@ -737,6 +770,9 @@ export [base, lid] file: "set.3mf"                # several bodies, one plate
 ```
 
 - Formats come from the extension: `.3mf` (the default), `.stl`, `.step`.
+  *(2026-10-12)* `.step` is written from the B-rep (AP214, millimetres),
+  one product per body named after it. Its header has fixed values instead
+  of a time stamp or user, so the same model gives the same bytes.
 - `rotate:` / `move:` change only the exported orientation, not the model.
 - Exports are resting on z = 0 by default (`on_bed: true`).
 
@@ -897,8 +933,10 @@ Classes of error:
 1. ~~File extension~~ **Decided 2026-10-10:** `.shift`.
 2. ~~Label reordering by the formatter~~ **Decided 2026-10-10:** the
    formatter reorders labels into signature order (§12.5).
-3. **The `push` direct-modeling feature in v0:** which OCCT operation
-   implements it (`BRepOffsetAPI` local offset? `BRepFeat_MakeDPrism`?).
+3. ~~The `push` direct-modeling feature in v0~~ **Decided 2026-10-12:** a
+   prism along the face's outward normal, planar faces only; a positive
+   `by:` joins the swept outline, a negative one cuts it; several faces
+   are each pushed along their own normal (§7.1).
 4. **Printer compensation:** a global `fit` / `xy_compensation` setting,
    and where it lives (a file-level `settings` statement? a per-user printer
    profile?).

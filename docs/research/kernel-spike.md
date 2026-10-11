@@ -210,6 +210,19 @@ then edges.
     so the triangle count hardly changes from 0.1 to 0.02 mm. Expose both.
 11. The Homebrew dylibs have absolute install names, so no rpath tricks were
     needed. The build script adds one anyway, for relocated `OCCT_DIR`s.
+12. *(2026-10-12)* **`BRepPrimAPI_MakeRevol::Generated(edge)` is empty for a
+    segment perpendicular to the axis.** The swept surface becomes a plane
+    and the history entry is lost (a revolved rectangle's top and bottom,
+    a hole's cap and floor). The facade falls back to geometry: the
+    segment's midpoint, revolved by half the sweep, lies inside its face.
+13. *(2026-10-12)* **`LocOpe_DPrism`'s angle is relative to the face
+    normal**, not the direction of growth: with a negative height a positive
+    angle flares. The facade flips it so positive draft always tapers.
+14. *(2026-10-12)* **STEP output is not deterministic by default.** The
+    header has the time, and `STEPControl_Writer` appends a process-wide
+    counter to product names (`plate 3`). The facade sets fixed header
+    values and rewrites the `PRODUCT` names after the transfer. It also
+    replaces the transfer's messenger, which prints statistics to stdout.
 
 ## Export
 

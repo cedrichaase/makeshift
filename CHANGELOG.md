@@ -249,10 +249,6 @@ yet, so changes are grouped by date until 0.1.0.
 - **Sketch mode has no extrude/cut handle** (design doc §5.1): there a
   sketch is only drawn, moved and sized. Leave sketch mode (✓ or Esc) to
   extrude or cut it.
-- **A press on a sketch moves it, whatever the tool** (design doc §5.4):
-  with Rectangle or Circle picked, dragging a visible sketch moves it
-  instead of drawing a new shape on top of it, and a click selects it. A
-  shape can't be started inside a visible sketch any more.
 - Double-clicking a flat face starts a sketch on it instead of selecting
   the body; select the body with **Body** in the face's context bar (a
   double-click on a curved face or an edge still selects it). A click on a

@@ -429,9 +429,9 @@ Each label is an input (§6).
 
 With the Select tool, in an active sketch:
 - Dragging an entity moves it (rewrites `at:` / `from:` / `to:`).
-  **Changed 2026-10-11 (user):** for now a drag moves the whole sketch, and
-  does so whatever tool is picked: a press on a visible sketch never starts
-  a new shape. In sketch mode a sketch can't be extruded or cut (the handle
+  **Changed 2026-10-11 (user):** for now a drag moves the whole sketch
+  (only with Select: a shape tool still draws, even on a sketch). In sketch
+  mode a sketch can't be extruded or cut (the handle
   is hidden); leave sketch mode for that. A selected sketch's size can be
   typed (§6.1): w and h for a rectangle, ⌀ for a circle.
 - Dragging a corner, endpoint or circle rim resizes (rewrites `size:`,

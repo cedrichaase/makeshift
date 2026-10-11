@@ -114,11 +114,17 @@ interface Drag {
 
 type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
 
-/** A tool (e.g. a sketch shape) that owns a one-pointer gesture when `down` returns true. */
+/**
+ * A tool (e.g. a sketch shape) that owns a one-pointer gesture when `down`
+ * returns true. `"orbit"` hands the gesture to the orbit instead: once it
+ * moves past the click threshold, `orbitStarted` is called and the camera
+ * turns; a click does nothing.
+ */
 export interface PointerTool {
-  down(e: PointerEvent): boolean;
+  down(e: PointerEvent): boolean | "orbit";
   move(e: PointerEvent): void;
   up(e: PointerEvent, cancelled: boolean): void;
+  orbitStarted?(): void;
 }
 
 const COLORS = {
@@ -658,6 +664,8 @@ export class Viewport {
   readonly frameHooks: (() => void)[] = [];
   /** Gets first refusal on every one-pointer gesture (sketch tools). */
   tool: PointerTool | null = null;
+  /** The orbit came from the tool's `"orbit"` and hasn't passed the click threshold yet. */
+  private toolOrbit = false;
   /** Gets first refusal on clicks and taps; true = handled (e.g. a sketch region was picked). */
   beforeClick: ((e: PointerEvent) => boolean) | null = null;
   /** Extra scene content owned by tools (sketch outlines, fills). */
@@ -760,7 +768,13 @@ export class Viewport {
       return;
     }
     if (isMouse && e.button !== 0) return;
-    if (this.tool?.down(e)) {
+    const claim = this.tool?.down(e) ?? false;
+    if (claim === "orbit") {
+      this.mode = "orbit";
+      this.toolOrbit = true;
+      return;
+    }
+    if (claim) {
       this.mode = "tool";
       return;
     }
@@ -790,6 +804,11 @@ export class Viewport {
     const h = this.renderer.domElement.clientHeight;
     switch (this.mode) {
       case "orbit":
+        if (this.toolOrbit) {
+          if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) return;
+          this.toolOrbit = false;
+          this.tool?.orbitStarted?.();
+        }
         // Horizontal is inverted: dragging right turns the model right.
         this.rig.orbit(-dx, dy, h);
         break;
@@ -826,11 +845,14 @@ export class Viewport {
     } else if (this.drag?.pointerId === e.pointerId) {
       if (cancelled) this.cancelDrag();
       else void this.finishDrag(e);
+    } else if (this.toolOrbit) {
+      // The tool turned this press down and never moved: nothing happens.
     } else if ((this.mode === "orbit" || (this.mode === "pan" && this.downShift)) && this.downAt && !cancelled) {
       // A click or tap (not a drag) selects (design doc §3).
       if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.click(e);
     }
     // After a pinch, wait for all fingers to lift before starting a new gesture.
+    this.toolOrbit = false;
     if (this.pointers.size === 0) {
       this.mode = "none";
       this.pinch = null;

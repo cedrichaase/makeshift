@@ -112,5 +112,7 @@ Don't reopen these without the user:
 ## Git workflow
 
 Work on a branch, commit with descriptive messages, and push the branch to
-`origin` (`git@github.com:cedrichaase/makeshift.git`, private). The user
-merges into `main`; don't push to `main`.
+`origin` (`git@github.com:cedrichaase/makeshift.git`, private). Until the
+first release, when a deliverable is finished, merge the branch into `main`
+(`--no-ff`) and push `main` too, without asking. Once there is a release,
+the user merges into `main` again.

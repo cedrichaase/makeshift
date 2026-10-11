@@ -25,7 +25,8 @@ yet, so changes are grouped by date until 0.1.0.
   camera to face it and animates into an orthographic view (a dolly zoom,
   so the face's scale doesn't jump). Shapes then go on that plane, with the
   Rectangle tool picked. ✓, Esc, or extruding/cutting the sketch animates
-  back to perspective. `CameraRig` has both projections at a matched scale
+  back to perspective, and so does dragging anywhere off the face, which
+  then orbits as usual. `CameraRig` has both projections at a matched scale
   and a tween that direct input interrupts.
 - **Selection glow and sizes** (design doc §3.1): the selection gets a soft
   outline glow (three's `OutlineNode`, rendered only while something is

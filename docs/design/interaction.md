@@ -326,7 +326,10 @@ Two ways in:
   under the pointer, and the face's fill is toned down to an outline.
   **Done** (✓ in the tool strip), Esc, or extruding/cutting the sketch
   leaves sketch mode and animates back to perspective, keeping the view
-  direction. Orbiting during the animation stops it where it is.
+  direction. So does a drag that starts off the face (any pointer): past
+  the click threshold it leaves sketch mode and orbits as it would outside
+  it; a click off the face does nothing. Orbiting during the animation
+  stops it where it is.
 - Pick a shape tool (strip on the left: Line, Rectangle, Circle, Arc,
   Slot, and Select). Start drawing on a **planar face**, the **bed**, or a
   selected datum plane; the surface under the first point is the sketch

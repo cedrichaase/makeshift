@@ -16,7 +16,8 @@
 // - Sketch mode (design doc §5.1): double-clicking a flat face, or Sketch in
 //   its context bar, locks drawing to that face's plane and turns the camera
 //   to face it, animating into an orthographic view. Done, Esc, or turning
-//   the sketch into material leaves it and animates back to perspective.
+//   the sketch into material leaves it and animates back to perspective. A
+//   drag that starts off the face leaves it too, and orbits as usual.
 
 import {
   BufferGeometry,
@@ -209,7 +210,9 @@ export class SketchTool implements PointerTool {
   // -------------------------------------------------------------------------
   // Drawing (PointerTool)
 
-  down(e: PointerEvent): boolean {
+  down(e: PointerEvent): boolean | "orbit" {
+    // Sketch mode: a drag that starts off the face leaves it and orbits.
+    if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
     if (this.tool === "select") return false;
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
     const target = this.targetAt(e.clientX, e.clientY);
@@ -251,6 +254,15 @@ export class SketchTool implements PointerTool {
     const shape = this.shape(dr);
     if (!shape) return;
     this.commitShape(dr.target, shape);
+  }
+
+  orbitStarted(): void {
+    this.exitSketch();
+  }
+
+  private onLockedFace(x: number, y: number): boolean {
+    const f = this.d.viewport.faceAt(x, y)?.face;
+    return !!f && `face:${f.body}/${f.name}` === this.locked?.key;
   }
 
   private shape(dr = this.drawing): Shape | null {

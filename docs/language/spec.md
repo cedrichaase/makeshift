@@ -375,6 +375,32 @@ line of text with its anchor at `p`:
   removes the letters' strokes, so counters stay as islands.
 - `.bounds` is the box around the ink.
 
+**Offset** (decided 2026-10-12). `offset r by: d` is a new closed entity:
+the outline of `r` moved outward by `d`, or inward when `d` is negative.
+- The subject must be a closed entity (circle, rect, slot, polygon, closed
+  polyline, another offset); an open one is an error, and text is
+  `unsupported`. A list subject gives one offset per element.
+- Lines move along their normal; arcs and circles keep their centre.
+  **Joins are round:** where the moved outline would leave a gap (convex
+  corners going outward, concave corners going inward), it is closed by an
+  arc of radius |d| around the corner, so every point of the result is
+  exactly |d| from the subject. Where the moved pieces overlap (concave
+  corners going outward, convex corners going inward), they are cut back
+  to their intersection, so those corners stay sharp. This matches draft
+  (§7.1), where sharp convex corners also round over.
+- Pieces that vanish (a short edge, an arc smaller than an inward offset)
+  are dropped. An inward offset that leaves nothing is an error; one that
+  would split the outline into several, or make it touch itself, is
+  `unsupported`.
+- The subject is not consumed: both are in the profile unless one is
+  `construction`, so `offset r by: -2` inside `r` makes a 2 mm wall
+  (§6.4).
+
+**Rounded polylines** (decided 2026-10-12). `round: r` fillets every
+corner with radius `r`: every point of a closed polyline, the interior
+points of an open one. A segment too short for the fillets at both its
+ends is an error at `round:` that says the largest radius that fits.
+
 **Broadcasting.** When a placement label such as `at:` receives a list of
 points, the entity is created once per point, and the binding is a list:
 `holes = circle at: r.corners d: 3` creates four circles.
@@ -392,7 +418,16 @@ So circles inside a plate are holes, two overlapping rectangles make an L,
 and letter counters (the inside of "O") stay solid when text sits inside a
 rectangle. `s.only(a, b)` restricts a profile to some entities, and
 `s.region_near(p)` picks one region (the GUI uses this when the user clicks
-a region).
+a region). Both return a region, usable wherever a profile or a
+region-arithmetic operand is (decided 2026-10-12):
+- `s.only(a, b, …)` takes entities, region-arithmetic results or lists of
+  them, all from `s`, and classifies their loops by containment among
+  themselves only. Construction entities are an error. It consumes nothing.
+- `s.region_near(p)` returns one **material region** of the profile: a
+  group of overlapping material loops at one depth, minus the holes
+  directly inside them (islands in those holes are regions of their own).
+  It is the region containing `p`, or else the one whose boundary is
+  nearest to `p`; ties go to the region drawn first.
 
 **Region arithmetic.** When containment isn't enough (a D-shaped hole, a
 C-clip), combine entities explicitly. `a + b` is union, `a - b` is
@@ -430,7 +465,12 @@ sketch clip on: xz
   - `horizontal(l)`, `vertical(l)`
   - `parallel(a, b)`, `perpendicular(a, b)`, `tangent(a, b)`
   - `coincident(p, q)`, `on(p, curve)`, `equal(a, b)`, `concentric(a, b)`
-  - `midpoint(p, l)`, `symmetric(a, b, about: l)`
+  - `midpoint(p, l)`, `symmetric(a, b, about: l)`: `a` and `b` mirror
+    each other about the line `l`. They are two points, or two lines, whose
+    start points and end points are mirrored pairwise (decided
+    2026-10-12).
+  - Arguments may be labelled with their names as written here
+    (`parallel(a: l1, b: l2)`); positional ones come first.
   - `distance(p, q) == 10`, `angle(a, b) == 30deg`. `angle` is the
     unsigned angle between the undirected lines, in [0°, 90°]. Hints
     decide which of the mirror-image solutions is chosen.

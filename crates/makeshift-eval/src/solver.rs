@@ -35,18 +35,20 @@ pub(crate) fn has_constraints(b: &ast::Block) -> bool {
         .any(|n| n.kind() == SyntaxKind::CONSTRAIN_STMT)
 }
 
-const PREDICATES: &[&str] = &[
-    "horizontal",
-    "vertical",
-    "parallel",
-    "perpendicular",
-    "tangent",
-    "coincident",
-    "on",
-    "equal",
-    "concentric",
-    "midpoint",
-    "symmetric",
+/// Constraint predicates (§6.5) and their parameter names, which also
+/// serve as labels (`symmetric(a, b, about: l)`).
+const PREDICATES: &[(&str, &[&str])] = &[
+    ("horizontal", &["l"]),
+    ("vertical", &["l"]),
+    ("parallel", &["a", "b"]),
+    ("perpendicular", &["a", "b"]),
+    ("tangent", &["a", "b"]),
+    ("coincident", &["p", "q"]),
+    ("on", &["p", "curve"]),
+    ("equal", &["a", "b"]),
+    ("concentric", &["a", "b"]),
+    ("midpoint", &["p", "l"]),
+    ("symmetric", &["a", "b", "about"]),
 ];
 
 #[allow(clippy::needless_range_loop)]
@@ -143,6 +145,29 @@ impl Evaluator<'_> {
         }
     }
 
+    /// The point pairs `symmetric(a, b, about: l)` mirrors: two points, or
+    /// the start points and the end points of two lines.
+    fn symmetric_pairs(
+        &self,
+        a: &(Value, TextRange),
+        b: &(Value, TextRange),
+    ) -> EResult<Vec<(Vec2, Vec2)>> {
+        let is_line =
+            |v: &Value| matches!(v, Value::Entity(e) if matches!(e.props, Props::Line { .. }));
+        match (is_line(&a.0), is_line(&b.0)) {
+            (true, true) => {
+                let (a0, a1) = self.line_of_value(&a.0, a.1)?;
+                let (b0, b1) = self.line_of_value(&b.0, b.1)?;
+                Ok(vec![(a0, b0), (a1, b1)])
+            }
+            (false, false) => Ok(vec![(
+                self.to_point2(&a.0, a.1, None)?,
+                self.to_point2(&b.0, b.1, None)?,
+            )]),
+            _ => err("`symmetric` takes two points or two lines", a.1.cover(b.1)),
+        }
+    }
+
     fn residual(&mut self, v: f64, src: TextRange) {
         if let Some(s) = self.solve.as_mut() {
             s.residuals.push(v);
@@ -170,30 +195,80 @@ impl Evaluator<'_> {
                     Some(Expr::NameRef(n)) => n.ident().map(|t| t.text().to_string()),
                     _ => None,
                 };
-                let Some(name) = name.filter(|n| PREDICATES.contains(&n.as_str())) else {
+                let Some((name, params)) =
+                    name.and_then(|n| PREDICATES.iter().find(|(p, _)| *p == n).copied())
+                else {
                     return err(
                         format!(
                             "`constrain` takes `a == b` or a predicate ({})",
-                            PREDICATES.join(", ")
+                            PREDICATES
+                                .iter()
+                                .map(|(p, _)| *p)
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ),
                         erange(&e),
                     );
                 };
-                let mut args = Vec::new();
+                // positional arguments fill the parameters in order; labelled
+                // ones go by name, in any order after them
+                let mut slots: Vec<Option<(Value, TextRange)>> = vec![None; params.len()];
+                let mut next = 0;
                 if let Some(al) = call.arg_list() {
                     for a in al.args() {
                         match a {
-                            ast::Arg::Positional(x) => args.push((self.expr(&x)?, erange(&x))),
+                            ast::Arg::Positional(x) => {
+                                let r = erange(&x);
+                                if next >= params.len() {
+                                    return err(
+                                        format!(
+                                            "`{name}` takes {} argument(s): {}",
+                                            params.len(),
+                                            params.join(", ")
+                                        ),
+                                        r,
+                                    );
+                                }
+                                slots[next] = Some((self.expr(&x)?, r));
+                                next += 1;
+                            }
                             ast::Arg::Labelled(l) => {
-                                return err(
-                                    "unsupported: labelled arguments in constraint predicates",
-                                    l.syntax().text_range(),
-                                );
+                                let r = l.syntax().text_range();
+                                let label =
+                                    l.name().map(|t| t.text().to_string()).unwrap_or_default();
+                                let Some(i) = params.iter().position(|p| *p == label) else {
+                                    let mut d = Diagnostic::error(
+                                        format!("`{name}` has no argument `{label}:`"),
+                                        r,
+                                    );
+                                    d = d.with_help(format!(
+                                        "its arguments are {}",
+                                        params.join(", ")
+                                    ));
+                                    return Err(Box::new(d));
+                                };
+                                if slots[i].is_some() {
+                                    return err(format!("`{label}` is given twice"), r);
+                                }
+                                let Some(v) = l.value() else { return Ok(()) };
+                                slots[i] = Some((self.expr(&v)?, erange(&v)));
                             }
                         }
                     }
                 }
-                self.predicate(&name, &args, range)
+                let mut args = Vec::new();
+                for (i, s) in slots.into_iter().enumerate() {
+                    match s {
+                        Some(a) => args.push(a),
+                        None => {
+                            return err(
+                                format!("`{name}` needs `{}` ({})", params[i], params.join(", ")),
+                                range,
+                            );
+                        }
+                    }
+                }
+                self.predicate(name, &args, range)
             }
             _ => err(
                 "`constrain` takes `a == b` or a predicate such as `horizontal(l)`",
@@ -238,25 +313,24 @@ impl Evaluator<'_> {
         args: &[(Value, TextRange)],
         range: TextRange,
     ) -> EResult<()> {
-        let n = match name {
-            "horizontal" | "vertical" => 1,
-            "symmetric" => {
-                return err(
-                    "unsupported: `symmetric(...)` constraints are not implemented yet",
-                    range,
-                );
-            }
-            _ => 2,
-        };
-        if args.len() != n {
-            return err(format!("`{name}` takes {n} argument(s)"), range);
-        }
         let dir = |(a, b): (Vec2, Vec2)| {
             let d = [b[0] - a[0], b[1] - a[1]];
             let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
             [d[0] / l, d[1] / l]
         };
         match name {
+            "symmetric" => {
+                // a and b mirror each other about the line `about` (§6.5):
+                // their midpoint is on it, and a→b is perpendicular to it
+                let axis = self.line_of_value(&args[2].0, args[2].1)?;
+                let u = dir(axis);
+                for (p, q) in self.symmetric_pairs(&args[0], &args[1])? {
+                    let mid = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
+                    let o = axis.0;
+                    self.residual(u[0] * (mid[1] - o[1]) - u[1] * (mid[0] - o[0]), range);
+                    self.residual((q[0] - p[0]) * u[0] + (q[1] - p[1]) * u[1], range);
+                }
+            }
             "horizontal" | "vertical" => {
                 let (a, b) = self.line_of_value(&args[0].0, args[0].1)?;
                 let k = usize::from(name == "horizontal");

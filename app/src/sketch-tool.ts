@@ -22,7 +22,7 @@
 //   moves the whole sketch on its plane, rewriting its point literals on
 //   release. Its centre snaps to the grid, and to the centre of the face
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
-//   the same plane, or to one of a rectangle's centre lines. Dashed guides
+//   the same plane, or to one of a rectangle's centre lines. Dotted guides
 //   show what it is centred on. Alt turns all snapping off.
 
 import {
@@ -575,47 +575,77 @@ export class SketchTool implements PointerTool {
     return new Vector3(...f.u).multiplyScalar(d[0]).addScaledVector(new Vector3(...f.v), d[1]);
   }
 
-  /** Dashed snap guides (design doc §5.3): a circle's centre and radius, a rectangle's centre line. */
+  /**
+   * Dotted snap guides (design doc §5.3): a circle's centre (a ring around
+   * a dot) and a radius, a rectangle's centre line with a mark on each
+   * edge. Sized in screen pixels; rebuilt on every move.
+   */
   private showGuides(f: PlaneFrame, guides: Guide[]): void {
     const g = this.d.viewport.overlays;
     for (const o of [...g.children].filter((o) => o.userData.guide)) {
       g.remove(o);
-      (o as LineSegments).geometry.dispose();
+      (o as Mesh).geometry.dispose();
     }
     if (!guides.length) return this.d.viewport.requestRender();
     const px = this.d.viewport.mmPerPx();
+    const world = (p: P2) => new Vector3(...f.origin).add(this.planeVector(f, p)).addScaledVector(new Vector3(...f.n), 0.1);
     const segs: number[] = [];
-    const put = (a: P2, b: P2) => {
-      for (const p of [a, b]) {
-        const w = new Vector3(...f.origin).add(this.planeVector(f, p)).addScaledVector(new Vector3(...f.n), 0.1);
-        segs.push(w.x, w.y, w.z);
+    const line = (a: P2, b: P2) => {
+      for (const w of [world(a), world(b)]) segs.push(w.x, w.y, w.z);
+    };
+    const tris: number[] = [];
+    const dot = (c: P2, r: number) => {
+      const n = 12;
+      for (let i = 0; i < n; i++) {
+        const t0 = (i / n) * 2 * Math.PI;
+        const t1 = ((i + 1) / n) * 2 * Math.PI;
+        for (const p of [c, [c[0] + r * Math.cos(t0), c[1] + r * Math.sin(t0)], [c[0] + r * Math.cos(t1), c[1] + r * Math.sin(t1)]] as P2[]) {
+          const w = world(p);
+          tris.push(w.x, w.y, w.z);
+        }
       }
     };
-    const dashed = (a: P2, b: P2) => {
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      for (let t = 0; t < len; t += 7 * px) put(lerp(a, b, t / len), lerp(a, b, Math.min(len, t + 4 * px) / len));
+    /** Evenly spaced dots about 6 px apart, one on each end. */
+    const dotted = (a: P2, b: P2) => {
+      const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / (6 * px)));
+      for (let i = 0; i <= n; i++) dot(lerp(a, b, i / n), 1.25 * px);
     };
     const tick = 6 * px;
     for (const gd of guides) {
       if (gd.kind === "radius") {
         const [cx, cy] = gd.c;
-        put([cx - tick, cy], [cx + tick, cy]);
-        put([cx, cy - tick], [cx, cy + tick]);
-        dashed(gd.c, [cx + gd.r * Math.SQRT1_2, cy + gd.r * Math.SQRT1_2]);
+        const rim: P2 = [cx + gd.r * Math.SQRT1_2, cy + gd.r * Math.SQRT1_2];
+        dotted(gd.c, rim);
+        dot(gd.c, 2.5 * px);
+        dot(rim, 2.5 * px);
+        for (let i = 0; i < 32; i++) {
+          const t0 = (i / 32) * 2 * Math.PI;
+          const t1 = ((i + 1) / 32) * 2 * Math.PI;
+          line([cx + tick * Math.cos(t0), cy + tick * Math.sin(t0)], [cx + tick * Math.cos(t1), cy + tick * Math.sin(t1)]);
+        }
       } else {
-        dashed(gd.a, gd.b);
-        // a short mark along each edge at its midpoint
+        dotted(gd.a, gd.b);
+        // a short mark along each edge at its midpoint, and a bigger dot on it
         const len = Math.hypot(gd.b[0] - gd.a[0], gd.b[1] - gd.a[1]) || 1;
         const along: P2 = [(-(gd.b[1] - gd.a[1]) / len) * tick, ((gd.b[0] - gd.a[0]) / len) * tick];
-        for (const m of [gd.a, gd.b]) put([m[0] - along[0], m[1] - along[1]], [m[0] + along[0], m[1] + along[1]]);
+        for (const m of [gd.a, gd.b]) {
+          line([m[0] - along[0], m[1] - along[1]], [m[0] + along[0], m[1] + along[1]]);
+          dot(m, 2.5 * px);
+        }
       }
     }
+    const style = { color: 0xffd27f, depthTest: false, transparent: true };
+    const dg = new BufferGeometry();
+    dg.setAttribute("position", new Float32BufferAttribute(tris, 3));
+    const dots = new Mesh(dg, new MeshBasicMaterial({ ...style, side: DoubleSide }));
     const lg = new BufferGeometry();
     lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
-    const l = new LineSegments(lg, new LineBasicMaterial({ color: 0xffd27f, depthTest: false, transparent: true }));
-    l.renderOrder = 10;
-    l.userData.guide = true;
-    g.add(l);
+    const marks = new LineSegments(lg, new LineBasicMaterial(style));
+    for (const o of [dots, marks]) {
+      o.renderOrder = 10;
+      o.userData.guide = true;
+      g.add(o);
+    }
     this.d.viewport.requestRender();
   }
 

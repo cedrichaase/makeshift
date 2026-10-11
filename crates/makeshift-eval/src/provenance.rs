@@ -116,6 +116,12 @@ fn reference(b: &Body, step: usize, key: &str, entities: &HashMap<u32, String>) 
         .name
         .clone()
         .unwrap_or_else(|| format!("{}@{}", m.op, m.line));
+    generator_text(&feature, key, entities)
+}
+
+/// The reference to the faces feature `feature` generated as `key`:
+/// `plate.end`, `plate.side(r.left)`. Unnamed entities print as `#id`.
+pub(crate) fn generator_text(feature: &str, key: &str, entities: &HashMap<u32, String>) -> String {
     // sketch edge tags are `{entity id}.{part}` (sketch.rs)
     if let Some((id, part)) = key.split_once('.')
         && let Ok(id) = id.parse::<u32>()

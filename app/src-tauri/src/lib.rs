@@ -3,6 +3,11 @@
 //! Commands:
 //! - `render(source)` → binary mesh payload (see `mesh.rs`): the source
 //!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`).
+//! - `select_reference(source, body, edges, expand, face)` → `RefResult`:
+//!   the most stable reference text for viewport-selected edges (global
+//!   edge ids of a render of exactly `source`), optionally widened by an
+//!   expansion (`"loop"`, `"parallel"`), verified by re-evaluation
+//!   (`model.rs`, `makeshift_eval::refwriter`).
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `open_file`, `save_file`, `forget_file`: File → Open… / Save / Save
@@ -85,6 +90,52 @@ fn failed_bytes(msg: &str) -> Vec<u8> {
     mesh::Mesh::default().encode(&meta)
 }
 
+/// The reference for edges selected in the viewport (design doc §3.4).
+/// Waits for its turn behind [`EVAL`] like a render, on a worker thread.
+#[tauri::command]
+async fn select_reference(
+    source: String,
+    body: String,
+    edges: Vec<u32>,
+    expand: Option<String>,
+    face: Option<u32>,
+) -> mesh::RefResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        select_reference_now(&source, &body, &edges, expand.as_deref(), face)
+    })
+    .await
+    .unwrap_or_else(|e| mesh::RefResult {
+        message: Some(format!("reference worker failed: {e}")),
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+fn select_reference_now(
+    source: &str,
+    body: &str,
+    edges: &[u32],
+    expand: Option<&str>,
+    face: Option<u32>,
+) -> mesh::RefResult {
+    model::select_reference(source, body, edges, expand, face)
+}
+
+#[cfg(target_os = "ios")]
+fn select_reference_now(
+    _source: &str,
+    _body: &str,
+    _edges: &[u32],
+    _expand: Option<&str>,
+    _face: Option<u32>,
+) -> mesh::RefResult {
+    mesh::RefResult {
+        message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
+        ..Default::default()
+    }
+}
+
 /// A synthetic mesh of about `triangles` triangles (benchmark).
 #[tauri::command]
 async fn bench_mesh(triangles: usize) -> Response {
@@ -101,6 +152,8 @@ async fn bench_mesh_json(triangles: usize) -> mesh::MeshJson {
         normals: mesh.normals,
         indices: mesh.indices,
         face_ids: mesh.face_ids,
+        edge_points: mesh.edge_points,
+        edge_ids: mesh.edge_ids,
         meta,
     }
 }
@@ -157,6 +210,7 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             render,
+            select_reference,
             files::open_file,
             files::save_file,
             files::forget_file,

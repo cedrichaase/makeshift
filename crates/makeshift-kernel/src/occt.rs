@@ -621,6 +621,22 @@ impl Kernel for OcctKernel {
         ffi::face_edges(self.get(s, "face_edges")?, face).map_err(err("face_edges"))
     }
 
+    fn edge_polylines(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Vec<Vec<Vec3>>> {
+        let mut out = ffi::EdgePolylines::default();
+        ffi::edge_polylines(self.get(s, "edge_polylines")?, linear, angular, &mut out)
+            .map_err(err("edge_polylines"))?;
+        Ok(out
+            .offsets
+            .windows(2)
+            .map(|w| {
+                out.points[3 * w[0] as usize..3 * w[1] as usize]
+                    .as_chunks::<3>()
+                    .0
+                    .to_vec()
+            })
+            .collect())
+    }
+
     fn solid_count(&self, s: ShapeId) -> KResult<u32> {
         Ok(ffi::solid_count(self.get(s, "solid_count")?))
     }

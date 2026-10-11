@@ -194,10 +194,43 @@ pub struct Options {
     pub overrides: Vec<(String, String)>,
 }
 
+/// Expressions to evaluate in a body's final scope, as if they were written
+/// as the body's last statements (the GUI's reference writer verifies its
+/// candidates with this, design doc §3.4). See [`crate::evaluate_probe`].
+#[derive(Clone, Debug, Default)]
+pub struct Probe {
+    /// The body whose final scope the expressions see.
+    pub body: String,
+    /// Extra feature bindings, `(timeline step, name)`, visible to the
+    /// probe only: a lazy binding (spec §13) without editing the source.
+    pub bindings: Vec<(usize, String)>,
+    /// Expression texts, e.g. `edge(b.top, b.front)`.
+    pub exprs: Vec<String>,
+}
+
+/// What one probe expression resolved to, in the body's final shape.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProbeValue {
+    Faces(Vec<u32>),
+    Edges(Vec<u32>),
+    /// Something else: its type name.
+    Other(String),
+}
+
+/// A probe expression's value, or the message of the error it raised.
+pub type ProbeResult = Result<ProbeValue, String>;
+
 pub(crate) struct Evaluator<'a> {
     pub k: &'a mut dyn Kernel,
     pub src: Rc<str>,
     pub lines: LineIndex,
+    pub probe: Option<Probe>,
+    pub probe_results: Vec<ProbeResult>,
+    /// Every face or edge set an expression of the source evaluated to,
+    /// with the expression's range (for code → viewport highlighting).
+    pub refs: Vec<(TextRange, Value)>,
+    /// `refs` is only recorded while `src` is the program text.
+    pub record_refs: bool,
     pub scopes: Vec<Scope>,
     pub defs: HashMap<String, ast::Def>,
     pub bodies: Vec<BodyState>,
@@ -345,6 +378,10 @@ impl<'a> Evaluator<'a> {
             k,
             src: Rc::from(src),
             lines: LineIndex::new(src),
+            probe: None,
+            probe_results: Vec::new(),
+            refs: Vec::new(),
+            record_refs: true,
             scopes: vec![Scope::default()],
             defs: HashMap::new(),
             bodies: Vec::new(),
@@ -684,14 +721,10 @@ impl<'a> Evaluator<'a> {
         let Some(e) = b.value() else {
             return Err(bad("not a valid value".into()));
         };
-        // evaluate against a temporary copy of the source
         // spans inside `e` point into `wrapped`, so evaluate against it
-        let saved_src = std::mem::replace(&mut self.src, Rc::from(wrapped.as_str()));
-        let saved_lines = std::mem::replace(&mut self.lines, LineIndex::new(&wrapped));
-        let r = self.expr(&e);
-        self.src = saved_src;
-        self.lines = saved_lines;
-        let v = r.map_err(|d| bad(d.message.clone()))?;
+        let v = self
+            .expr_in(&wrapped, &e)
+            .map_err(|d| bad(d.message.clone()))?;
         // dimension check against the default
         match (default, &v) {
             (Value::Num(a), Value::Num(b)) if a.dim != b.dim => {
@@ -900,6 +933,9 @@ impl<'a> Evaluator<'a> {
         self.ctx.push(Ctx::Body(idx));
         self.push_scope(false);
         let r = b.block().map(|bl| self.block(&bl)).unwrap_or(Ok(()));
+        if r.is_ok() && self.probe.as_ref().is_some_and(|p| p.body == name.text()) {
+            self.run_probe(idx);
+        }
         self.pop_scope();
         self.ctx.pop();
         r?;
@@ -921,6 +957,107 @@ impl<'a> Evaluator<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The recorded reference expressions, mapped to their bodies' final
+    /// shapes and merged per (range, body).
+    pub fn final_refs(&self) -> Vec<crate::RefUse> {
+        use std::collections::{BTreeMap, BTreeSet};
+        type Sets = (BTreeSet<u32>, BTreeSet<u32>);
+        let mut acc: BTreeMap<(u32, u32, usize), Sets> = BTreeMap::new();
+        for (range, v) in &self.refs {
+            let (body, faces, edges) = match v {
+                Value::Faces(fs) => match self.faces_now(fs, *range) {
+                    Ok(f) => (f.body, f.faces, vec![]),
+                    Err(_) => continue,
+                },
+                Value::Edges(es) => match self.edges_now(es, *range) {
+                    Ok(e) => (e.body, vec![], e.edges),
+                    Err(_) => continue,
+                },
+                _ => continue,
+            };
+            let e = acc
+                .entry((range.start().into(), range.end().into(), body))
+                .or_default();
+            e.0.extend(faces);
+            e.1.extend(edges);
+        }
+        acc.into_iter()
+            .map(|((a, b, body), (faces, edges))| crate::RefUse {
+                range: TextRange::new(a.into(), b.into()),
+                body,
+                faces: faces.into_iter().collect(),
+                edges: edges.into_iter().collect(),
+            })
+            .collect()
+    }
+
+    /// Evaluates the probe's expressions in body `idx`'s final scope. Each
+    /// one succeeds or fails on its own; their warnings are dropped.
+    fn run_probe(&mut self, idx: usize) {
+        let Some(probe) = self.probe.take() else {
+            return;
+        };
+        let warned = self.warnings.borrow().len();
+        self.push_scope(false);
+        for (step, name) in &probe.bindings {
+            let Some(m) = self.bodies[idx].meta.get(*step) else {
+                continue;
+            };
+            let v = Value::Feature(Rc::new(crate::value::FeatureRef {
+                body: idx,
+                step: *step,
+                op: m.op,
+                name: name.clone(),
+            }));
+            self.scopes.last_mut().expect("scope").names.push((
+                name.clone(),
+                Slot {
+                    value: v,
+                    range: TextRange::empty(0.into()),
+                    sketch: None,
+                    ambiguous: Vec::new(),
+                },
+            ));
+        }
+        for text in &probe.exprs {
+            let r = self.probe_expr(idx, text);
+            self.probe_results.push(r);
+        }
+        self.pop_scope();
+        self.warnings.borrow_mut().truncate(warned);
+    }
+
+    fn probe_expr(&mut self, idx: usize, text: &str) -> ProbeResult {
+        let wrapped = format!("__probe = {text}\n");
+        let parse = makeshift_syntax::parse(&wrapped);
+        let e = match parse.tree().stmts().next() {
+            Some(Stmt::Binding(b)) if parse.errors().is_empty() => b.value(),
+            _ => None,
+        };
+        let Some(e) = e else {
+            return Err(format!("`{text}` is not an expression"));
+        };
+        let at = TextRange::empty(0.into());
+        let other_body = || Err("the reference belongs to another body".to_string());
+        match self.expr_in(&wrapped, &e).map_err(|d| d.message)? {
+            Value::Faces(fs) => {
+                let fs = self.faces_now(&fs, at).map_err(|d| d.message)?;
+                if fs.body != idx {
+                    return other_body();
+                }
+                Ok(ProbeValue::Faces(fs.faces))
+            }
+            Value::Edges(es) => {
+                let es = self.edges_now(&es, at).map_err(|d| d.message)?;
+                if es.body != idx {
+                    return other_body();
+                }
+                Ok(ProbeValue::Edges(es.edges))
+            }
+            v => Ok(ProbeValue::Other(v.type_name())),
+        }
     }
 
     fn export_stmt(&mut self, x: &ast::Export, range: TextRange) -> EResult<()> {
@@ -1281,6 +1418,14 @@ impl<'a> Evaluator<'a> {
     // -------------------------------------------------------- expressions --
 
     pub fn expr(&mut self, e: &Expr) -> EResult<Value> {
+        let v = self.expr_value(e)?;
+        if self.record_refs && matches!(v, Value::Faces(_) | Value::Edges(_)) {
+            self.refs.push((erange(e), v.clone()));
+        }
+        Ok(v)
+    }
+
+    fn expr_value(&mut self, e: &Expr) -> EResult<Value> {
         let range = erange(e);
         match e {
             Expr::Literal(l) => self.literal(l, range),
@@ -1452,13 +1597,20 @@ impl<'a> Evaluator<'a> {
         let Some(e) = e else {
             return err(format!("invalid interpolation `{{{src}}}`"), range);
         };
-        // spans inside `e` point into `wrapped`, so evaluate against it
-        let saved_src = std::mem::replace(&mut self.src, Rc::from(wrapped.as_str()));
-        let saved_lines = std::mem::replace(&mut self.lines, LineIndex::new(&wrapped));
-        let r = self.expr(&e);
+        self.expr_in(&wrapped, &e)
+            .map_err(|d| Box::new(Diagnostic::error(d.message, range)))
+    }
+
+    /// Evaluates `e`, whose spans point into `text` rather than the program.
+    pub(crate) fn expr_in(&mut self, text: &str, e: &Expr) -> EResult<Value> {
+        let saved_src = std::mem::replace(&mut self.src, Rc::from(text));
+        let saved_lines = std::mem::replace(&mut self.lines, LineIndex::new(text));
+        let saved_rec = std::mem::replace(&mut self.record_refs, false);
+        let r = self.expr(e);
         self.src = saved_src;
         self.lines = saved_lines;
-        r.map_err(|d| Box::new(Diagnostic::error(d.message, range)))
+        self.record_refs = saved_rec;
+        r
     }
 
     pub fn name(&mut self, n: &str, range: TextRange) -> EResult<Value> {

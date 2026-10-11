@@ -361,6 +361,11 @@ pub trait Kernel {
     fn faces(&self, s: ShapeId) -> KResult<Vec<FaceInfo>>;
     fn edges(&self, s: ShapeId) -> KResult<Vec<EdgeInfo>>;
     fn face_edges(&self, s: ShapeId, face: FaceIdx) -> KResult<Vec<EdgeIdx>>;
+    /// Each edge as a polyline in model space, indexed like [`Kernel::edges`]:
+    /// a straight edge gives its two end points, a curve is sampled with the
+    /// given linear (mm) and angular (radians) deflection. Degenerated edges
+    /// give an empty polyline. Deterministic (single-threaded).
+    fn edge_polylines(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Vec<Vec<Vec3>>>;
     fn solid_count(&self, s: ShapeId) -> KResult<u32>;
     fn volume(&self, s: ShapeId) -> KResult<f64>;
     fn is_valid(&self, s: ShapeId) -> KResult<bool>;

@@ -17,6 +17,11 @@ use crate::value::{Bounds, Dim, EdgeSet, FaceSet, FeatureRef, Num, Value};
 
 type CallArgs = Vec<(Option<String>, Value, TextRange)>;
 
+/// Edge sampling for `edge_near` distances: fine enough that a point
+/// written to 0.01 mm on an edge is closest to that edge.
+pub(crate) const PICK_LINEAR_MM: f64 = 0.001;
+pub(crate) const PICK_ANGULAR_RAD: f64 = 0.02;
+
 /// Normal tolerance for `.where(normal:)` (spec §15.10: 0.01 rad).
 const NORMAL_TOL: f64 = 0.01;
 
@@ -618,6 +623,16 @@ impl Evaluator<'_> {
                 let es = self.edges_now(es, recv_range)?;
                 self.edge_selector(es, name, &args, name_range, range)
             }
+            (Value::Body(b), "edge_near") => {
+                let b = *b;
+                let (p, r) = need(0, "p")?;
+                let p = self.to_vec3(&p, r)?;
+                self.edge_near(b, p, range)
+            }
+            (Value::Body(_), "face_near") => err(
+                "unsupported: `face_near` (use a generator name or a selector, spec §8)",
+                name_range,
+            ),
             (
                 Value::Feature(_) | Value::Body(_),
                 "where" | "parallel" | "max" | "min" | "near" | "except",
@@ -634,6 +649,46 @@ impl Evaluator<'_> {
                 name_range,
             ),
         }
+    }
+
+    /// `body.edge_near(p)` (spec §8, a pick): the edge of the body's
+    /// current shape closest to `p`, measured to the edge's curve. Ties go
+    /// to the lowest edge index. Flagged as fragile.
+    fn edge_near(&mut self, b: usize, p: Vec3, range: TextRange) -> EResult<Value> {
+        let Some(at) = self.bodies[b].last_step() else {
+            return err(
+                format!("body `{}` has no material yet", self.bodies[b].name),
+                range,
+            );
+        };
+        let shape = self.step_shape(b, at);
+        let kerr = |e: makeshift_kernel::KernelError| Box::new(Diagnostic::error(e.message, range));
+        let polys = self
+            .k
+            .edge_polylines(shape, PICK_LINEAR_MM, PICK_ANGULAR_RAD)
+            .map_err(kerr)?;
+        let best = polys
+            .iter()
+            .enumerate()
+            .filter(|(_, pl)| !pl.is_empty())
+            .map(|(i, pl)| (geom::polyline_distance(pl, p), i as u32))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let Some((_, e)) = best else {
+            return err(
+                format!("body `{}` has no edges", self.bodies[b].name),
+                range,
+            );
+        };
+        self.warn(
+            Diagnostic::warning("picking an edge by position is fragile", range)
+                .with_help("prefer `edge(a, b)` with generator names, or a selector (spec §8)"),
+        );
+        Ok(Value::Edges(Rc::new(EdgeSet {
+            body: b,
+            step: at,
+            edges: vec![e],
+            desc: self.text(range).into(),
+        })))
     }
 
     /// Generator tags named by an entity edge, an entity, or a list.

@@ -24,6 +24,7 @@ struct SubHist;
 struct FaceInfo;
 struct EdgeInfo;
 struct MeshOut;
+struct EdgePolylines;
 struct Seg2;
 struct RegionOp;
 struct BBox;
@@ -82,5 +83,6 @@ uint32_t solid_count(const Shape& s);
 double volume(const Shape& s);
 bool is_valid(const Shape& s);
 void tessellate(const Shape& s, double lin_defl, double ang_defl, MeshOut& out);
+void edge_polylines(const Shape& s, double lin_defl, double ang_defl, EdgePolylines& out);
 
 }  // namespace makeshift

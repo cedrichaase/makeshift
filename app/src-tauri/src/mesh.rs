@@ -1,28 +1,33 @@
 //! Render mesh and its binary IPC encoding.
 //!
-//! The bulk data (positions, normals, indices, per-triangle face ids) goes
-//! over IPC as raw little-endian bytes, so the webview can wrap it in typed
-//! arrays without parsing. The small, structured part (the face table with
-//! source spans, diagnostics, timings) rides along as a JSON trailer.
+//! The bulk data (positions, normals, indices, per-triangle face ids, edge
+//! line segments) goes over IPC as raw little-endian bytes, so the webview
+//! can wrap it in typed arrays without parsing. The small, structured part
+//! (the face and edge tables with source spans, bodies, diagnostics,
+//! timings) rides along as a JSON trailer.
 //!
 //! All source offsets in the trailer are **UTF-16 code units** (what
 //! CodeMirror uses) into the exact source string that was rendered.
 //!
-//! Layout (all sections 4-byte aligned, little-endian):
+//! Layout, version 2 (all sections 4-byte aligned, little-endian):
 //!
 //! ```text
 //! 0   [u8; 4]  magic "MSH1"
-//! 4   u32      version (1)
+//! 4   u32      version (2)
 //! 8   u32      vertex_count  (V)
 //! 12  u32      index_count   (I, a multiple of 3)
 //! 16  u32      meta_len      (JSON bytes, before padding)
-//! 20  u32      reserved (0)
+//! 20  u32      edge_segment_count (E)
 //! 24  f32[3V]  positions (mm, Z up)
 //!     f32[3V]  normals
 //!     u32[I]   indices
-//!     u32[I/3] face id per triangle
+//!     u32[I/3] face id per triangle (index into `meta.faces`)
+//!     f32[6E]  edge segments: x0 y0 z0 x1 y1 z1 per segment (mm, model space)
+//!     u32[E]   edge id per segment (index into `meta.edges`)
 //!     u8[meta_len] UTF-8 JSON (`Meta`), zero-padded to 4 bytes
 //! ```
+//!
+//! Version 1 had no edge sections and a reserved 0 at offset 20.
 //!
 //! The stable contract with the frontend is `app/src/mesh.ts`
 //! (`decodeMesh`); keep the two in sync.
@@ -30,7 +35,7 @@
 use serde::Serialize;
 
 pub const MAGIC: &[u8; 4] = b"MSH1";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const HEADER_LEN: usize = 24;
 
 /// A triangle mesh with B-rep-ish face ids, as the viewport needs it.
@@ -42,6 +47,77 @@ pub struct Mesh {
     /// One entry per triangle, indexing `faces`.
     pub face_ids: Vec<u32>,
     pub faces: Vec<FaceInfo>,
+    /// B-rep edges as line segments: six floats (two end points) each.
+    pub edge_points: Vec<f32>,
+    /// One entry per segment, indexing `Meta::edges`.
+    pub edge_ids: Vec<u32>,
+}
+
+/// One pickable B-rep edge (seams included, degenerated edges left out).
+/// Edge ids are global across bodies, in body order, like face ids.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EdgeRow {
+    pub id: u32,
+    pub body: String,
+    /// Global face ids (`Meta::faces`) of the two adjacent faces; equal for
+    /// a seam.
+    pub faces: [u32; 2],
+    /// `line`, `circle` or `other`.
+    pub curve: String,
+    /// The edge is a seam of one closed face (a cylinder's): it has no
+    /// segments.
+    pub seam: bool,
+    /// The best stable reference to just this edge, e.g. `edge(b.top,
+    /// b.front)`, or `None` when nothing better than a pick names it.
+    pub reference: Option<String>,
+}
+
+/// A body block in the source, for appending statements (spec §13).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BodyRow {
+    pub name: String,
+    /// The whole `body` statement, header to last statement.
+    pub span: Span,
+    /// Where a new last statement of the body is inserted: the start of
+    /// the line after the body's last statement, or the end of the file.
+    pub append_at: u32,
+    /// Indentation of the body's statements, e.g. `"  "`.
+    pub indent: String,
+}
+
+/// A reference expression in the source and what it resolves to at the
+/// end of its body (code → viewport highlighting, design doc §3.5).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RefSpan {
+    pub from: u32,
+    pub to: u32,
+    /// Global face ids.
+    pub faces: Vec<u32>,
+    /// Global edge ids.
+    pub edges: Vec<u32>,
+}
+
+/// The answer of the `select_reference` command.
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+pub struct RefResult {
+    pub ok: bool,
+    pub reference: String,
+    /// Global edge ids the reference resolves to.
+    pub edges: Vec<u32>,
+    /// `generator`, `selector` or `pick` (spec §8).
+    pub stability: String,
+    /// A binding to insert first, when the reference names an unbound
+    /// feature (spec §13 lazy naming).
+    pub binding: Option<BindingInsert>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct BindingInsert {
+    /// UTF-16 offset: the start of the feature's statement.
+    pub at: u32,
+    /// E.g. `"cut1 = "`.
+    pub text: String,
 }
 
 /// One pickable B-rep face, from the kernel's history (spec §8): the
@@ -132,6 +208,9 @@ pub struct Meta {
     /// skipped. The frontend drops it.
     pub stale: bool,
     pub faces: Vec<FaceInfo>,
+    pub edges: Vec<EdgeRow>,
+    pub bodies: Vec<BodyRow>,
+    pub refs: Vec<RefSpan>,
     pub diagnostics: Vec<DiagInfo>,
     /// Time spent evaluating (parse, features, kernel ops), microseconds.
     pub eval_us: u64,
@@ -163,8 +242,14 @@ impl Mesh {
     pub fn encode(&self, meta: &Meta) -> Vec<u8> {
         let meta_json = serde_json::to_vec(meta).expect("meta serializes");
         let pad = (4 - meta_json.len() % 4) % 4;
+        assert_eq!(self.edge_points.len(), 6 * self.edge_ids.len(), "six floats per edge segment");
         let len = HEADER_LEN
-            + 4 * (self.positions.len() + self.normals.len() + self.indices.len() + self.face_ids.len())
+            + 4 * (self.positions.len()
+                + self.normals.len()
+                + self.indices.len()
+                + self.face_ids.len()
+                + self.edge_points.len()
+                + self.edge_ids.len())
             + meta_json.len()
             + pad;
         let mut out = Vec::with_capacity(len);
@@ -174,7 +259,7 @@ impl Mesh {
             self.vertex_count() as u32,
             self.indices.len() as u32,
             meta_json.len() as u32,
-            0,
+            self.edge_ids.len() as u32,
         ] {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -182,6 +267,8 @@ impl Mesh {
         extend_f32(&mut out, &self.normals);
         extend_u32(&mut out, &self.indices);
         extend_u32(&mut out, &self.face_ids);
+        extend_f32(&mut out, &self.edge_points);
+        extend_u32(&mut out, &self.edge_ids);
         out.extend_from_slice(&meta_json);
         out.resize(len, 0);
         out
@@ -209,12 +296,21 @@ pub struct MeshJson {
     pub normals: Vec<f32>,
     pub indices: Vec<u32>,
     pub face_ids: Vec<u32>,
+    pub edge_points: Vec<f32>,
+    pub edge_ids: Vec<u32>,
     pub meta: Meta,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn u32_at(b: &[u8], off: usize) -> u32 {
+        u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+    }
+    fn f32_at(b: &[u8], off: usize) -> f32 {
+        f32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+    }
 
     #[test]
     fn encode_layout() {
@@ -223,15 +319,89 @@ mod tests {
         let meta = Meta { source_kind: "t".into(), ok: true, ..Default::default() };
         let bytes = m.encode(&meta);
         assert_eq!(&bytes[0..4], MAGIC);
-        assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 3);
-        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 3);
-        let meta_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        assert_eq!(u32_at(&bytes, 4), 2);
+        assert_eq!(u32_at(&bytes, 8), 3);
+        assert_eq!(u32_at(&bytes, 12), 3);
+        assert_eq!(u32_at(&bytes, 20), 0, "no edge segments");
+        let meta_len = u32_at(&bytes, 16) as usize;
         assert_eq!(bytes.len() % 4, 0);
         let start = HEADER_LEN + 4 * (9 + 9 + 3 + 1);
         let json: serde_json::Value = serde_json::from_slice(&bytes[start..start + meta_len]).unwrap();
         assert_eq!(json["source_kind"], "t");
         // x of the second vertex
-        let off = HEADER_LEN + 12;
-        assert_eq!(f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()), 1.0);
+        assert_eq!(f32_at(&bytes, HEADER_LEN + 12), 1.0);
+    }
+
+    /// Version 2: edge segments and their ids sit between the face ids and
+    /// the JSON trailer; the header counts the segments.
+    #[test]
+    fn encode_layout_v2_round_trip() {
+        let mut m = Mesh::default();
+        m.push_flat_triangle([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [0.0, 0.0, 1.0], 0);
+        m.push_flat_triangle([[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]], [0.0, 0.0, 1.0], 0);
+        m.edge_points = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.5];
+        m.edge_ids = vec![0, 7];
+        let meta = Meta {
+            source_kind: "t".into(),
+            ok: true,
+            edges: vec![EdgeRow {
+                id: 0,
+                body: "b".into(),
+                faces: [0, 1],
+                curve: "line".into(),
+                seam: false,
+                reference: Some("edge(b.top, b.front)".into()),
+            }],
+            bodies: vec![BodyRow {
+                name: "b".into(),
+                span: Span { from: 0, to: 9 },
+                append_at: 10,
+                indent: "  ".into(),
+            }],
+            refs: vec![RefSpan { from: 1, to: 2, faces: vec![3], edges: vec![] }],
+            ..Default::default()
+        };
+        let bytes = m.encode(&meta);
+        let (v, i, meta_len, e) = (
+            u32_at(&bytes, 8) as usize,
+            u32_at(&bytes, 12) as usize,
+            u32_at(&bytes, 16) as usize,
+            u32_at(&bytes, 20) as usize,
+        );
+        assert_eq!((v, i, e), (6, 6, 2));
+        let mut off = HEADER_LEN;
+        let positions: Vec<f32> = (0..3 * v).map(|k| f32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(positions, m.positions);
+        off += 4 * 3 * v;
+        let normals: Vec<f32> = (0..3 * v).map(|k| f32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(normals, m.normals);
+        off += 4 * 3 * v;
+        let indices: Vec<u32> = (0..i).map(|k| u32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(indices, m.indices);
+        off += 4 * i;
+        let face_ids: Vec<u32> = (0..i / 3).map(|k| u32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(face_ids, m.face_ids);
+        off += 4 * (i / 3);
+        let segs: Vec<f32> = (0..6 * e).map(|k| f32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(segs, m.edge_points);
+        off += 4 * 6 * e;
+        let ids: Vec<u32> = (0..e).map(|k| u32_at(&bytes, off + 4 * k)).collect();
+        assert_eq!(ids, m.edge_ids);
+        off += 4 * e;
+        let json: serde_json::Value = serde_json::from_slice(&bytes[off..off + meta_len]).unwrap();
+        assert_eq!(bytes.len(), off + meta_len.div_ceil(4) * 4);
+        assert!(bytes[off + meta_len..].iter().all(|&b| b == 0));
+        let row = &json["edges"][0];
+        assert_eq!(row["id"], 0);
+        assert_eq!(row["body"], "b");
+        assert_eq!(row["faces"], serde_json::json!([0, 1]));
+        assert_eq!(row["curve"], "line");
+        assert_eq!(row["seam"], false);
+        assert_eq!(row["reference"], "edge(b.top, b.front)");
+        let body = &json["bodies"][0];
+        assert_eq!(body["span"], serde_json::json!({"from": 0, "to": 9}));
+        assert_eq!(body["append_at"], 10);
+        assert_eq!(body["indent"], "  ");
+        assert_eq!(json["refs"][0], serde_json::json!({"from": 1, "to": 2, "faces": [3], "edges": []}));
     }
 }

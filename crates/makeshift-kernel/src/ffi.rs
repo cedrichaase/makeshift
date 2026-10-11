@@ -123,6 +123,14 @@ pub(crate) mod bridge {
         face_of_tri: Vec<u32>,
     }
 
+    /// Polylines of every edge, in edge-map order: edge `i` is
+    /// `points[3 * offsets[i] .. 3 * offsets[i + 1]]` (empty if degenerated).
+    #[derive(Debug, Default)]
+    struct EdgePolylines {
+        offsets: Vec<u32>,
+        points: Vec<f64>,
+    }
+
     unsafe extern "C++" {
         include!("facade.h");
 
@@ -238,5 +246,11 @@ pub(crate) mod bridge {
         fn volume(s: &Shape) -> f64;
         fn is_valid(s: &Shape) -> bool;
         fn tessellate(s: &Shape, lin_defl: f64, ang_defl: f64, out: &mut MeshOut) -> Result<()>;
+        fn edge_polylines(
+            s: &Shape,
+            lin_defl: f64,
+            ang_defl: f64,
+            out: &mut EdgePolylines,
+        ) -> Result<()>;
     }
 }

@@ -29,6 +29,28 @@ pub fn normalize(a: Vec3) -> Option<Vec3> {
     (n > 1e-12).then(|| scale(a, 1.0 / n))
 }
 
+/// Distance from `p` to the closest point of a polyline (∞ if empty).
+pub fn polyline_distance(pl: &[Vec3], p: Vec3) -> f64 {
+    let seg = |a: Vec3, b: Vec3| {
+        let ab = sub(b, a);
+        let l2 = dot(ab, ab);
+        let t = if l2 > 0.0 {
+            (dot(sub(p, a), ab) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        norm(sub(p, add(a, scale(ab, t))))
+    };
+    match pl {
+        [] => f64::INFINITY,
+        [a] => norm(sub(p, *a)),
+        _ => pl
+            .windows(2)
+            .map(|w| seg(w[0], w[1]))
+            .fold(f64::INFINITY, f64::min),
+    }
+}
+
 /// Cleans `-0.0` and tiny rounding noise off a direction so frames are
 /// bit-identical however they were derived (determinism).
 fn clean(a: Vec3) -> Vec3 {

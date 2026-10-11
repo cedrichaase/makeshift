@@ -7,6 +7,22 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Edge selection, Rust side** (design doc §3.3–§3.4, §4.2):
+  - `Kernel::edge_polylines`: every B-rep edge as a polyline.
+  - Render payload **v2**: edge line segments with per-segment edge ids,
+    and `meta.edges` (adjacent faces, curve kind, seam flag, a stable
+    `edge(a, b)` reference), `meta.bodies` (span, append point, indent)
+    and `meta.refs` (each reference expression's span → the face and edge
+    ids it resolves to, for code → viewport highlighting).
+  - `makeshift_eval::refwriter`: edges → the most stable reference
+    (`edge(a, b + c)`, `f.edges`, `feat.edges.parallel(z)`, unions,
+    then picks), verified by re-evaluating each candidate at the end of the
+    body (`evaluate_probe`). Unbound features get a lazy binding
+    (`cut1 = `). Loop and Parallel expansions. It rewrites every corpus
+    fillet/chamfer subject back to an equivalent reference.
+  - `select_reference` app command.
+  - `body.edge_near(p)` picks (spec §8), with a "fragile" warning.
+    `face_near` reports `unsupported`.
 - **The app renders with the real evaluator** (macOS). `render` runs
   `makeshift-eval` on OCCT instead of the stub. All bodies are shown in
   model space, and the example picker loads the corpus.

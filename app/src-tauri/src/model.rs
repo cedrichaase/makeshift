@@ -8,11 +8,16 @@
 use std::time::Instant;
 
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
-use makeshift_eval::{Diagnostic, Level, Options, evaluate};
-use makeshift_kernel::{Kernel, OcctKernel};
+use makeshift_eval::refwriter::{Expansion, Writer, write_reference};
+use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
+use makeshift_kernel::{CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel};
 use makeshift_syntax::TextRange;
+use makeshift_syntax::ast::{self, AstNode, Stmt};
 
-use crate::mesh::{DiagInfo, FaceEdit, FaceInfo, Insert, LinkedEdit, Mesh, Meta, Span};
+use crate::mesh::{
+    BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, Insert, LinkedEdit, Mesh, Meta, RefResult, RefSpan,
+    Span,
+};
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
 /// for the printer, not the screen.
@@ -38,12 +43,16 @@ pub fn render(source: &str) -> (Mesh, Meta) {
     };
     meta.diagnostics = outcome.warnings.iter().map(|d| diag(&pos, d)).collect();
     let mut mesh = Mesh::default();
+    let ids = GlobalIds::new(&k, &outcome);
     for (bi, body) in outcome.bodies.iter().enumerate() {
         let Some(shape) = body.shape else { continue };
         let built = k
             .mesh_with(shape, LINEAR_MM, ANGULAR_RAD)
-            .and_then(|m| Ok((m, k.faces(shape)?, face_sources(&k, &outcome, bi)?)));
-        let (km, infos, sources) = match built {
+            .and_then(|m| Ok((m, k.faces(shape)?, face_sources(&k, &outcome, bi)?)))
+            .and_then(|b| Ok((b, k.edge_polylines(shape, LINEAR_MM, ANGULAR_RAD)?, k.edges(shape)?)))
+            .map_err(|e| e.message)
+            .and_then(|b| Ok((b, Writer::new(&k, source, &outcome, bi, false)?, ids.as_ref().map_err(String::clone)?)));
+        let (((km, infos, sources), polylines, edge_infos), writer, ids) = match built {
             Ok(b) => b,
             Err(e) => {
                 let r = body.range;
@@ -51,7 +60,7 @@ pub fn render(source: &str) -> (Mesh, Meta) {
                     severity: "error".into(),
                     from: pos.at(r.start().into()),
                     to: pos.at(r.end().into()),
-                    message: format!("could not mesh `{}`: {}", body.name, e.message),
+                    message: format!("could not mesh `{}`: {}", body.name, e),
                     label: None,
                     help: None,
                 });
@@ -65,10 +74,223 @@ pub fn render(source: &str) -> (Mesh, Meta) {
             meta.faces.push(face_info(&pos, base + f as u32, &body.name, f, info.normal, src));
         }
         append_faces(&mut mesh, &km, base);
+        for &(e, faces) in &ids.edges[bi] {
+            let id = meta.edges.len() as u32;
+            let seam = faces[0] == faces[1];
+            if !seam {
+                for w in polylines[e as usize].windows(2) {
+                    mesh.edge_points.extend(w[0].iter().chain(&w[1]).map(|&c| c as f32));
+                    mesh.edge_ids.push(id);
+                }
+            }
+            meta.edges.push(EdgeRow {
+                id,
+                body: body.name.clone(),
+                faces: faces.map(|f| base + f),
+                curve: match edge_infos[e as usize].curve {
+                    CurveKind::Line => "line",
+                    CurveKind::Circle => "circle",
+                    _ => "other",
+                }
+                .into(),
+                seam,
+                reference: if seam { None } else { writer.single_edge_reference(e) },
+            });
+        }
     }
+    if let Ok(ids) = &ids {
+        meta.refs = outcome
+            .refs
+            .iter()
+            .map(|r| RefSpan {
+                from: pos.at(r.range.start().into()),
+                to: pos.at(r.range.end().into()),
+                faces: r.faces.iter().map(|&f| ids.face_base[r.body] + f).collect(),
+                edges: r.edges.iter().filter_map(|&e| ids.global_edge(r.body, e)).collect(),
+            })
+            .collect();
+    }
+    meta.bodies = body_rows(source, &pos, &outcome);
     meta.ok = true;
     meta.render_us = t0.elapsed().as_micros() as u64;
     (mesh, meta)
+}
+
+/// The global face and edge ids of a render: faces and edges are numbered
+/// across bodies in body order. An edge gets an id unless it is
+/// degenerated (or has no face). The single source of truth for both
+/// `render` and `select_reference`.
+pub struct GlobalIds {
+    /// Per body: the first global face id.
+    pub face_base: Vec<u32>,
+    /// Per body: the first global edge id.
+    pub edge_base: Vec<u32>,
+    /// Per body: (local edge, local faces of its two sides) in id order.
+    pub edges: Vec<Vec<(EdgeIdx, [FaceIdx; 2])>>,
+}
+
+impl GlobalIds {
+    pub fn new(k: &dyn Kernel, outcome: &Outcome) -> Result<Self, String> {
+        let (mut face_base, mut edge_base, mut edges) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut nf, mut ne) = (0u32, 0u32);
+        for body in &outcome.bodies {
+            face_base.push(nf);
+            edge_base.push(ne);
+            let Some(shape) = body.shape else {
+                edges.push(Vec::new());
+                continue;
+            };
+            let faces = k.faces(shape).map_err(|e| e.message)?.len() as u32;
+            let infos = k.edges(shape).map_err(|e| e.message)?;
+            let mut adj: Vec<Vec<FaceIdx>> = vec![Vec::new(); infos.len()];
+            for f in 0..faces {
+                for e in k.face_edges(shape, f).map_err(|e| e.message)? {
+                    adj[e as usize].push(f);
+                }
+            }
+            let rows: Vec<(EdgeIdx, [FaceIdx; 2])> = adj
+                .iter()
+                .enumerate()
+                .filter(|(e, _)| infos[*e].curve != CurveKind::Degenerate)
+                .filter_map(|(e, fs)| {
+                    let a = *fs.first()?;
+                    Some((e as EdgeIdx, [a, *fs.get(1).unwrap_or(&a)]))
+                })
+                .collect();
+            nf += faces;
+            ne += rows.len() as u32;
+            edges.push(rows);
+        }
+        Ok(GlobalIds { face_base, edge_base, edges })
+    }
+
+    pub fn global_edge(&self, body: usize, local: EdgeIdx) -> Option<u32> {
+        let i = self.edges[body].binary_search_by_key(&local, |r| r.0).ok()?;
+        Some(self.edge_base[body] + i as u32)
+    }
+
+    /// (body, local edge) of a global edge id.
+    pub fn local_edge(&self, global: u32) -> Option<(usize, EdgeIdx)> {
+        self.edges.iter().enumerate().find_map(|(b, rows)| {
+            let i = global.checked_sub(self.edge_base[b])? as usize;
+            rows.get(i).map(|r| (b, r.0))
+        })
+    }
+}
+
+/// Where each body block is in the source, for appending statements.
+pub fn body_rows(source: &str, pos: &Utf16, outcome: &Outcome) -> Vec<BodyRow> {
+    let parse = makeshift_syntax::parse(source);
+    let blocks: Vec<ast::Body> = parse
+        .tree()
+        .stmts()
+        .filter_map(|s| match s {
+            Stmt::Body(b) => Some(b),
+            _ => None,
+        })
+        .collect();
+    let line_end = |at: usize| source[at..].find('\n').map_or(source.len(), |i| at + i + 1);
+    outcome
+        .bodies
+        .iter()
+        .filter_map(|b| {
+            let node = blocks.iter().find(|n| n.name().is_some_and(|t| t.text() == b.name))?;
+            let (first, last) = (ast::first_token(node.syntax())?, ast::last_token(node.syntax())?);
+            let span = (usize::from(first.text_range().start()), usize::from(last.text_range().end()));
+            let stmts: Vec<Stmt> = node.block().map(|bl| bl.stmts().collect()).unwrap_or_default();
+            let (append_at, indent) = match (stmts.first(), stmts.last()) {
+                (Some(s0), Some(sn)) => {
+                    let start = usize::from(ast::first_token(s0.syntax())?.text_range().start());
+                    let line = source[..start].rfind('\n').map_or(0, |i| i + 1);
+                    let indent: String = source[line..start].chars().take_while(|c| c.is_whitespace()).collect();
+                    let end = usize::from(ast::last_token(sn.syntax())?.text_range().end());
+                    (line_end(end), indent)
+                }
+                _ => (line_end(span.1), "  ".to_string()),
+            };
+            Some(BodyRow {
+                name: b.name.clone(),
+                span: Span { from: pos.at(span.0 as u32), to: pos.at(span.1 as u32) },
+                append_at: pos.at(append_at as u32),
+                indent,
+            })
+        })
+        .collect()
+}
+
+/// The `select_reference` command (design doc §3.4): `edges` and `face`
+/// are global ids of a render of exactly `source`.
+pub fn select_reference(source: &str, body: &str, edges: &[u32], expand: Option<&str>, face: Option<u32>) -> RefResult {
+    match try_select_reference(source, body, edges, expand, face) {
+        Ok(r) => r,
+        Err(message) => RefResult { message: Some(message), ..Default::default() },
+    }
+}
+
+fn try_select_reference(
+    source: &str,
+    body: &str,
+    edges: &[u32],
+    expand: Option<&str>,
+    face: Option<u32>,
+) -> Result<RefResult, String> {
+    let pos = Utf16::new(source);
+    let mut k = OcctKernel::new();
+    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() })
+        .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
+    let ids = GlobalIds::new(&k, &outcome)?;
+    let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
+    let mut local = Vec::new();
+    for &g in edges {
+        match ids.local_edge(g) {
+            Some((b, e)) if b == bi => local.push(e),
+            Some(_) => return Err(format!("edge {g} is not in body `{body}`")),
+            None => return Err(format!("there is no edge {g}")),
+        }
+    }
+    if local.is_empty() {
+        return Err("no edges selected".into());
+    }
+    let prefer = match expand {
+        None => None,
+        Some("loop") => {
+            let f = match face {
+                None => None,
+                Some(g) => {
+                    let base = ids.face_base[bi];
+                    let n = outcome.bodies[bi]
+                        .shape
+                        .map_or(Ok(0), |s| k.faces(s).map(|f| f.len()))
+                        .map_err(|e| e.message)? as u32;
+                    if g < base || g >= base + n {
+                        return Err(format!("face {g} is not in body `{body}`"));
+                    }
+                    Some(g - base)
+                }
+            };
+            Some(Expansion::Loop { face: f })
+        }
+        Some("parallel") => Some(Expansion::Parallel),
+        Some(o) => {
+            return Err(format!("unknown expansion `{o}` (expected `loop` or `parallel`)"));
+        }
+    };
+    if let Some(how) = prefer {
+        let [e] = local[..] else {
+            return Err("an expansion starts from exactly one edge".into());
+        };
+        let w = Writer::new(&k, source, &outcome, bi, false)?;
+        local = w.expand(e, how)?;
+    }
+    let w = write_reference(&mut k, source, &outcome, bi, &local, prefer)?;
+    Ok(RefResult {
+        ok: true,
+        reference: w.reference,
+        edges: w.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+        stability: w.stability.as_str().into(),
+        binding: w.binding.map(|b| BindingInsert { at: pos.at(b.at.into()), text: b.text }),
+        message: None,
+    })
 }
 
 /// One face table row.
@@ -353,5 +575,157 @@ mod tests {
         assert!(meta.faces.iter().any(|f| f.name == "l.side(foot.top)"));
         assert!(meta.faces.iter().any(|f| f.name.starts_with("hole@")));
         assert!(meta.faces.iter().all(|f| f.feature.is_some()), "every face has a feature");
+    }
+
+    const BOX: &str = "body t\n  b = box size: (40, 30, 20)\n";
+
+    fn edge_by_ref<'a>(meta: &'a Meta, r: &str) -> &'a EdgeRow {
+        meta.edges
+            .iter()
+            .find(|e| e.reference.as_deref() == Some(r))
+            .unwrap_or_else(|| panic!("{r}: {:?}", meta.edges.iter().map(|e| &e.reference).collect::<Vec<_>>()))
+    }
+
+    #[test]
+    fn box_has_twelve_named_edges_with_segments() {
+        let (m, meta) = render(BOX);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        assert_eq!(meta.edges.len(), 12);
+        for (i, e) in meta.edges.iter().enumerate() {
+            assert_eq!(e.id as usize, i);
+            assert_eq!(e.body, "t");
+            assert_ne!(e.faces[0], e.faces[1]);
+            assert!(e.faces.iter().all(|&f| (f as usize) < meta.faces.len()));
+            assert_eq!(e.curve, "line");
+            assert!(!e.seam);
+            let r = e.reference.as_deref().expect("every box edge has a reference");
+            assert!(r.starts_with("edge(b."), "{r}");
+        }
+        let top_front = edge_by_ref(&meta, "edge(b.top, b.front)");
+        let names: Vec<&str> = top_front.faces.iter().map(|&f| meta.faces[f as usize].name.as_str()).collect();
+        assert_eq!(names, ["b.front", "b.top"]);
+        // one segment per straight edge, each pointing at its row
+        assert_eq!(m.edge_ids.len(), 12);
+        assert_eq!(m.edge_points.len(), 6 * m.edge_ids.len());
+        assert!(m.edge_ids.iter().all(|&e| (e as usize) < meta.edges.len()));
+        let k = m.edge_ids.iter().position(|&e| e == top_front.id).unwrap();
+        let seg = &m.edge_points[6 * k..6 * k + 6];
+        assert_eq!((seg[1], seg[2], seg[4], seg[5]), (-15.0, 20.0, -15.0, 20.0));
+    }
+
+    #[test]
+    fn cylinder_seam_is_a_row_without_segments() {
+        let (m, meta) = render("body t\n  c = cylinder d: 10 h: 5\n");
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let seams: Vec<&EdgeRow> = meta.edges.iter().filter(|e| e.seam).collect();
+        assert_eq!(seams.len(), 1);
+        assert_eq!(seams[0].faces[0], seams[0].faces[1]);
+        assert!(!m.edge_ids.contains(&seams[0].id));
+        let circles: Vec<&EdgeRow> = meta.edges.iter().filter(|e| e.curve == "circle").collect();
+        assert_eq!(circles.len(), 2);
+        assert!(m.edge_ids.iter().filter(|&&e| e == circles[0].id).count() > 8);
+        assert!(circles.iter().any(|e| e.reference.as_deref() == Some("edge(c.top, c.side)")));
+    }
+
+    #[test]
+    fn append_at_is_the_line_after_the_last_statement() {
+        for (src, tail) in [
+            (
+                "body t\n  b = box size: (1, 2, 3)\n  fillet b.top.edges r: 0.2\n\nbody u\n    c = cylinder d: 1 h: 1\n",
+                true,
+            ),
+            (
+                "body t\n  b = box size: (1, 2, 3)\n  fillet b.top.edges r: 0.2\n\nbody u\n    c = cylinder d: 1 h: 1",
+                false,
+            ),
+        ] {
+            let (_, meta) = render(src);
+            assert!(meta.ok, "{:?}", meta.diagnostics);
+            let t = &meta.bodies[0];
+            assert_eq!(t.name, "t");
+            assert_eq!(t.indent, "  ");
+            assert_eq!(
+                &src[t.span.from as usize..t.span.to as usize],
+                "body t\n  b = box size: (1, 2, 3)\n  fillet b.top.edges r: 0.2"
+            );
+            // the start of the (blank) line after `fillet …`
+            assert_eq!(&src[t.append_at as usize..], &src[src.find("\n\nbody u").unwrap() + 1..]);
+            let mut s = src.to_string();
+            s.insert_str(t.append_at as usize, "  chamfer b.bottom.edges d: 0.1\n");
+            assert!(render(&s).1.ok);
+            let u = &meta.bodies[1];
+            assert_eq!(u.indent, "    ");
+            if tail {
+                assert_eq!(u.append_at as usize, src.len());
+                // inserting there makes a new last statement
+                let mut s = src.to_string();
+                s.insert_str(u.append_at as usize, "    fillet c.top.edges r: 0.1\n");
+                assert!(render(&s).1.ok);
+            } else {
+                assert_eq!(u.append_at as usize, src.len(), "no trailing newline: end of file");
+            }
+        }
+    }
+
+    #[test]
+    fn refs_map_reference_spans_to_ids() {
+        let src = "body t\n  b = box size: (40, 30, 20)\n  sketch s on: b.top\n    c = circle at: (0, 0) d: 10\n  cut s depth: 5\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let r = meta.refs.iter().find(|r| utf16_slice(src, r.from, r.to) == "b.top").unwrap();
+        assert_eq!(r.faces.len(), 1);
+        assert_eq!(meta.faces[r.faces[0] as usize].name, "b.top");
+        assert!(r.edges.is_empty());
+    }
+
+    fn select(src: &str, edges: &[u32], expand: Option<&str>, face: Option<u32>) -> RefResult {
+        let r = select_reference(src, "t", edges, expand, face);
+        assert!(r.ok, "{:?}", r.message);
+        r
+    }
+
+    #[test]
+    fn select_reference_writes_and_expands() {
+        let (_, meta) = render(BOX);
+        let e = edge_by_ref(&meta, "edge(b.top, b.front)").id;
+        let r = select(BOX, &[e], None, None);
+        assert_eq!((r.reference.as_str(), r.stability.as_str()), ("edge(b.top, b.front)", "generator"));
+        assert_eq!(r.edges, [e]);
+        assert_eq!(r.binding, None);
+        // Loop from the top face: the top's four edges
+        let top = meta.faces.iter().find(|f| f.name == "b.top").unwrap().id;
+        let r = select(BOX, &[e], Some("loop"), Some(top));
+        assert_eq!((r.reference.as_str(), r.stability.as_str()), ("b.top.edges", "selector"));
+        assert_eq!(r.edges.len(), 4);
+        assert!(r.edges.iter().all(|&x| meta.edges[x as usize].faces.contains(&top)));
+        // Parallel from a vertical edge
+        let v = edge_by_ref(&meta, "edge(b.front, b.left)").id;
+        let r = select(BOX, &[v], Some("parallel"), None);
+        assert_eq!(r.reference, "b.edges.parallel(z)");
+        assert_eq!(r.edges.len(), 4);
+        // errors are results, not panics
+        let bad = select_reference(BOX, "t", &[99], None, None);
+        assert!(!bad.ok && bad.message.is_some());
+        let bad = select_reference(BOX, "nope", &[e], None, None);
+        assert!(!bad.ok);
+    }
+
+    #[test]
+    fn select_reference_adds_a_lazy_binding_in_utf16() {
+        let src = "# ä😀\nbody t\n  b = box size: (40, 30, 20)\n  sketch s on: b.top\n    c = circle at: (0, 0) d: 10\n  cut s depth: 5\n";
+        let (_, meta) = render(src);
+        let entry = meta
+            .edges
+            .iter()
+            .find(|e| e.curve == "circle" && e.faces.iter().any(|&f| meta.faces[f as usize].name == "b.top"))
+            .unwrap();
+        // the cut is unbound, so the render table has no reference for it
+        assert_eq!(entry.reference, None);
+        let r = select(src, &[entry.id], None, None);
+        assert_eq!(r.reference, "edge(b.top, cut1.side(c))");
+        let b = r.binding.unwrap();
+        assert_eq!(b.text, "cut1 = ");
+        let u: Vec<u16> = src.encode_utf16().collect();
+        assert_eq!(String::from_utf16(&u[b.at as usize..]).unwrap(), "cut s depth: 5\n");
     }
 }

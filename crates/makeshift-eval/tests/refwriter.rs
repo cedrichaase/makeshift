@@ -1,0 +1,248 @@
+//! The reference writer (`makeshift_eval::refwriter`, design doc §3.4):
+//! a set of edges → the most stable reference that resolves to exactly it.
+
+use makeshift_eval::refwriter::{Expansion, Stability, Writer, write_reference};
+use makeshift_eval::{Options, Outcome, Probe, ProbeValue, evaluate, evaluate_probe};
+use makeshift_kernel::{CurveKind, EdgeIdx, Kernel, OcctKernel, Vec3};
+
+fn opts() -> Options {
+    Options { overrides: vec![] }
+}
+
+fn eval(src: &str) -> (OcctKernel, Outcome) {
+    let mut k = OcctKernel::new();
+    let out = evaluate(&mut k, src, &opts()).unwrap_or_else(|f| panic!("{f}"));
+    (k, out)
+}
+
+/// Final edges of body 0 whose two end points satisfy `pred`.
+fn edges_where(k: &OcctKernel, o: &Outcome, pred: impl Fn(Vec3, Vec3) -> bool) -> Vec<EdgeIdx> {
+    let shape = o.bodies[0].shape.unwrap();
+    k.edges(shape)
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.curve != CurveKind::Degenerate && pred(e.p0, e.p1))
+        .map(|(i, _)| i as EdgeIdx)
+        .collect()
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+/// What `expr` resolves to at the end of `body`.
+fn probe(src: &str, body: &str, expr: &str) -> Vec<EdgeIdx> {
+    let mut k = OcctKernel::new();
+    let (_, r) = evaluate_probe(
+        &mut k,
+        src,
+        &opts(),
+        Probe {
+            body: body.into(),
+            bindings: vec![],
+            exprs: vec![expr.into()],
+        },
+    )
+    .unwrap_or_else(|f| panic!("{f}"));
+    match &r[0] {
+        Ok(ProbeValue::Edges(e)) => e.clone(),
+        other => panic!("{expr}: {other:?}"),
+    }
+}
+
+const BOX: &str = "body t\n  b = box size: (40, 30, 20)\n";
+
+#[test]
+fn box_edge_is_edge_between_its_faces() {
+    let (mut k, o) = eval(BOX);
+    // the box is centred on x/y and sits on z = 0: the top front edge
+    let e = edges_where(&k, &o, |a, b| {
+        near(a[1], -15.0) && near(b[1], -15.0) && near(a[2], 20.0) && near(b[2], 20.0)
+    });
+    assert_eq!(e.len(), 1);
+    let w = write_reference(&mut k, BOX, &o, 0, &e, None).unwrap();
+    assert_eq!(w.reference, "edge(b.top, b.front)");
+    assert_eq!(w.stability, Stability::Generator);
+    assert_eq!(w.binding, None);
+    assert_eq!(w.edges, e);
+    // the native single-edge reference agrees
+    let wr = Writer::new(&k, BOX, &o, 0, false).unwrap();
+    assert_eq!(
+        wr.single_edge_reference(e[0]).as_deref(),
+        Some("edge(b.top, b.front)")
+    );
+}
+
+#[test]
+fn vertical_box_edges_are_parallel_z() {
+    let (mut k, o) = eval(BOX);
+    let vertical = edges_where(&k, &o, |a, b| near(a[0], b[0]) && near(a[1], b[1]));
+    assert_eq!(vertical.len(), 4);
+    let w = write_reference(&mut k, BOX, &o, 0, &vertical, None).unwrap();
+    assert_eq!(w.reference, "b.edges.parallel(z)");
+    assert_eq!(w.stability, Stability::Selector);
+    // and the Parallel expansion of one of them finds the same set
+    let wr = Writer::new(&k, BOX, &o, 0, false).unwrap();
+    assert_eq!(
+        wr.expand(vertical[0], Expansion::Parallel).unwrap(),
+        vertical
+    );
+    let w = write_reference(&mut k, BOX, &o, 0, &vertical, Some(Expansion::Parallel)).unwrap();
+    assert_eq!(w.reference, "b.edges.parallel(z)");
+}
+
+#[test]
+fn top_loop_is_face_edges() {
+    let (mut k, o) = eval(BOX);
+    let top = edges_where(&k, &o, |a, b| near(a[2], 20.0) && near(b[2], 20.0));
+    assert_eq!(top.len(), 4);
+    let wr = Writer::new(&k, BOX, &o, 0, false).unwrap();
+    let face_top = 5; // left right front back bottom top
+    let expanded = wr.expand(top[0], Expansion::Loop { face: None }).unwrap();
+    // without a face, the first adjacent planar face: either top or a side
+    assert_eq!(expanded.len(), 4);
+    assert_eq!(
+        wr.expand(
+            top[0],
+            Expansion::Loop {
+                face: Some(face_top)
+            }
+        )
+        .unwrap(),
+        top
+    );
+    let w = write_reference(
+        &mut k,
+        BOX,
+        &o,
+        0,
+        &top,
+        Some(Expansion::Loop {
+            face: Some(face_top),
+        }),
+    )
+    .unwrap();
+    assert_eq!(w.reference, "b.top.edges");
+    assert_eq!(w.stability, Stability::Selector);
+    // without the expansion hint, the edge-between form wins (§3.4 order)
+    let w = write_reference(&mut k, BOX, &o, 0, &top, None).unwrap();
+    assert_eq!(
+        w.reference,
+        "edge(b.top, b.back + b.front + b.left + b.right)"
+    );
+}
+
+#[test]
+fn extruded_rect_edge_names_the_sketch_entity() {
+    let src = "sketch profile on: xy\n  r = rect at: (0, 0) size: (40, 30)\n\nbody slab\n  l = extrude profile by: 12mm\n";
+    let (mut k, o) = eval(src);
+    let xmin = edges_where(&k, &o, |_, _| true)
+        .into_iter()
+        .map(|e| k.edges(o.bodies[0].shape.unwrap()).unwrap()[e as usize].p0[0])
+        .fold(f64::INFINITY, f64::min);
+    let e = edges_where(&k, &o, |a, b| {
+        near(a[0], xmin) && near(b[0], xmin) && near(a[2], 12.0) && near(b[2], 12.0)
+    });
+    assert_eq!(e.len(), 1);
+    let w = write_reference(&mut k, src, &o, 0, &e, None).unwrap();
+    assert_eq!(w.reference, "edge(l.end, l.side(r.left))");
+    assert_eq!(w.stability, Stability::Generator);
+}
+
+#[test]
+fn unbound_feature_gets_a_lazy_binding() {
+    let src = "body t\n  b = box size: (40, 30, 20)\n  sketch s on: b.top\n    c = circle at: (0, 0) d: 10\n  cut s depth: 5\n";
+    let (mut k, o) = eval(src);
+    let shape = o.bodies[0].shape.unwrap();
+    let infos = k.edges(shape).unwrap();
+    let entry: Vec<EdgeIdx> = (0..infos.len() as EdgeIdx)
+        .filter(|&e| {
+            infos[e as usize].curve == CurveKind::Circle && near(infos[e as usize].mid[2], 20.0)
+        })
+        .collect();
+    assert_eq!(entry.len(), 1, "one circular edge on the top");
+    let w = write_reference(&mut k, src, &o, 0, &entry, None).unwrap();
+    assert_eq!(w.reference, "edge(b.top, cut1.side(c))");
+    let b = w.binding.clone().expect("a lazy binding");
+    assert_eq!(b.text, "cut1 = ");
+    assert_eq!(&src[usize::from(b.at)..], "cut s depth: 5\n");
+    // applying the binding gives a source where the reference resolves the same
+    let mut applied = src.to_string();
+    applied.insert_str(b.at.into(), &b.text);
+    assert_eq!(probe(&applied, "t", &w.reference), entry);
+}
+
+#[test]
+fn picks_are_the_last_resort() {
+    // a face no feature names cannot be written; force picks by asking for
+    // an edge set no generator or selector reaches
+    let (mut k, o) = eval(BOX);
+    let top_front = edges_where(&k, &o, |a, b| {
+        near(a[1], -15.0) && near(b[1], -15.0) && near(a[2], 20.0) && near(b[2], 20.0)
+    });
+    let wr = Writer::new(&k, BOX, &o, 0, true).unwrap();
+    let cands = wr.candidates(&top_front, None);
+    let pick = cands
+        .iter()
+        .find(|c| c.stability == Stability::Pick)
+        .unwrap();
+    assert_eq!(pick.text, "t.edge_near((0, -15, 20))");
+    assert_eq!(probe(BOX, "t", &pick.text), top_front);
+    let _ = write_reference(&mut k, BOX, &o, 0, &top_front, None).unwrap();
+}
+
+/// Every fillet/chamfer subject of the corpus: resolve it where the
+/// feature runs (the source cut off before its line), then check the
+/// writer finds a reference to exactly those edges.
+#[test]
+fn corpus_fillet_subjects_round_trip() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "shift"))
+        .collect();
+    names.sort();
+    let mut checked = 0;
+    for path in names {
+        let src = std::fs::read_to_string(&path).unwrap();
+        let mut body = None;
+        let mut offset = 0;
+        for line in src.split_inclusive('\n') {
+            if let Some(n) = line.strip_prefix("body ") {
+                body = Some(n.split_whitespace().next().unwrap().to_string());
+            }
+            let t = line.trim_start();
+            let cmd = ["fillet ", "chamfer "].iter().find(|c| t.starts_with(**c));
+            if let (Some(cmd), Some(b)) = (cmd, &body) {
+                let rest = &t[cmd.len()..];
+                let subject = rest[..rest.find(" r:").or_else(|| rest.find(" d:")).unwrap()].trim();
+                let cut = &src[..offset];
+                let want = probe(cut, b, subject);
+                assert!(!want.is_empty());
+                let mut k = OcctKernel::new();
+                let o = evaluate(&mut k, cut, &opts()).unwrap_or_else(|f| panic!("{f}"));
+                let bi = o.bodies.iter().position(|x| &x.name == b).unwrap();
+                let w = write_reference(&mut k, cut, &o, bi, &want, None)
+                    .unwrap_or_else(|e| panic!("{}: `{subject}`: {e}", path.display()));
+                assert_eq!(w.edges, want);
+                assert_ne!(
+                    w.stability,
+                    Stability::Pick,
+                    "{}: `{subject}` → {}",
+                    path.display(),
+                    w.reference
+                );
+                eprintln!(
+                    "{}: `{subject}` → `{}`",
+                    path.file_name().unwrap().to_string_lossy(),
+                    w.reference
+                );
+                checked += 1;
+            }
+            offset += line.len();
+        }
+    }
+    assert!(checked >= 9, "{checked}");
+}

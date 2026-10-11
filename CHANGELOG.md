@@ -210,10 +210,13 @@ yet, so changes are grouped by date until 0.1.0.
   size (`units_x`, `units_y`) that the bins of `07` fit into. It has
   optional magnet pockets (`magnets`, `magnet_d`, `magnet_h`, and `skin`
   under them), which add a floor; without them the cells are open at the
-  bottom. Since `draft:` on `cut` isn't supported yet, the cell
+  bottom. With `lite` (the default) each cell's floor is opened up, leaving
+  a `rim` under the cell walls and a `pad` around each magnet, joined by
+  curves of radius `blend` rather than sharp corners: about a third less
+  material. Since `draft:` on `cut` isn't supported yet, the cell
   receptacles are built as a helper body `cells` from drafted extrudes and
   subtracted. That body shows in the viewport but isn't exported. The
-  default 4 × 3 plate evaluates in about 13 s.
+  default 4 × 3 plate evaluates in about 20 s.
 
 ### Decided
 - **Default font for `text`:** Inter, bundled (spec §15.7).

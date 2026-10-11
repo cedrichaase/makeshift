@@ -232,3 +232,29 @@ button, select {
 .extrude-handle::after { content: "⇕"; position: absolute; inset: 0; color: #fff; font-size: 14px; line-height: 18px; text-align: center; }
 .extrude-handle::before { content: ""; position: absolute; inset: -11px; }
 .extrude-handle[hidden] { display: none; }
+
+/* Bodies menu (design doc §4.5): top-right of the viewport. */
+.bodies-menu { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.bodies-menu[hidden], .bodies-panel[hidden] { display: none; }
+.bodies-menu > button { background: rgba(28, 31, 38, 0.9); }
+.bodies-menu > button.overridden { border-color: var(--accent); }
+.bodies-panel {
+  background: rgba(28, 31, 38, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px;
+  min-width: 200px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.bodies-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.bodies-row:hover { background: #262a33; }
+.bodies-row > span:first-of-type { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.bodies-tag { color: var(--muted); font-size: 11px; }
+.bodies-solo { padding: 0 6px; font-size: 11px; visibility: hidden; }
+.bodies-row:hover .bodies-solo { visibility: visible; }
+.bodies-presets { display: flex; gap: 6px; border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; }
+@media (pointer: coarse) {
+  .bodies-row { padding: 10px 6px; }
+  .bodies-solo { visibility: visible; }
+}

@@ -154,7 +154,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   drags its handle, checks the appended `fillet`, toggles to `chamfer`,
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), `selftest-move` (drags a sketch onto a face's
-  centre and another onto its centre line), and `layout` (touch, scroll and
+  centre and another onto its centre line), `selftest-visibility` (example
+  13's `cells` hidden by default, shown by its gutter eye, ghosted under
+  the caret, menu presets), and `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.
 - Real devices need a signing team (`bundle.iOS.developmentTeam` or

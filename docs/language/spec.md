@@ -280,7 +280,9 @@ inside the kernel.
   customizer, the CLI `-D wall=3mm`, an LLM). They take optional labels
   `min:` `max:` `step:` `options: [...]`.
 - **Exports** say what gets written out (§11). Without any `export`, the
-  CLI exports every top-level body. The viewport always shows every body.
+  CLI exports every top-level body. The viewport shows the exported bodies
+  and hides the others; hiding and showing bodies there is view state, not
+  part of the source (2026-10-12, design doc §4.5).
 - A `for` loop over a list or range runs its block once per element. Names
   bound inside a loop become **lists** outside it: `h` bound in a 4-pass
   loop is visible afterwards as `h[0]` … `h[3]`.

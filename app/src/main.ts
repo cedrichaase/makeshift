@@ -16,7 +16,7 @@ import {
 import { gpuInfo, runBench } from "./bench";
 import { createEditor, installGlobalHistoryKeys, type TextChange } from "./editor";
 import { EdgeTool, type Rendered } from "./edge-tool";
-import { FaceBar } from "./face-bar";
+import { FaceDims } from "./face-dims";
 import { SketchTool } from "./sketch-tool";
 import type { PreviewResult } from "./preview-loop";
 import { attachPointerLog } from "./pointer-log";
@@ -94,7 +94,7 @@ async function main(): Promise<void> {
       editor.highlightFeature(span, current?.tracker ?? null);
       $("status-selection").textContent = items.length > 1 ? `${items.length} selected` : "";
       edgeTool.onSelection(items, at);
-      faceBar.onSelection(items, at, edgeTool.active);
+      faceDims.onSelection(items, edgeTool.active);
     },
     faceDoubleClicked(face) {
       // Double-click a face: sketch on it (design doc §5.1).
@@ -240,7 +240,7 @@ async function main(): Promise<void> {
   };
   const edgeTool = new EdgeTool({ ...toolDeps, showInCode: (span) => editor.highlightFeature(span, null) });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
-  const faceBar = new FaceBar({ viewport, container: $("viewport"), rendered: () => current, sketchOn: (f) => sketchTool.sketchOn(f) });
+  const faceDims = new FaceDims({ viewport, container: $("viewport"), rendered: () => current });
 
   // --- document: which file the text belongs to, and unsaved changes ------
   const fileName = $("file-name");

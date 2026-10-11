@@ -112,7 +112,7 @@ build and learn); only layout and input mapping differ (§7, §8).
 |---|---|---|---|---|
 | Face | click | tap | orange fill with a soft glowing outline; its size beside its edges | feature statement highlighted |
 | Edge | click within the edge band | tap within the (wider) edge band | thick glowing orange line; its length (⌀ for a circle) in the context bar | feature statement highlighted |
-| Body | **Body** in a face's context bar, or double-click/tap a curved face or an edge | same | orange outline + tint | `body` header highlighted |
+| Body | double-click/tap a curved face or an edge | same | orange outline + tint | `body` header highlighted |
 | Sketch entity | click (in a sketch) | tap | orange stroke | entity line highlighted |
 | Sketch region | click inside a closed region | tap | orange hatch | `sketch` header highlighted |
 
@@ -120,6 +120,9 @@ build and learn); only layout and input mapping differ (§7, §8).
 double-click on a flat face starts a sketch on it (§5.1) instead of
 selecting the body. A selected face's context bar shows its extent in its
 own plane (`30 mm × 20 mm`, or `⌀` for a disc), **Sketch** and **Body**.
+**Changed 2026-10-11 (user):** a selected face has no context bar for now.
+Its size already shows beside its edges, double-click sketches on it, and
+selecting the body from it didn't help much yet.
 The selection glows: an outline pass around the selection overlays, drawn
 only while something is selected.
 
@@ -273,7 +276,7 @@ fillets on edge sets the expansions can't express.
 
 ### 4.3 Bodies
 
-Selecting a body (**Body** in a face's context bar) shows a **gizmo**: three axis
+Selecting a body (double-click a curved face or an edge) shows a **gizmo**: three axis
 arrows plus a free drag on the bed plane for moving, and three **rotation
 rings** about x, y, z through the body's centre.
 

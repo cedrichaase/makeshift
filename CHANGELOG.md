@@ -206,6 +206,13 @@ yet, so changes are grouped by date until 0.1.0.
 - A one-finger drag that starts on a face now orbits; only the mouse and the
   Pencil push/pull faces directly (design doc §4.1).
 
+### Removed
+- **Face context bar** (design doc §3.1): selecting a face no longer
+  shows the floating bar with its size, **Sketch**, **Body** and its name.
+  The size still shows beside the face's edges, double-click still
+  sketches on it, and double-clicking a curved face or an edge still
+  selects the body.
+
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - multi-line `text`, and fonts other than the bundled ones.

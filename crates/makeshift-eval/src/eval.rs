@@ -265,6 +265,8 @@ pub(crate) struct SketchRec {
     pub range: TextRange,
     pub body: Option<usize>,
     pub sketch: Rc<SketchVal>,
+    /// The block has `constrain` statements: the solver places its entities.
+    pub constrained: bool,
 }
 
 /// Names that evaluate to themselves as symbols (§6.3, §7.1 label values,
@@ -924,6 +926,7 @@ impl<'a> Evaluator<'a> {
         if let Some(b) = self.current_body() {
             let _ = b;
         }
+        let constrained = sk.block().is_some_and(|b| crate::solver::has_constraints(&b));
         let (scope, sb) = match sk.block() {
             Some(b) if crate::solver::has_constraints(&b) => {
                 if self.solve.is_some() {
@@ -970,6 +973,7 @@ impl<'a> Evaluator<'a> {
                 range,
                 body: self.current_body(),
                 sketch: sv.clone(),
+                constrained,
             });
         }
         let v = Value::Sketch(sv);

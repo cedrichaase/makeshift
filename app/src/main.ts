@@ -588,6 +588,74 @@ async function main(): Promise<void> {
     out.changed_lines = doc().split("\n").length - original.split("\n").length;
     log(`SELFTEST-SKETCH ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-move") {
+    // Moving sketches on a face (design doc §5.3, §5.4): a rectangle dragged
+    // near the face's centre snaps onto it; a circle dragged near the face's
+    // centre line snaps onto that line. Checks the HUD, the guides and the
+    // written literals, through the real UI and evaluator.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (type: string, p: { x: number; y: number }) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, { pointerId: 12, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    /** Drag, and report what the HUD and the guides showed just before the release. */
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire("pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire("pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const hud = document.getElementById("hud")?.textContent;
+      const guides = viewport.overlays.children.filter((o) => o.userData.guide).length;
+      fire("pointerup", to);
+      return { hud, guides };
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const line = (re: RegExp) => doc().split("\n").find((l) => re.test(l))?.trim();
+    /** World centre of a sketch's first shape in the latest render. */
+    const worldCenter = (name: string) => {
+      const s = current?.data.meta.sketches?.find((r) => r.name === name);
+      const c = s?.shapes?.[0]?.center;
+      if (!s || !c) return null;
+      return [0, 1, 2].map((k) => Math.round((s.frame.origin[k] + s.frame.u[k] * c[0] + s.frame.v[k] * c[1]) * 100) / 100);
+    };
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.source.includes("body block"));
+
+    sketchTool.setTool("rect");
+    fire("pointerdown", P(-14, -2, 20));
+    fire("pointermove", P(-4, 6, 20));
+    fire("pointerup", P(-4, 6, 20));
+    await settle(() => !!current?.data.meta.sketches?.some((s) => s.name === "sketch1"));
+    out.drawn = line(/rect at:/);
+    sketchTool.setTool("select");
+    const before = doc();
+    out.rect_drag = await drag(P(-9, 2, 20), P(-0.3, 0.2, 20));
+    await settle(() => doc() !== before && current?.source === doc());
+    out.rect_moved = line(/rect at:/);
+    out.rect_center = worldCenter("sketch1");
+
+    sketchTool.setTool("circle");
+    fire("pointerdown", P(12, 9, 20));
+    fire("pointermove", P(14, 9, 20));
+    fire("pointerup", P(14, 9, 20));
+    await settle(() => !!current?.data.meta.sketches?.some((s) => s.name === "sketch2"));
+    sketchTool.setTool("select");
+    const before2 = doc();
+    out.circle_drag = await drag(P(12, 9, 20), P(0.3, 9, 20));
+    await settle(() => doc() !== before2 && current?.source === doc());
+    out.circle_moved = line(/circle at:/);
+    out.circle_center = worldCenter("sketch2");
+    log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
+    await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the
     // default example, or keep orbiting a 100k-triangle mesh.

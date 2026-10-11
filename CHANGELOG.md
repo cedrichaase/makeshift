@@ -7,6 +7,24 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Moving sketches, with centre snaps** (design doc §5.3, §5.4, spec
+  §13): with Select, dragging a visible sketch moves the whole sketch on
+  its plane; the release shifts its point literals (`at:`, `from:`, `to:`,
+  `through:`, in each literal's own unit) and writes `at:` where it was
+  left at the origin. Its centre (its only shape's centre, or the middle
+  of its regions) snaps to the grid, and to the centre of the face it is
+  on, a hole in that face, or a rectangle or circle of another sketch on
+  the same plane, when the face or hole is a rectangle or a circle. Near
+  one of a rectangle's centre lines it snaps onto that line only (inside
+  the rectangle, for another sketch's). Dashed guides show the snap: a
+  centre cross and a radius for a circle, the line joining two opposite
+  edge midpoints (with a mark on each edge) for a rectangle; the label
+  says what it is centred on. Alt turns snapping off. A click still
+  selects. Sketches with constraints, computed positions, `at:` lists or
+  polylines say so in the status bar and stay put. The render payload's
+  sketch rows carry the profile's rectangles and circles and the literals
+  a move rewrites. `MAKESHIFT_BENCH=selftest-move` checks a face-centre
+  snap and a centre-line snap end to end.
 - **Push/pull preview** (design doc §4.1): while a face is dragged, the
   volume it adds shows as a translucent blue ghost; pushing in shows the
   resulting part solid with the removed volume as the ghost. The ghost is

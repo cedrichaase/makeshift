@@ -3,8 +3,8 @@
 use makeshift_kernel::Vec2;
 
 use crate::diag::{Diagnostic, EResult, err};
-use crate::eval::{Args, Evaluator};
-use crate::sketch::{self, Entity};
+use crate::eval::{Args, Evaluator, Lit};
+use crate::sketch::{self, Entity, PointLit};
 use crate::text;
 use crate::value::Value;
 
@@ -26,6 +26,49 @@ pub(crate) fn anchor2(s: &str) -> Option<Vec2> {
     Some(a)
 }
 
+/// Labels holding a point that moves with the entity.
+const POINT_LABELS: &[&str] = &["at", "from", "to", "through"];
+
+/// What moving an entity rewrites (design doc §5.4): every point label that
+/// is two plain literal lengths, plus an `at:` to insert where it defaults
+/// to the origin. Anything computed (a name, an expression, a param, a
+/// broadcast list) is moved in code instead.
+fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
+    if broadcast {
+        return Err("its `at:` is a list: move it in code".into());
+    }
+    if args.head == "polyline" {
+        return Err("a polyline's points are moved in code".into());
+    }
+    let num = |l: &Option<Lit>| match l {
+        Some(Lit::Num {
+            range,
+            value,
+            unit_mm,
+            param: None,
+        }) => Some((*range, *value, *unit_mm)),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for l in args.labels.iter().filter(|l| POINT_LABELS.contains(&l.name.as_str())) {
+        let point = match &l.lit {
+            Some(Lit::Tuple(v)) if v.len() == 2 => num(&v[0]).zip(num(&v[1])),
+            _ => None,
+        };
+        let Some((x, y)) = point else {
+            return Err(format!("`{}:` is computed: move it in code", l.name));
+        };
+        out.push(PointLit::Tuple { x, y });
+    }
+    if args.get("at").is_none()
+        && matches!(args.head.as_str(), "point" | "circle" | "rect" | "polygon" | "text")
+    {
+        let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
+        out.push(PointLit::Missing { at: after.end() });
+    }
+    Ok(out)
+}
+
 impl Evaluator<'_> {
     pub(crate) fn entity(&mut self, args: Args) -> EResult<Value> {
         let frame = self.sketch_frame().expect("sketch context");
@@ -40,6 +83,7 @@ impl Evaluator<'_> {
             None => None,
         };
         let broadcast = matches!(args.get("at"), Some((Value::List(_), _)));
+        let place = placement(&args, broadcast);
         let mut out = Vec::new();
         let count = ats.as_ref().map_or(1, |a| a.len());
         for i in 0..count {
@@ -48,6 +92,7 @@ impl Evaluator<'_> {
             let e = self.one_entity(&args, id, frame, at)?;
             let mut e = e;
             e.construction = construction;
+            e.place = Some(place.clone());
             out.push(Value::Entity(self.add_entity(e)));
         }
         Ok(if broadcast {

@@ -790,6 +790,7 @@ work.
 | Lock a sketch dimension | Append one `constrain` of a fixed form at the end of the sketch: `l.length == v`, `horizontal(l)`, `vertical(l)`, `l.angle == v`, `perpendicular(a, b)`, `corner(a, b) == v`. Turn the free end points of the line chain into `~` hints; the chain's first point stays plain. Typing a value into a lockable label sets it and locks it (added 2026-10-11) |
 | Unlock a sketch dimension | Remove that `constrain` line. A sketch with no `constrain` left gets plain values for its hints back (added 2026-10-11) |
 | Drag a sketch point | Rewrite the hint (or plain value) that controls it. In a sketch with constraints, then rewrite every hint of the chain to its solved position, rounded |
+| Drag a whole sketch on its plane | Shift every point literal of its entities (`at:`, `from:`, `to:`, `through:`) by the same amount, and write `at:` where it was left at the origin. Snapping it to a centre writes the resulting literals, not a relationship. A sketch with constraints or computed positions is moved in code (added 2026-10-11) |
 | Drag a body | Append `move by: (…)` at the end of the body; repeated moves edit that line (added 2026-10-11) |
 | Drag a body's rotation ring | Append `rotate axis: <a> angle: <v>` at the end of the body; rotating again about the same axis edits that line (added 2026-10-11) |
 | Rename in the GUI | Rename the binding and every reference (a language-server rename) |

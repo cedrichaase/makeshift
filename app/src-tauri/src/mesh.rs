@@ -188,6 +188,40 @@ pub struct SketchRow {
     /// several times): the GUI must not edit it. Frame and regions are
     /// those of the first evaluation.
     pub repeated: bool,
+    /// The profile's rectangles and circles (frame coordinates), for
+    /// centring on them (design doc §5.3).
+    pub shapes: Vec<SketchShape>,
+    /// What dragging the whole sketch rewrites (design doc §5.4); empty
+    /// when it can't be moved, and `move_note` says why.
+    pub moves: Vec<PointEdit>,
+    pub move_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum SketchShape {
+    /// Corners counter-clockwise from the rectangle's own bottom left.
+    Rect { center: [f64; 2], corners: [[f64; 2]; 4] },
+    Circle { center: [f64; 2], r: f64 },
+}
+
+/// A point literal `(x, y)` that a sketch move shifts, or, with `insert`,
+/// the place where a missing `at: (x, y)` goes (both spans empty there).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PointEdit {
+    pub x: NumSpan,
+    pub y: NumSpan,
+    pub insert: bool,
+}
+
+/// A numeric literal: span of the digits and sign (not the unit), value in
+/// mm, mm per unit.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NumSpan {
+    pub from: u32,
+    pub to: u32,
+    pub value_mm: f64,
+    pub unit_mm: f64,
 }
 
 /// A material region as polygons: `outer` counter-clockwise, `holes`

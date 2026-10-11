@@ -85,6 +85,20 @@ pub struct SketchUse {
     /// How many times the block was evaluated (> 1 in a loop or a macro
     /// called several times: the GUI must not edit it).
     pub evaluations: usize,
+    /// The rectangles and circles of the profile, for centring on them
+    /// (design doc §5.3).
+    pub shapes: Vec<SketchShape>,
+    /// Every point literal that moving the whole sketch shifts (design doc
+    /// §5.4), deduplicated, or why it can't be moved from the viewport.
+    pub moves: Result<Vec<sketch::PointLit>, String>,
+}
+
+/// A profile entity something can be centred on, in sketch coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SketchShape {
+    /// Corners counter-clockwise from the rectangle's own bottom left.
+    Rect { center: makeshift_kernel::Vec2, corners: [makeshift_kernel::Vec2; 4] },
+    Circle { center: makeshift_kernel::Vec2, r: f64 },
 }
 
 /// One reference expression and the final faces or edges it resolves to.
@@ -201,6 +215,20 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
         } else {
             sketch::assemble(&items)
         };
+        let shapes = items
+            .iter()
+            .filter_map(|i| match i {
+                sketch::Item::Entity(e) => match &e.props {
+                    sketch::Props::Rect { center, corners, .. } => Some(SketchShape::Rect {
+                        center: *center,
+                        corners: *corners,
+                    }),
+                    sketch::Props::Circle { c, r } => Some(SketchShape::Circle { center: *c, r: *r }),
+                    _ => None,
+                },
+                sketch::Item::Region(_) => None,
+            })
+            .collect();
         out.push(SketchUse {
             range: r.range,
             name: r.sketch.name.clone(),
@@ -208,7 +236,36 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
             frame: r.sketch.frame,
             profile,
             evaluations: 1,
+            shapes,
+            moves: sketch_moves(r),
         });
     }
     out
+}
+
+/// The point literals a move of the whole sketch shifts: those of every
+/// entity in it, construction and consumed ones included.
+fn sketch_moves(r: &eval::SketchRec) -> Result<Vec<sketch::PointLit>, String> {
+    if r.constrained {
+        return Err("the sketch has constraints: move it in code".into());
+    }
+    let mut out: Vec<sketch::PointLit> = Vec::new();
+    for i in &r.sketch.items {
+        let sketch::Item::Entity(e) = i else { continue };
+        match &e.place {
+            Some(Ok(points)) => {
+                for p in points {
+                    if !out.contains(p) {
+                        out.push(p.clone());
+                    }
+                }
+            }
+            Some(Err(m)) => return Err(format!("{}: {m}", e.kind)),
+            None => return Err(format!("a `{}` made this way is moved in code", e.kind)),
+        }
+    }
+    if out.is_empty() {
+        return Err("nothing in the sketch has a position to move".into());
+    }
+    Ok(out)
 }

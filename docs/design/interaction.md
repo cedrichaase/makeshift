@@ -774,8 +774,10 @@ Each step is usable on its own and keeps the corpus green.
 - **Step 5:** finger rule, typed values in the context bar, and param-name
   dragging are done. Typing during a drag is open.
 - **Step 6:** rectangle and circle, region display, and extrude/cut/through
-  drag are done. Snapping to geometry, line chains, arcs, slots, region
-  picking within a sketch, and Join | Cut | New body are open.
+  drag are done, and moving a whole sketch with centre snaps (face,
+  holes, other sketches' rectangles and circles; dashed guides). Snapping
+  to points and edges, line chains, arcs, slots, region picking within a
+  sketch, and Join | Cut | New body are open.
 - **Not started:** steps 7–10.
 - **Code to viewport (§3.5):** done.
 

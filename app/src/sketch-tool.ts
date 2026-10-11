@@ -18,6 +18,12 @@
 //   to face it, animating into an orthographic view. Done, Esc, or turning
 //   the sketch into material leaves it and animates back to perspective. A
 //   drag that starts off the face leaves it too, and orbits as usual.
+// - Moving (design doc §5.3, §5.4): with Select, dragging a visible sketch
+//   moves the whole sketch on its plane, rewriting its point literals on
+//   release. Its centre snaps to the grid, and to the centre of the face
+//   it sits on, a hole in it, or a rectangle or circle of another sketch on
+//   the same plane, or to one of a rectangle's centre lines. Dashed guides
+//   show what it is centred on. Alt turns all snapping off.
 
 import {
   BufferGeometry,
@@ -54,6 +60,7 @@ import {
   type Solid,
 } from "./sketch-text";
 import { applyChanges } from "./edge-ops";
+import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget } from "./sketch-snap";
 import { faceExtent } from "./measure";
 import type { PointerTool, Viewport } from "./viewport";
 
@@ -95,6 +102,19 @@ export class SketchTool implements PointerTool {
   /** Sketch mode: every shape goes on this plane, whatever is under the pointer. */
   private locked: Target | null = null;
   private readonly done: HTMLButtonElement;
+  /** Select tool: a press on a visible sketch, a move once it travels. */
+  private moving: {
+    row: SketchRow;
+    start: P2;
+    x: number;
+    y: number;
+    started: boolean;
+    /** Can't be moved from the viewport (the status bar said why). */
+    refused: boolean;
+    c0: P2 | null;
+    targets: SnapTarget[];
+    delta: P2;
+  } | null = null;
 
   constructor(d: SketchToolDeps) {
     this.d = d;
@@ -213,8 +233,14 @@ export class SketchTool implements PointerTool {
   down(e: PointerEvent): boolean | "orbit" {
     // Sketch mode: a drag that starts off the face leaves it and orbits.
     if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
-    if (this.tool === "select") return false;
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
+    if (this.tool === "select") {
+      const row = this.rowAt(e.clientX, e.clientY);
+      const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
+      if (!row || !start) return false;
+      this.moving = { row, start, x: e.clientX, y: e.clientY, started: false, refused: false, c0: null, targets: [], delta: [0, 0] };
+      return true;
+    }
     const target = this.targetAt(e.clientX, e.clientY);
     if (!target) return false;
     const p = this.toPlane(e.clientX, e.clientY, target.frame);
@@ -226,6 +252,7 @@ export class SketchTool implements PointerTool {
   }
 
   move(e: PointerEvent): void {
+    if (this.moving) return this.moveSketch(e);
     const dr = this.drawing;
     if (!dr) return;
     const p = this.toPlane(e.clientX, e.clientY, dr.target.frame);
@@ -246,6 +273,7 @@ export class SketchTool implements PointerTool {
   }
 
   up(_e: PointerEvent, cancelled: boolean): void {
+    if (this.moving) return this.endMove(cancelled);
     const dr = this.drawing;
     this.drawing = null;
     this.d.viewport.hideHud();
@@ -381,7 +409,7 @@ export class SketchTool implements PointerTool {
           new MeshBasicMaterial({ color: on ? 0xff9f3c : 0x7fb8ff, transparent: true, opacity: on ? 0.45 : 0.25, side: DoubleSide, depthWrite: false }),
         );
         m.renderOrder = 5;
-        m.userData.sketch = true;
+        m.userData.sketch = row.name;
         g.add(m);
         const segs: number[] = [];
         for (const loop of [reg.outer, ...reg.holes]) {
@@ -394,7 +422,7 @@ export class SketchTool implements PointerTool {
         const lg = new BufferGeometry();
         lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
         const l = new LineSegments(lg, new LineBasicMaterial({ color: on ? 0xff9f3c : 0x7fb8ff }));
-        l.userData.sketch = true;
+        l.userData.sketch = row.name;
         g.add(l);
       }
     }
@@ -444,19 +472,151 @@ export class SketchTool implements PointerTool {
   /** Select tool: a click inside a visible sketch's region makes it the active one. */
   private click(e: PointerEvent): boolean {
     if (this.tool !== "select") return false;
-    for (const row of this.visibleRows()) {
-      const p = this.toPlane(e.clientX, e.clientY, row.frame);
-      if (p && row.regions.some((r) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h)))) {
-        this.active = { name: row.name!, key: "" };
-        this.redraw();
-        return true;
-      }
+    const row = this.rowAt(e.clientX, e.clientY);
+    if (row) {
+      this.select(row);
+      return true;
     }
     if (this.active) {
       this.active = null;
       this.redraw();
     }
     return false;
+  }
+
+  /** The visible sketch whose material is under the pointer. */
+  private rowAt(x: number, y: number): SketchRow | null {
+    for (const row of this.visibleRows()) {
+      const p = this.toPlane(x, y, row.frame);
+      if (p && row.regions.some((r) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h)))) return row;
+    }
+    return null;
+  }
+
+  private select(row: SketchRow): void {
+    this.active = { name: row.name!, key: "" };
+    this.redraw();
+  }
+
+  // -------------------------------------------------------------------------
+  // Moving a sketch
+
+  private moveSketch(e: PointerEvent): void {
+    const mv = this.moving!;
+    if (!mv.started) {
+      if (Math.hypot(e.clientX - mv.x, e.clientY - mv.y) < 4) return;
+      mv.started = true;
+      if (!mv.row.moves?.length) {
+        mv.refused = true;
+        this.d.status(`can't move ${mv.row.name}: ${mv.row.move_note ?? "it has nothing to move"}`, true);
+        return;
+      }
+      this.dragging = true;
+      const r = this.d.rendered();
+      const f = mv.row.frame;
+      mv.c0 = sketchCenter(mv.row);
+      mv.targets = r ? [...faceTargets(r.data, f), ...sketchTargets(r.data.meta.sketches ?? [], mv.row, f)] : [];
+    }
+    if (mv.refused) return;
+    const p = this.toPlane(e.clientX, e.clientY, mv.row.frame);
+    if (!p) return;
+    const grid = e.altKey ? 0 : this.grid();
+    const raw: P2 = [p[0] - mv.start[0], p[1] - mv.start[1]];
+    let delta: P2 = [snap(raw[0], grid), snap(raw[1], grid)];
+    let guides: Guide[] = [];
+    let on: string[] = [];
+    if (mv.c0) {
+      const c0 = mv.c0;
+      let c: P2 = [snap(c0[0] + raw[0], grid), snap(c0[1] + raw[1], grid)];
+      if (!e.altKey) ({ p: c, guides, on } = snapCenter(c, mv.targets, 8 * this.d.viewport.mmPerPx()));
+      delta = [r2(c[0] - c0[0]), r2(c[1] - c0[1])];
+    }
+    mv.delta = delta;
+    this.offsetSketch(mv.row, delta);
+    this.showGuides(mv.row.frame, guides);
+    const where = mv.c0
+      ? `at (${formatLiteral(mv.c0[0] + delta[0], 1)}, ${formatLiteral(mv.c0[1] + delta[1], 1)})`
+      : `by (${formatLiteral(delta[0], 1)}, ${formatLiteral(delta[1], 1)})`;
+    this.d.viewport.showHud(e.clientX, e.clientY, on.length ? `centred on ${[...new Set(on)].join(" and ")}` : `${mv.row.name} ${where}`);
+  }
+
+  private endMove(cancelled: boolean): void {
+    const mv = this.moving!;
+    this.moving = null;
+    this.dragging = false;
+    this.d.viewport.hideHud();
+    this.showGuides(mv.row.frame, []);
+    if (!mv.started) {
+      if (!cancelled) this.select(mv.row);
+      return;
+    }
+    const r = this.d.rendered();
+    const [dx, dy] = mv.delta;
+    if (cancelled || mv.refused || !r || (dx === 0 && dy === 0)) return this.redraw();
+    const plan = planMove(this.d.doc(), mv.row.moves ?? [], mv.delta, (pos, assoc) => r.tracker.changes.mapPos(pos, assoc));
+    if (!plan) {
+      this.d.status(`${mv.row.name} was edited since the last render: try again`, true);
+      return this.redraw();
+    }
+    // The overlays stay shifted until the render of the moved sketch redraws them.
+    this.active = { name: mv.row.name!, key: "" };
+    this.d.apply(plan);
+  }
+
+  /** Shift a sketch's overlays (and its handle) while it is dragged; the next render redraws them. */
+  private offsetSketch(row: SketchRow, d: P2): void {
+    const w = this.planeVector(row.frame, d);
+    for (const o of this.d.viewport.overlays.children) if (o.userData.sketch === row.name) o.position.copy(w);
+    this.placeHandle();
+    this.d.viewport.requestRender();
+  }
+
+  private planeVector(f: PlaneFrame, d: P2): Vector3 {
+    return new Vector3(...f.u).multiplyScalar(d[0]).addScaledVector(new Vector3(...f.v), d[1]);
+  }
+
+  /** Dashed snap guides (design doc §5.3): a circle's centre and radius, a rectangle's centre line. */
+  private showGuides(f: PlaneFrame, guides: Guide[]): void {
+    const g = this.d.viewport.overlays;
+    for (const o of [...g.children].filter((o) => o.userData.guide)) {
+      g.remove(o);
+      (o as LineSegments).geometry.dispose();
+    }
+    if (!guides.length) return this.d.viewport.requestRender();
+    const px = this.d.viewport.mmPerPx();
+    const segs: number[] = [];
+    const put = (a: P2, b: P2) => {
+      for (const p of [a, b]) {
+        const w = new Vector3(...f.origin).add(this.planeVector(f, p)).addScaledVector(new Vector3(...f.n), 0.1);
+        segs.push(w.x, w.y, w.z);
+      }
+    };
+    const dashed = (a: P2, b: P2) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let t = 0; t < len; t += 7 * px) put(lerp(a, b, t / len), lerp(a, b, Math.min(len, t + 4 * px) / len));
+    };
+    const tick = 6 * px;
+    for (const gd of guides) {
+      if (gd.kind === "radius") {
+        const [cx, cy] = gd.c;
+        put([cx - tick, cy], [cx + tick, cy]);
+        put([cx, cy - tick], [cx, cy + tick]);
+        dashed(gd.c, [cx + gd.r * Math.SQRT1_2, cy + gd.r * Math.SQRT1_2]);
+      } else {
+        dashed(gd.a, gd.b);
+        // a short mark along each edge at its midpoint
+        const len = Math.hypot(gd.b[0] - gd.a[0], gd.b[1] - gd.a[1]) || 1;
+        const along: P2 = [(-(gd.b[1] - gd.a[1]) / len) * tick, ((gd.b[0] - gd.a[0]) / len) * tick];
+        for (const m of [gd.a, gd.b]) put([m[0] - along[0], m[1] - along[1]], [m[0] + along[0], m[1] + along[1]]);
+      }
+    }
+    const lg = new BufferGeometry();
+    lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
+    const l = new LineSegments(lg, new LineBasicMaterial({ color: 0xffd27f, depthTest: false, transparent: true }));
+    l.renderOrder = 10;
+    l.userData.guide = true;
+    g.add(l);
+    this.d.viewport.requestRender();
   }
 
   // -------------------------------------------------------------------------
@@ -477,6 +637,8 @@ export class SketchTool implements PointerTool {
     cy /= reg.outer.length;
     const f = row.frame;
     const p = new Vector3(...f.origin).addScaledVector(new Vector3(...f.u), cx).addScaledVector(new Vector3(...f.v), cy);
+    const mv = this.moving;
+    if (mv?.started && mv.row.name === row.name) p.add(this.planeVector(f, mv.delta));
     return { p, n: new Vector3(...f.n), row };
   }
 
@@ -589,4 +751,12 @@ export class SketchTool implements PointerTool {
       h.addEventListener("pointercancel", upL);
     });
   }
+}
+
+function lerp(a: P2, b: P2, t: number): P2 {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+}
+
+function r2(x: number): number {
+  return Math.round(x * 100) / 100 + 0;
 }

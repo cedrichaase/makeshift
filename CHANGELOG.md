@@ -61,6 +61,8 @@ yet, so changes are grouped by date until 0.1.0.
 - The IPC and viewport benchmarks get their synthetic torus from a
   `bench_mesh` command. The `# stub:` directives are gone along with the
   stub.
+- Click-dragging (or one-finger dragging) the viewport now orbits the other
+  way horizontally. Vertical drag and trackpad scroll are unchanged.
 
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):

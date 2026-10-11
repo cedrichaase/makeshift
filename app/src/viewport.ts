@@ -375,7 +375,8 @@ export class Viewport {
     const h = this.renderer.domElement.clientHeight;
     switch (this.mode) {
       case "orbit":
-        this.rig.orbit(dx, dy, h);
+        // Horizontal is inverted: dragging right turns the model right.
+        this.rig.orbit(-dx, dy, h);
         break;
       case "pan":
         this.rig.pan(dx, dy, h);

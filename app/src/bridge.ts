@@ -36,9 +36,49 @@ export async function benchMeshJson(triangles: number): Promise<MeshData> {
     normals: new Float32Array(r.normals),
     indices: new Uint32Array(r.indices),
     faceIds: new Uint32Array(r.face_ids),
+    edgePoints: new Float32Array(),
+    edgeIds: new Uint32Array(),
     meta: r.meta,
     byteLength: 0,
   };
+}
+
+/** Text to insert so a reference can name an unbound feature (spec §13 lazy naming). */
+export interface BindingInsert {
+  /** UTF-16 offset in the source the reference was computed for. */
+  at: number;
+  /** e.g. `cut1 = ` */
+  text: string;
+}
+
+export interface RefResult {
+  ok: boolean;
+  /** The reference to write, e.g. `b.edges.parallel(z)` (spec §8). */
+  reference: string;
+  /** Global edge ids the reference resolves to (the selection after an expansion). */
+  edges: number[];
+  stability: "generator" | "selector" | "pick";
+  binding: BindingInsert | null;
+  message: string | null;
+}
+
+/** How to widen an edge selection (design doc §3.3). */
+export type Expansion = "loop" | "parallel";
+
+/**
+ * The most stable reference for a set of edges of one body, or for the set an
+ * expansion of one edge gives (spec §8, design doc §3.4). Ids are those of a
+ * render of exactly `source`. The Rust side re-evaluates and verifies.
+ */
+export async function selectReference(
+  source: string,
+  body: string,
+  edges: number[],
+  expand: Expansion | null = null,
+  face: number | null = null,
+): Promise<RefResult> {
+  if (!inTauri) return { ok: false, reference: "", edges, stability: "pick", binding: null, message: "not running inside Tauri" };
+  return invoke<RefResult>("select_reference", { source, body, edges, expand, face });
 }
 
 export interface OpenedFile {

@@ -23,6 +23,7 @@ Read before changing behaviour:
 | `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace; it renders with `makeshift-eval` (`model.rs`, macOS only) |
 | `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
+| `docs/design/` | interaction concept: what the viewport does vs. what stays in code, desktop and iPad (`interaction.md`) |
 | `docs/research/` | kernel comparison and spike, fasteners, evaluator notes, UI spike |
 | `tools/shiftcheck.py` | original Python checker, superseded by `makeshift check`; kept for reference |
 

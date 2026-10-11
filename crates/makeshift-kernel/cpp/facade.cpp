@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <BRepAdaptor_Curve.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
@@ -976,6 +977,33 @@ rust::Vec<EdgeInfo> edge_infos(const Shape& s) {
     v.push_back(ei);
   }
   return v;
+}
+
+void edge_polylines(const Shape& s, double lin_defl, double ang_defl, EdgePolylines& out) {
+  guarded("edge_polylines", [&] {
+    auto push = [&](const gp_Pnt& p) {
+      out.points.push_back(p.X());
+      out.points.push_back(p.Y());
+      out.points.push_back(p.Z());
+    };
+    out.offsets.push_back(0);
+    for (int i = 1; i <= s.edges.Extent(); ++i) {
+      const TopoDS_Edge& e = TopoDS::Edge(s.edges(i));
+      if (!BRep_Tool::Degenerated(e)) {
+        BRepAdaptor_Curve c(e);
+        if (c.GetType() == GeomAbs_Line) {
+          push(c.Value(c.FirstParameter()));
+          push(c.Value(c.LastParameter()));
+        } else {
+          // sequential sampling along the curve's parameter: deterministic
+          GCPnts_TangentialDeflection d(c, ang_defl, lin_defl, 2);
+          for (int k = 1; k <= d.NbPoints(); ++k) push(d.Value(k));
+        }
+      }
+      out.offsets.push_back(uint32_t(out.points.size() / 3));
+    }
+    return 0;
+  });
 }
 
 rust::Vec<uint32_t> face_edges(const Shape& s, uint32_t face) {

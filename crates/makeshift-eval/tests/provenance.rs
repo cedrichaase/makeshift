@@ -37,7 +37,7 @@ fn by_ref<'a>(s: &'a [FaceSource], r: &str) -> &'a FaceSource {
 }
 
 /// The literal text a term points at.
-fn text<'a>(src: &'a str, r: makeshift_syntax::TextRange) -> &'a str {
+fn text(src: &str, r: makeshift_syntax::TextRange) -> &str {
     &src[r]
 }
 
@@ -143,9 +143,9 @@ fn extrude_units_sign_and_symmetry() {
 
 #[test]
 fn expressions_and_names_are_not_draggable() {
-    for by in ["h", "2 * 3", "(2, 3).x"] {
+    for by in ["h - 1", "2 * 3", "(2, 3).x", "w"] {
         let src = format!(
-            "param h = 12mm\nsketch p on: xy\n  circle d: 10\n\nbody a\n  e = extrude p by: {by}\n"
+            "param h = 12mm\nw = 3mm\nsketch p on: xy\n  circle d: 10\n\nbody a\n  e = extrude p by: {by}\n"
         );
         let s = sources(&src);
         for r in ["e.end", "e.start"] {
@@ -158,6 +158,62 @@ fn expressions_and_names_are_not_draggable() {
             );
         }
     }
+}
+
+/// §13: a face driven by a bare `param` name edits the param's default.
+#[test]
+fn bare_param_names_drive_their_default() {
+    let src = "param h = 12mm\nsketch p on: xy\n  circle d: 10\n\nbody a\n  e = extrude p by: h\n";
+    let s = sources(src);
+    let t = &by_ref(&s, "e.end")
+        .driver
+        .as_ref()
+        .expect("draggable")
+        .terms;
+    assert_eq!(t.len(), 1);
+    assert_eq!(text(src, t[0].range), "12");
+    assert_eq!(t[0].param.as_deref(), Some("h"));
+    assert_eq!((t[0].value, t[0].unit_mm, t[0].scale), (12.0, 1.0, 1.0));
+
+    // a box size component; the linked `at:` stays a plain literal
+    let src = "param w = 4cm\nbody t\n  b = box size: (w, 30, 20)\n";
+    let s = sources(src);
+    let right = by_ref(&s, "b.right").driver.as_ref().unwrap();
+    assert_eq!(text(src, right.terms[0].range), "4");
+    assert_eq!(right.terms[0].param.as_deref(), Some("w"));
+    assert_eq!(right.terms[0].unit_mm, 10.0);
+    assert!(right.terms[1].insert.is_some() && right.terms[1].param.is_none());
+
+    // the linked `at:` is the same param: refused
+    let src = "param w = 4\nbody t\n  b = box size: (w, 30, 20) at: (w, 0, 0)\n";
+    let s = sources(src);
+    assert!(by_ref(&s, "b.top").driver.is_some());
+    let right = by_ref(&s, "b.right");
+    assert!(right.driver.is_none());
+    assert!(right.why_not.as_deref().unwrap().contains("parameter `w`"));
+
+    // shadowed by a loop variable, or a param with an expression default
+    let src = "param h = 2\nparam g = h * 2\nbody t\n  b = box size: (1, 1, g)\n  for h in 3..=3\n    c = cylinder d: 1 h: h at: (10, 0, 0)\n";
+    let s = sources(src);
+    assert!(by_ref(&s, "b.top").driver.is_none());
+    assert_eq!(
+        by_ref(&s, "c.top").why_not.as_deref(),
+        Some("`h:` is not a single number")
+    );
+    // overridden by -D: the default literal no longer drives the face
+    let mut k = OcctKernel::new();
+    let src = "param h = 12mm\nbody t\n  b = box size: (1, 1, h)\n";
+    let out = evaluate(
+        &mut k,
+        src,
+        &Options {
+            overrides: vec![("h".into(), "5mm".into())],
+        },
+    )
+    .unwrap();
+    let s = face_sources(&k, &out, 0).unwrap();
+    let top = s.iter().flatten().find(|f| f.reference == "b.top").unwrap();
+    assert!(top.driver.is_none());
 }
 
 #[test]

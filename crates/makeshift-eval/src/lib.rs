@@ -19,6 +19,7 @@ mod features;
 pub mod geom;
 mod members;
 pub mod provenance;
+pub mod refwriter;
 pub mod render;
 pub mod sketch;
 mod solver;
@@ -28,7 +29,7 @@ pub mod value;
 use std::time::{Duration, Instant};
 
 pub use diag::{Diagnostic, Level};
-pub use eval::{ExportReq, LabelSource, Lit, Options, StepMeta};
+pub use eval::{ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeValue, StepMeta};
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;
@@ -57,6 +58,42 @@ pub struct Outcome {
     pub elapsed: Duration,
     /// Sketch entity id → name, for printing `.side(r.left)` references.
     pub entity_names: HashMap<u32, String>,
+    /// Every reference expression of the source (generator names,
+    /// selectors, `edge(...)`), with what it resolves to in its body's
+    /// final shape. Sorted by range; a reference evaluated several times
+    /// (a loop) is the union. References whose faces or edges no longer
+    /// exist at the end (a filleted edge) are left out.
+    pub refs: Vec<RefUse>,
+    /// Every sketch block that was evaluated, once per block, in the order
+    /// of their first evaluation (for the GUI, §13).
+    pub sketches: Vec<SketchUse>,
+}
+
+/// A sketch block and its profile, as evaluated.
+#[derive(Clone, Debug)]
+pub struct SketchUse {
+    /// The whole `sketch` statement, header to last statement.
+    pub range: TextRange,
+    pub name: Option<String>,
+    /// Index into [`Outcome::bodies`] of the enclosing body, if any.
+    pub body: Option<usize>,
+    /// The sketch's frame (§6.2), of its first evaluation.
+    pub frame: geom::Frame,
+    /// The profile of its first evaluation, as `extrude` would use it
+    /// (§6.4), or why there is none (open outlines, no entities).
+    pub profile: Result<makeshift_kernel::Region, String>,
+    /// How many times the block was evaluated (> 1 in a loop or a macro
+    /// called several times: the GUI must not edit it).
+    pub evaluations: usize,
+}
+
+/// One reference expression and the final faces or edges it resolves to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefUse {
+    pub range: TextRange,
+    pub body: usize,
+    pub faces: Vec<u32>,
+    pub edges: Vec<u32>,
 }
 
 /// The evaluation failed: syntax errors, or the first evaluation error,
@@ -77,6 +114,27 @@ impl std::fmt::Display for Failure {
 
 /// Parses and evaluates `src`.
 pub fn evaluate(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Outcome, Failure> {
+    run(k, src, opts, None).map(|(o, _)| o)
+}
+
+/// Like [`evaluate`], and also evaluates `probe`'s expressions at the end of
+/// its body, one result per expression (in order). If the body is never
+/// reached the results are empty.
+pub fn evaluate_probe(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+    probe: Probe,
+) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
+    run(k, src, opts, Some(probe))
+}
+
+fn run(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+    probe: Option<Probe>,
+) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
     let start = Instant::now();
     let parse = makeshift_syntax::parse(src);
     if !parse.errors().is_empty() {
@@ -94,26 +152,32 @@ pub fn evaluate(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Outcome
         });
     }
     let mut ev = eval::Evaluator::new(k, src, opts);
+    ev.probe = probe;
     let r = ev.run(&parse.tree());
     let mut warnings = ev.warnings.take();
     match r {
-        Ok(()) => Ok(Outcome {
-            bodies: std::mem::take(&mut ev.bodies)
-                .into_iter()
-                .map(|b| Body {
-                    name: b.name,
-                    shape: b.timeline.current(),
-                    range: b.range,
-                    steps: b.timeline.steps.len(),
-                    timeline: b.timeline,
-                    meta: b.meta,
-                })
-                .collect(),
-            exports: ev.exports,
-            warnings,
-            elapsed: start.elapsed(),
-            entity_names: ev.entity_names,
-        }),
+        Ok(()) => Ok((
+            Outcome {
+                refs: ev.final_refs(),
+                sketches: sketch_uses(&ev.sketches),
+                bodies: std::mem::take(&mut ev.bodies)
+                    .into_iter()
+                    .map(|b| Body {
+                        name: b.name,
+                        shape: b.timeline.current(),
+                        range: b.range,
+                        steps: b.timeline.steps.len(),
+                        timeline: b.timeline,
+                        meta: b.meta,
+                    })
+                    .collect(),
+                exports: std::mem::take(&mut ev.exports),
+                warnings,
+                elapsed: start.elapsed(),
+                entity_names: std::mem::take(&mut ev.entity_names),
+            },
+            std::mem::take(&mut ev.probe_results),
+        )),
         Err(e) => {
             warnings.push(*e);
             Err(Failure {
@@ -121,4 +185,30 @@ pub fn evaluate(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Outcome
             })
         }
     }
+}
+
+/// One [`SketchUse`] per sketch block, from its first evaluation.
+fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
+    let mut out: Vec<SketchUse> = Vec::new();
+    for r in recs {
+        if let Some(u) = out.iter_mut().find(|u| u.range == r.range) {
+            u.evaluations += 1;
+            continue;
+        }
+        let items = r.sketch.profile_items();
+        let profile = if items.is_empty() {
+            Err("every entity is construction geometry or consumed".to_string())
+        } else {
+            sketch::assemble(&items)
+        };
+        out.push(SketchUse {
+            range: r.range,
+            name: r.sketch.name.clone(),
+            body: r.body,
+            frame: r.sketch.frame,
+            profile,
+            evaluations: 1,
+        });
+    }
+    out
 }

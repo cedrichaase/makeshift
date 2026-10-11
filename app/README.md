@@ -149,7 +149,10 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
 - Bench modes (`SIMCTL_CHILD_MAKESHIFT_BENCH=…`, or `MAKESHIFT_BENCH` on
   desktop): `1` (full), `lite` (no 1M mesh), `webgl`, `idle`, `100k` (orbit),
   `selftest` (drags the extrude demo's cap 7 mm up, checks the `by:` rewrite
-  and the new geometry, then Cmd+Z), and `layout` (touch, scroll and
+  and the new geometry, then Cmd+Z), `selftest-fillet` (clicks a box edge,
+  drags its handle, checks the appended `fillet`, toggles to `chamfer`,
+  undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
+  circle from the bed), and `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.
 - Real devices need a signing team (`bundle.iOS.developmentTeam` or

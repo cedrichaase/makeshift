@@ -63,7 +63,7 @@ const BUILTIN_FUNCTIONS: &[&str] = &[
     "abs", "min", "max", "floor", "ceil", "round", "clamp", "sqrt", "sin", "cos", "tan", "asin", "acos",
     "atan2", "len", "sum", "range", "grid", "polar", "lerp", "str", "intersect", "edge", "horizontal",
     "vertical", "parallel", "perpendicular", "tangent", "coincident", "on", "equal", "concentric",
-    "midpoint", "symmetric", "distance", "angle",
+    "midpoint", "symmetric", "distance", "angle", "corner",
 ];
 
 /// Anchor names: `center` and the compass/box corner names (§6.3, §7.1).

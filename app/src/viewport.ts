@@ -1,14 +1,20 @@
 // three.js viewport: WebGPURenderer (falls back to its WebGL2 backend), Z-up
-// print bed, face picking and the push/pull prototype.
+// print bed, face/edge/body selection and push/pull (design doc
+// docs/design/interaction.md §3, §4, §8).
 //
 // All input goes through Pointer Events so mouse, trackpad, touch and Apple
 // Pencil share one code path:
-//   mouse:    left-drag empty space = orbit, left-drag an editable face =
-//             push/pull, right/middle-drag or shift+left = pan, wheel = zoom
+//   mouse:    click selects (Shift/Cmd-click toggles, double-click selects the
+//             body), left-drag empty space = orbit, left-drag an editable face
+//             = push/pull, right/middle-drag or shift+left-drag = pan, wheel =
+//             zoom
 //   trackpad: two-finger scroll = orbit, shift+scroll = pan, pinch = zoom
 //             (ctrl+wheel in Chromium/WebKitGTK, GestureEvent in WKWebView)
-//   touch:    one finger = orbit or push/pull, two fingers = pinch-zoom + pan
-//   pen:      like one finger; hover (iPad M-series) highlights faces
+//   touch:    tap toggles selection, double-tap selects the body, one finger
+//             = orbit (fingers never drag faces), two fingers = pinch + pan
+//   pen:      tap toggles, drag an editable face = push/pull, otherwise
+//             orbit; hover (iPad M-series) highlights
+// Edges win over faces within a screen-space band that is wider for fingers.
 
 import {
   BufferAttribute,
@@ -17,6 +23,7 @@ import {
   DirectionalLight,
   DoubleSide,
   EdgesGeometry,
+  Matrix4,
   GridHelper,
   Group,
   HemisphereLight,
@@ -38,20 +45,35 @@ import {
 import { CameraRig } from "./camera-rig";
 import type { FaceInfo, MeshData } from "./mesh";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
+import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
 
 export interface ViewportCallbacks {
   /** Push/pull released: write `valueMm` into the face's source literal. */
   commitFaceEdit(face: FaceInfo, valueMm: number): boolean;
-  hoverChanged(face: FaceInfo | null): void;
-  /** A face was clicked or grabbed (or the selection was cleared / re-resolved after a render). */
-  selectionChanged(face: FaceInfo | null): void;
+  hoverChanged(item: Item | null): void;
+  /**
+   * The selection changed: by a click or tap (`at` is where), or carried over
+   * to a new render (`at` null).
+   */
+  selectionChanged(items: Item[], at: { x: number; y: number } | null): void;
   pointerInfo(text: string): void;
 }
 
 interface Pick {
-  face: FaceInfo;
+  item: Item;
+  /** The face under the pointer, also when an edge won. */
+  face: FaceInfo | null;
   point: Vector3;
-  triangle: number;
+}
+
+/** Where to put an edge's fillet/chamfer handle (design doc §4.2). */
+export interface EdgeFrame {
+  /** Middle of the edge, by length. */
+  mid: Vector3;
+  /** Unit vector into the material, halfway between the two faces. */
+  inward: Vector3;
+  /** Angle between the two faces' outward normals at `mid` (π/2 for a box edge). */
+  dihedral: number;
 }
 
 interface Drag {
@@ -64,7 +86,14 @@ interface Drag {
   startY: number;
 }
 
-type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch";
+type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
+
+/** A tool (e.g. a sketch shape) that owns a one-pointer gesture when `down` returns true. */
+export interface PointerTool {
+  down(e: PointerEvent): boolean;
+  move(e: PointerEvent): void;
+  up(e: PointerEvent, cancelled: boolean): void;
+}
 
 const COLORS = {
   background: 0x1b1e24,
@@ -72,6 +101,7 @@ const COLORS = {
   edges: 0x2a2f38,
   hover: 0x7fb8ff,
   selected: 0xff9f3c,
+  modelEdges: 0x15181d,
   bed: 0x23272f,
 };
 
@@ -93,8 +123,21 @@ export class Viewport {
   private data: MeshData | null = null;
   private readonly hoverMesh: Mesh;
   private readonly selectMesh: Mesh;
-  private hovered: FaceInfo | null = null;
-  private selected: FaceInfo | null = null;
+  private readonly hoverEdges: Mesh;
+  private readonly selectEdges: Mesh;
+  private hovered: Item | null = null;
+  /** Faces and edges a reference under the editor's caret resolves to (design doc §3.5). */
+  private refFaces: number[] = [];
+  private refEdges: number[] = [];
+  private selection: Item[] = [];
+  /** Segment indices per edge id. */
+  private edgeSegs: number[][] = [];
+  /** Camera distance the edge highlight tubes were built for. */
+  private tubeDistance = 0;
+  private lastClick: { t: number; x: number; y: number } | null = null;
+  private downShift = false;
+  /** Showing a candidate mesh during a fillet drag: no overlays, no picking. */
+  private previewing = false;
   private readonly raycaster = new Raycaster();
 
   private readonly pointers = new Map<number, { x: number; y: number; type: string }>();
@@ -129,6 +172,7 @@ export class Viewport {
 
     this.scene.add(makeBed());
     this.scene.add(this.partGroup);
+    this.scene.add(this.overlays);
 
     const overlay = (color: number, opacity: number) =>
       new Mesh(
@@ -139,7 +183,11 @@ export class Viewport {
     this.selectMesh = overlay(COLORS.selected, 0.6);
     this.hoverMesh.renderOrder = 1;
     this.selectMesh.renderOrder = 2;
-    this.partGroup.add(this.hoverMesh, this.selectMesh);
+    this.hoverEdges = overlay(COLORS.hover, 0.95);
+    this.selectEdges = overlay(COLORS.selected, 1);
+    this.hoverEdges.renderOrder = 3;
+    this.selectEdges.renderOrder = 4;
+    this.partGroup.add(this.hoverMesh, this.selectMesh, this.hoverEdges, this.selectEdges);
 
     container.prepend(renderer.domElement);
     this.attachInput(renderer.domElement);
@@ -168,7 +216,7 @@ export class Viewport {
   // -------------------------------------------------------------------------
   // Mesh
 
-  setMesh(data: MeshData, opts: { fit: boolean }): void {
+  setMesh(data: MeshData, opts: { fit: boolean; preview?: boolean }): void {
     if (this.part) {
       this.part.geometry.dispose();
       this.partGroup.remove(this.part);
@@ -190,28 +238,71 @@ export class Viewport {
       new MeshStandardMaterial({ color: COLORS.part, roughness: 0.65, metalness: 0.0, side: DoubleSide }),
     );
     this.partGroup.add(this.part);
-    if (data.indices.length / 3 <= EDGE_TRI_LIMIT) {
+    if (data.edgeIds.length > 0) {
+      // Real B-rep edges from the kernel.
+      const eg = new BufferGeometry();
+      eg.setAttribute("position", new BufferAttribute(data.edgePoints, 3));
+      this.edges = new LineSegments(eg, new LineBasicMaterial({ color: COLORS.modelEdges }));
+      this.partGroup.add(this.edges);
+    } else if (data.indices.length / 3 <= EDGE_TRI_LIMIT) {
       this.edges = new LineSegments(new EdgesGeometry(geo, 25), new LineBasicMaterial({ color: COLORS.edges }));
       this.partGroup.add(this.edges);
     }
-    this.data = data;
 
-    // Keep the selection if the same face still exists; drop the push/pull
-    // preview offset now that the real geometry has arrived.
-    // Names are not unique (a split face, a loop), so prefer the same id.
-    const prev = this.selected;
-    const same = (f: FaceInfo) => prev !== null && f.name === prev.name && f.body === prev.body;
-    const byId = prev ? data.meta.faces[prev.id] : undefined;
-    const sel = byId && same(byId) ? byId : data.meta.faces.find(same);
-    this.selected = sel ?? null;
-    if (prev) this.cb.selectionChanged(this.selected);
+    if (opts.preview) {
+      // A candidate during a drag: geometry only. Picking and selection keep
+      // referring to the last real render until it is replaced.
+      this.previewing = true;
+      for (const m of [this.selectMesh, this.hoverMesh, this.selectEdges, this.hoverEdges]) m.visible = false;
+      this.requestRender();
+      return;
+    }
+    this.previewing = false;
+    this.refFaces = [];
+    this.refEdges = [];
+    const before = this.data?.meta ?? null;
+    this.data = data;
+    this.edgeSegs = [];
+    for (let s = 0; s < data.edgeIds.length; s++) (this.edgeSegs[data.edgeIds[s]] ??= []).push(s);
+
+    // Keep the selection where the same faces and edges still exist (by name,
+    // not id: ids change between renders), and drop the push/pull preview
+    // offset now that the real geometry has arrived.
+    const prev = this.selection;
+    this.selection = before ? remapSelection(prev, before, data.meta) : [];
+    if (prev.length) this.cb.selectionChanged(this.selection, null);
     this.hovered = null;
-    this.setOverlay(this.selectMesh, this.selected);
-    this.setOverlay(this.hoverMesh, null);
+    this.refreshOverlays();
     this.selectMesh.position.set(0, 0, 0);
     this.hideHud();
     if (opts.fit) this.fit();
     this.requestRender();
+  }
+
+  /** Highlight what a reference in the code resolves to (empty lists clear it). */
+  showReference(faces: number[], edges: number[]): void {
+    if (faces.join() === this.refFaces.join() && edges.join() === this.refEdges.join()) return;
+    this.refFaces = faces;
+    this.refEdges = edges;
+    this.refreshOverlays();
+    this.requestRender();
+  }
+
+  /** Replace the selection (e.g. with an expansion's edges) without a click. */
+  setSelection(items: Item[]): void {
+    this.selection = items;
+    this.refreshOverlays();
+    this.cb.selectionChanged(items, null);
+    this.requestRender();
+  }
+
+  get selected(): Item[] {
+    return this.selection;
+  }
+
+  /** The mesh the selection and picking refer to (not a drag preview). */
+  get mesh(): MeshData | null {
+    return this.data;
   }
 
   /** World point → client (CSS pixel) coordinates. */
@@ -235,11 +326,27 @@ export class Viewport {
     this.requestRender();
   }
 
-  /** Highlight geometry: a copy of the face's triangles, nudged along their normals. */
-  private setOverlay(target: Mesh, face: FaceInfo | null): void {
+  private refreshOverlays(): void {
+    this.tubeDistance = 0; // set again if any edge highlight is built
+    const faces = new Set<number>();
+    const edges: number[] = [];
+    for (const it of this.selection) {
+      if (it.kind === "face") faces.add(it.id);
+      else if (it.kind === "edge") edges.push(it.id);
+      else for (const f of this.data?.meta.faces ?? []) if (f.body === it.name) faces.add(f.id);
+    }
+    this.setOverlay(this.selectMesh, faces);
+    this.setEdgeOverlay(this.selectEdges, edges);
+    const h = this.hovered && !this.selection.some((s) => sameItem(s, this.hovered!)) ? this.hovered : null;
+    this.setOverlay(this.hoverMesh, new Set([...(h?.kind === "face" ? [h.id] : []), ...this.refFaces]));
+    this.setEdgeOverlay(this.hoverEdges, [...(h?.kind === "edge" ? [h.id] : []), ...this.refEdges]);
+  }
+
+  /** Highlight geometry: a copy of the faces' triangles, nudged along their normals. */
+  private setOverlay(target: Mesh, faces: Set<number>): void {
     target.geometry.dispose();
     const d = this.data;
-    if (!face || !d) {
+    if (!faces.size || !d) {
       target.geometry = new Geo();
       target.visible = false;
       return;
@@ -247,7 +354,7 @@ export class Viewport {
     const out: number[] = [];
     const eps = 0.02;
     for (let t = 0; t < d.faceIds.length; t++) {
-      if (d.faceIds[t] !== face.id) continue;
+      if (!faces.has(d.faceIds[t])) continue;
       for (let k = 0; k < 3; k++) {
         const v = d.indices[t * 3 + k] * 3;
         out.push(
@@ -263,6 +370,61 @@ export class Viewport {
     target.visible = true;
   }
 
+  /**
+   * Thick edge highlight: a thin square prism around every segment (WebGPU
+   * lines are always 1 px). The radius follows the zoom (see `frame`).
+   */
+  private setEdgeOverlay(target: Mesh, edges: number[]): void {
+    target.geometry.dispose();
+    const d = this.data;
+    const segs = edges.flatMap((e) => this.edgeSegs[e] ?? []);
+    if (!segs.length || !d) {
+      target.geometry = new Geo();
+      target.visible = false;
+      return;
+    }
+    const r = this.tubeRadius();
+    this.tubeDistance = this.rig.distance;
+    const pos: number[] = [];
+    const a = new Vector3();
+    const b = new Vector3();
+    for (const s of segs) {
+      const o = s * 6;
+      a.set(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]);
+      b.set(d.edgePoints[o + 3], d.edgePoints[o + 4], d.edgePoints[o + 5]);
+      const dir = b.clone().sub(a);
+      if (dir.lengthSq() === 0) continue;
+      dir.normalize();
+      const helper = Math.abs(dir.z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0);
+      const u = helper.cross(dir).normalize().multiplyScalar(r);
+      const v = dir.clone().cross(u).normalize().multiplyScalar(r);
+      // four side quads; extend a little past the ends so polylines join
+      const ea = a.clone().addScaledVector(dir, -r);
+      const eb = b.clone().addScaledVector(dir, r);
+      const ring = [u, v, u.clone().negate(), v.clone().negate()];
+      for (let k = 0; k < 4; k++) {
+        const p = ring[k];
+        const q = ring[(k + 1) % 4];
+        const quad = [ea.clone().add(p), eb.clone().add(p), eb.clone().add(q), ea.clone().add(q)];
+        for (const i of [0, 1, 2, 0, 2, 3]) pos.push(quad[i].x, quad[i].y, quad[i].z);
+      }
+    }
+    const g = new Geo();
+    g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+    target.geometry = g;
+    target.visible = true;
+  }
+
+  /** Millimetres per CSS pixel at the orbit target's distance. */
+  mmPerPx(): number {
+    const h = this.renderer.domElement.clientHeight || 600;
+    return (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
+  }
+
+  private tubeRadius(): number {
+    return 1.5 * this.mmPerPx(); // about 3 px wide
+  }
+
   // -------------------------------------------------------------------------
   // Picking
 
@@ -271,14 +433,151 @@ export class Viewport {
     return new Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   }
 
-  pick(clientX: number, clientY: number): Pick | null {
-    if (!this.part || !this.data) return null;
+  /** The face under the pointer (raycast). */
+  private pickFace(clientX: number, clientY: number): { face: FaceInfo; point: Vector3; distance: number } | null {
+    if (!this.part || !this.data || this.previewing) return null;
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
     const hit = this.raycaster.intersectObject(this.part, false)[0];
     if (!hit || hit.faceIndex == null) return null;
-    const id = this.data.faceIds[hit.faceIndex];
-    const face = this.data.meta.faces[id];
-    return face ? { face, point: hit.point.clone(), triangle: hit.faceIndex } : null;
+    const face = this.data.meta.faces[this.data.faceIds[hit.faceIndex]];
+    return face ? { face, point: hit.point.clone(), distance: hit.distance } : null;
+  }
+
+  /**
+   * What is under the pointer: an edge if one is within the band for this
+   * input and not hidden behind the part, else the face (design doc §3.1).
+   */
+  pick(clientX: number, clientY: number, pointerType = "mouse"): Pick | null {
+    const f = this.pickFace(clientX, clientY);
+    const d = this.data;
+    if (d && !this.previewing && d.edgeIds.length) {
+      const band = EDGE_BAND[pointerType] ?? EDGE_BAND.mouse;
+      const r = this.renderer.domElement.getBoundingClientRect();
+      const m = new Matrix4().multiplyMatrices(this.rig.camera.projectionMatrix, this.rig.camera.matrixWorldInverse);
+      const screen = new Float32Array(d.edgeIds.length * 4);
+      const p = new Vector3();
+      for (let s = 0; s < d.edgeIds.length; s++) {
+        for (let k = 0; k < 2; k++) {
+          const o = s * 6 + k * 3;
+          p.set(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]).applyMatrix4(m);
+          const behind = p.z > 1;
+          screen[s * 4 + k * 2] = behind ? NaN : r.left + ((p.x + 1) / 2) * r.width;
+          screen[s * 4 + k * 2 + 1] = behind ? NaN : r.top + ((1 - p.y) / 2) * r.height;
+        }
+      }
+      const eye = this.rig.camera.position;
+      for (const near of segmentsNear(screen, clientX, clientY, band)) {
+        const id = d.edgeIds[near.seg];
+        const row = d.meta.edges?.[id];
+        if (!row || row.seam) continue;
+        const o = near.seg * 6;
+        const a = new Vector3(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]);
+        const b = new Vector3(d.edgePoints[o + 3], d.edgePoints[o + 4], d.edgePoints[o + 5]);
+        const point = a.lerp(b, near.t);
+        // Hidden behind the face under the pointer? Its own faces never hide it.
+        const visible =
+          !f || row.faces.includes(f.face.id) || point.distanceTo(eye) <= f.distance + 0.05 + 0.003 * this.rig.distance;
+        if (visible) return { item: { kind: "edge", id }, face: f?.face ?? null, point };
+      }
+    }
+    return f ? { item: { kind: "face", id: f.face.id }, face: f.face, point: f.point } : null;
+  }
+
+  /** Handle placement for an edge: its middle, and the inside bisector of its two faces there. */
+  edgeFrame(edge: number): EdgeFrame | null {
+    const d = this.data;
+    const row = d?.meta.edges?.[edge];
+    const segs = this.edgeSegs[edge];
+    if (!d || !row || !segs?.length) return null;
+    // middle by length
+    const pts: Vector3[] = [];
+    let total = 0;
+    for (const s of segs) {
+      const o = s * 6;
+      const a = new Vector3(d.edgePoints[o], d.edgePoints[o + 1], d.edgePoints[o + 2]);
+      const b = new Vector3(d.edgePoints[o + 3], d.edgePoints[o + 4], d.edgePoints[o + 5]);
+      pts.push(a, b);
+      total += a.distanceTo(b);
+    }
+    let mid = pts[0].clone();
+    let acc = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      const l = pts[i].distanceTo(pts[i + 1]);
+      if (acc + l >= total / 2) {
+        mid = pts[i].clone().lerp(pts[i + 1], l > 0 ? (total / 2 - acc) / l : 0);
+        break;
+      }
+      acc += l;
+    }
+    const na = this.normalNear(row.faces[0], mid);
+    const nb = this.normalNear(row.faces[1], mid);
+    const inward = na.clone().add(nb).negate();
+    if (inward.lengthSq() < 1e-8) return null;
+    return { mid, inward: inward.normalize(), dihedral: na.angleTo(nb) };
+  }
+
+  /** A face's normal at the vertex nearest `p` (vertex normals are smooth within a face). */
+  private normalNear(face: number, p: Vector3): Vector3 {
+    const d = this.data!;
+    let best = Infinity;
+    const n = new Vector3(...(d.meta.faces[face]?.normal ?? [0, 0, 1]));
+    for (let t = 0; t < d.faceIds.length; t++) {
+      if (d.faceIds[t] !== face) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = d.indices[t * 3 + k] * 3;
+        const dist = (d.positions[v] - p.x) ** 2 + (d.positions[v + 1] - p.y) ** 2 + (d.positions[v + 2] - p.z) ** 2;
+        if (dist < best) {
+          best = dist;
+          n.set(d.normals[v], d.normals[v + 1], d.normals[v + 2]);
+        }
+      }
+    }
+    return n.normalize();
+  }
+
+  /**
+   * Travel (mm) along `dir` from `anchor` closest to the pointer ray. When the
+   * line points at the camera, vertical screen motion from `startY` instead.
+   */
+  travelAlong(clientX: number, clientY: number, anchor: Vector3, dir: Vector3, startY: number): number {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
+    const { origin: o, direction: rd } = this.raycaster.ray;
+    const w = o.clone().sub(anchor);
+    const b = rd.dot(dir);
+    const denom = 1 - b * b;
+    if (denom < 1e-4) {
+      const h = this.renderer.domElement.clientHeight;
+      const mmPerPx = (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
+      return (startY - clientY) * mmPerPx;
+    }
+    return (w.dot(dir) - b * w.dot(rd)) / denom;
+  }
+
+  /** Called on every redraw (e.g. to keep HTML handles on their 3D anchors). */
+  readonly frameHooks: (() => void)[] = [];
+  /** Gets first refusal on every one-pointer gesture (sketch tools). */
+  tool: PointerTool | null = null;
+  /** Gets first refusal on clicks and taps; true = handled (e.g. a sketch region was picked). */
+  beforeClick: ((e: PointerEvent) => boolean) | null = null;
+  /** Extra scene content owned by tools (sketch outlines, fills). */
+  readonly overlays = new Group();
+  /** Whether a pen has been seen: then fingers only navigate (design doc §8). */
+  penSeen = false;
+
+  /** Where the pointer ray meets the plane through `origin` with normal `n`. */
+  rayPlane(clientX: number, clientY: number, origin: Vector3, n: Vector3): Vector3 | null {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
+    const { origin: o, direction: d } = this.raycaster.ray;
+    const den = d.dot(n);
+    if (Math.abs(den) < 1e-9) return null;
+    const t = origin.clone().sub(o).dot(n) / den;
+    return t > 0 ? o.clone().addScaledVector(d, t) : null;
+  }
+
+  /** The face under the pointer, ignoring edges. */
+  faceAt(clientX: number, clientY: number): { face: FaceInfo; point: Vector3 } | null {
+    const f = this.pickFace(clientX, clientY);
+    return f ? { face: f.face, point: f.point } : null;
   }
 
   // -------------------------------------------------------------------------
@@ -311,6 +610,12 @@ export class Viewport {
     el.addEventListener("gestureend", (e) => e.preventDefault());
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && this.drag) this.cancelDrag();
+      else if (e.key === "Escape" && document.activeElement === document.body && this.selection.length) {
+        this.selection = [];
+        this.refreshOverlays();
+        this.cb.selectionChanged([], null);
+        this.requestRender();
+      }
       if (e.key === "f" && document.activeElement === document.body) this.fit();
     });
   }
@@ -334,9 +639,11 @@ export class Viewport {
     }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     this.describePointer(e);
+    if (e.pointerType === "pen") this.penSeen = true;
 
     if (this.pointers.size === 2 && e.pointerType === "touch") {
       if (this.drag) this.cancelDrag();
+      if (this.mode === "tool") this.tool?.up(e, true);
       const [a, b] = [...this.pointers.values()];
       this.mode = "pinch";
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
@@ -346,14 +653,21 @@ export class Viewport {
 
     this.downAt = { x: e.clientX, y: e.clientY };
     const isMouse = e.pointerType === "mouse";
-    if (isMouse && (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey))) {
+    this.downShift = isMouse && e.button === 0 && e.shiftKey;
+    if (isMouse && (e.button === 1 || e.button === 2 || this.downShift)) {
       this.mode = "pan";
       return;
     }
     if (isMouse && e.button !== 0) return;
-    const hit = this.pick(e.clientX, e.clientY);
-    if (hit?.face.edit) {
-      this.startDrag(e, hit);
+    if (this.tool?.down(e)) {
+      this.mode = "tool";
+      return;
+    }
+    // Fingers never drag faces, only handles (design doc §4.1): a one-finger
+    // drag that starts on a face orbits.
+    const hit = e.pointerType === "touch" ? null : this.pick(e.clientX, e.clientY, e.pointerType);
+    if (hit?.item.kind === "face" && hit.face?.edit) {
+      this.startDrag(e, hit, hit.face);
     } else {
       this.mode = "orbit";
     }
@@ -384,6 +698,9 @@ export class Viewport {
       case "pushpull":
         if (this.drag?.pointerId === e.pointerId) this.updateDrag(e);
         break;
+      case "tool":
+        this.tool?.move(e);
+        break;
       case "pinch": {
         if (this.pointers.size < 2 || !this.pinch) break;
         const [a, b] = [...this.pointers.values()];
@@ -403,18 +720,14 @@ export class Viewport {
 
   private onUp(e: PointerEvent, cancelled: boolean): void {
     if (!this.pointers.delete(e.pointerId)) return;
-    if (this.drag?.pointerId === e.pointerId) {
+    if (this.mode === "tool") {
+      this.tool?.up(e, cancelled);
+    } else if (this.drag?.pointerId === e.pointerId) {
       if (cancelled) this.cancelDrag();
       else this.finishDrag(e);
-    } else if (this.mode === "orbit" && this.downAt && !cancelled) {
-      // A click (not a drag) selects the face under the pointer.
-      if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) {
-        const hit = this.pick(e.clientX, e.clientY);
-        this.selected = hit?.face ?? null;
-        this.setOverlay(this.selectMesh, this.selected);
-        this.cb.selectionChanged(this.selected);
-        this.requestRender();
-      }
+    } else if ((this.mode === "orbit" || (this.mode === "pan" && this.downShift)) && this.downAt && !cancelled) {
+      // A click or tap (not a drag) selects (design doc §3).
+      if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) < 4) this.click(e);
     }
     // After a pinch, wait for all fingers to lift before starting a new gesture.
     if (this.pointers.size === 0) {
@@ -424,6 +737,26 @@ export class Viewport {
     } else if (this.mode === "pinch") {
       this.mode = "none";
     }
+  }
+
+  private click(e: PointerEvent): void {
+    if (this.beforeClick?.(e)) return;
+    const hit = this.pick(e.clientX, e.clientY, e.pointerType);
+    const now = performance.now();
+    const last = this.lastClick;
+    const double = !!last && now - last.t < 350 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 8;
+    this.lastClick = double ? null : { t: now, x: e.clientX, y: e.clientY };
+    // Taps add and remove on touch and pen; clicks replace unless Shift/Cmd/Ctrl.
+    const toggle = e.pointerType !== "mouse" || e.shiftKey || e.metaKey || e.ctrlKey;
+    if (double && hit?.face) {
+      // Double-click/tap: the whole body. Undo the first click's toggle.
+      this.selection = [{ kind: "body", name: hit.face.body }];
+    } else {
+      this.selection = clickSelect(this.selection, hit?.item ?? null, toggle);
+    }
+    this.refreshOverlays();
+    this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
+    this.requestRender();
   }
 
   private onWheel(e: WheelEvent): void {
@@ -457,35 +790,36 @@ export class Viewport {
         const ev = this.hoverQueued!;
         this.hoverQueued = null;
         if (this.mode !== "none") return;
-        this.setHover(this.pick(ev.clientX, ev.clientY)?.face ?? null);
+        this.setHover(this.pick(ev.clientX, ev.clientY, ev.pointerType));
       });
     }
   }
 
-  private setHover(face: FaceInfo | null): void {
-    if (face?.id === this.hovered?.id && face?.name === this.hovered?.name) return;
-    this.hovered = face;
-    this.setOverlay(this.hoverMesh, face && face.id !== this.selected?.id ? face : null);
-    this.renderer.domElement.style.cursor = face?.edit ? "grab" : "default";
-    this.cb.hoverChanged(face);
+  private setHover(hit: Pick | null): void {
+    const item = hit?.item ?? null;
+    if (item === this.hovered || (item && this.hovered && sameItem(item, this.hovered))) return;
+    this.hovered = item;
+    this.refreshOverlays();
+    this.renderer.domElement.style.cursor = item?.kind === "face" && hit?.face?.edit ? "grab" : "default";
+    this.cb.hoverChanged(item);
     this.requestRender();
   }
 
   // -------------------------------------------------------------------------
   // Push/pull: drag a face along its normal; the release rewrites the text.
 
-  private startDrag(e: PointerEvent, hit: Pick): void {
+  private startDrag(e: PointerEvent, hit: Pick, face: FaceInfo): void {
     this.mode = "pushpull";
-    this.selected = hit.face;
-    this.setOverlay(this.selectMesh, hit.face);
-    this.cb.selectionChanged(hit.face);
-    this.setOverlay(this.hoverMesh, null);
+    this.selection = [hit.item];
+    this.hovered = null;
+    this.refreshOverlays();
+    this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
     this.drag = {
       pointerId: e.pointerId,
-      face: hit.face,
+      face,
       anchor: hit.point,
-      normal: new Vector3(...hit.face.normal).normalize(),
-      value: hit.face.edit!.value_mm,
+      normal: new Vector3(...face.normal).normalize(),
+      value: face.edit!.value_mm,
       startX: e.clientX,
       startY: e.clientY,
     };
@@ -495,18 +829,7 @@ export class Viewport {
 
   /** Travel along the face normal (mm) closest to the pointer ray. */
   private travelAt(e: PointerEvent, d: Drag): number {
-    this.raycaster.setFromCamera(this.ndc(e.clientX, e.clientY), this.rig.camera);
-    const { origin: o, direction: dir } = this.raycaster.ray;
-    const w = o.clone().sub(d.anchor);
-    const b = dir.dot(d.normal);
-    const denom = 1 - b * b;
-    if (denom < 1e-4) {
-      // Looking straight down the normal: fall back to vertical screen motion.
-      const h = this.renderer.domElement.clientHeight;
-      const mmPerPx = (2 * this.rig.distance * Math.tan((this.rig.camera.fov * Math.PI) / 360)) / h;
-      return (d.startY - e.clientY) * mmPerPx;
-    }
-    return (w.dot(d.normal) - b * w.dot(dir)) / denom;
+    return this.travelAlong(e.clientX, e.clientY, d.anchor, d.normal, d.startY);
   }
 
   private updateDrag(e: PointerEvent): void {
@@ -517,10 +840,13 @@ export class Viewport {
     const shown = travelFor(edit, d.value);
     this.selectMesh.position.copy(d.normal).multiplyScalar(shown);
     const delta = d.value - edit.value_mm;
+    // A param's default changes everywhere it is used: say so (design doc §4.1).
+    const what = edit.param ? `${edit.param} =` : d.face.name;
+    const uses = edit.param && (edit.uses ?? 1) > 1 ? `  · used ${edit.uses}×` : "";
     this.showHud(
       e.clientX,
       e.clientY,
-      `${d.face.name}  ${formatLiteral(d.value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})`,
+      `${what}  ${formatLiteral(d.value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}`,
     );
     this.requestRender();
   }
@@ -548,7 +874,7 @@ export class Viewport {
     this.requestRender();
   }
 
-  private showHud(x: number, y: number, text: string): void {
+  showHud(x: number, y: number, text: string): void {
     const r = this.container.getBoundingClientRect();
     this.hud.textContent = text;
     this.hud.style.display = "block";
@@ -556,7 +882,7 @@ export class Viewport {
     this.hud.style.top = `${y - r.top + 16}px`;
   }
 
-  private hideHud(): void {
+  hideHud(): void {
     this.hud.style.display = "none";
   }
 
@@ -575,7 +901,10 @@ export class Viewport {
     if (this.frameHook) this.frameHook(t);
     if (!this.dirty && !this.frameHook) return;
     this.dirty = false;
+    // Keep the edge highlight about 3 px wide as the view zooms.
+    if (this.tubeDistance && Math.abs(this.rig.distance / this.tubeDistance - 1) > 0.25) this.refreshOverlays();
     this.renderer.render(this.scene, this.rig.camera);
+    for (const f of this.frameHooks) f();
     if (this.lastFrame && t - this.lastFrame < 250) {
       this.frameTimes.push(t - this.lastFrame);
       if (this.frameTimes.length >= 30) {

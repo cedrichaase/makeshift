@@ -54,6 +54,9 @@ pub struct Term {
     /// mm per unit of the literal as written.
     pub unit_mm: f64,
     pub scale: f64,
+    /// The label was a bare `param` name, and `range` is that param's
+    /// default literal: the edit is global (§13).
+    pub param: Option<String>,
 }
 
 /// The source of every face of `outcome.bodies[body]`'s final shape, by
@@ -116,6 +119,12 @@ fn reference(b: &Body, step: usize, key: &str, entities: &HashMap<u32, String>) 
         .name
         .clone()
         .unwrap_or_else(|| format!("{}@{}", m.op, m.line));
+    generator_text(&feature, key, entities)
+}
+
+/// The reference to the faces feature `feature` generated as `key`:
+/// `plate.end`, `plate.side(r.left)`. Unnamed entities print as `#id`.
+pub(crate) fn generator_text(feature: &str, key: &str, entities: &HashMap<u32, String>) -> String {
     // sketch edge tags are `{entity id}.{part}` (sketch.rs)
     if let Some((id, part)) = key.split_once('.')
         && let Ok(id) = id.parse::<u32>()
@@ -145,12 +154,14 @@ fn num_term(m: &StepMeta, name: &str, scale: f64) -> Result<Term, String> {
             range,
             value,
             unit_mm,
+            param,
         }) => Ok(Term {
             range: *range,
             insert: None,
             value: *value,
             unit_mm: *unit_mm,
             scale,
+            param: param.clone(),
         }),
         _ => Err(format!("`{name}:` is not a single number")),
     }
@@ -170,6 +181,7 @@ fn vec_term(m: &StepMeta, name: &str, i: usize, scale: f64, after: &str) -> Resu
             value: 0.0,
             unit_mm: 1.0,
             scale,
+            param: None,
         });
     };
     let part = match &l.lit {
@@ -183,12 +195,14 @@ fn vec_term(m: &StepMeta, name: &str, i: usize, scale: f64, after: &str) -> Resu
             range,
             value,
             unit_mm,
+            param,
         }) => Ok(Term {
             range: *range,
             insert: None,
             value: *value,
             unit_mm: *unit_mm,
             scale,
+            param: param.clone(),
         }),
         _ => Err(format!(
             "`{name}:` {} is not a single number",
@@ -263,5 +277,12 @@ fn driver(m: &StepMeta, key: &str) -> Result<Driver, String> {
             ));
         }
     };
+    // A linked number that is a param too would be one literal edited
+    // twice (or a global change the opposite face can't follow): refuse.
+    if let Some(p) = terms[1..].iter().find_map(|t| t.param.as_ref()) {
+        return Err(format!(
+            "keeping the opposite face would change parameter `{p}`"
+        ));
+    }
     Ok(Driver { terms })
 }

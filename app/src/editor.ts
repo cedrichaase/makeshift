@@ -154,14 +154,24 @@ export interface ShiftEditor {
    * if the span is stale.
    */
   applyFaceEdit(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
+  /** Apply changes (live document offsets) as one undoable viewport edit, flashed. */
+  applyChanges(changes: TextChange[]): void;
   /** Show diagnostics from the rendered revision (`tracker`) in the text. */
   setDiagnostics(diags: Diag[], tracker: ChangeTracker): void;
-  /** Highlight a feature's statement (a selected face's source), or clear it. */
+  /**
+   * Highlight a feature's statement (a selected face's source), or clear it.
+   * Without a tracker the span is already in live-document offsets.
+   */
   highlightFeature(span: Span | null, tracker: ChangeTracker | null): void;
   setText(text: string): void;
 }
 
-export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (text: string, fromViewport: boolean) => void): ShiftEditor {
+export function createEditor(
+  parent: HTMLElement,
+  doc: string,
+  onDocChanged: (text: string, fromViewport: boolean) => void,
+  onCaret: (pos: number | null) => void = () => {},
+): ShiftEditor {
   const trackers = new Set<ChangeTracker>();
 
   const extensions: Extension[] = [
@@ -187,6 +197,7 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
     }),
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
     EditorView.updateListener.of((u) => {
+      if (u.selectionSet || u.focusChanged) onCaret(u.view.hasFocus ? u.state.selection.main.head : null);
       if (!u.docChanged) return;
       for (const t of trackers) t.changes = t.changes.compose(u.changes);
       onDocChanged(u.state.doc.toString(), u.transactions.some((tr) => tr.isUserEvent("input.viewport")));
@@ -228,10 +239,16 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
       const plan = planFaceEdit(view.state, edit, valueMm, tracker.changes);
       if (typeof plan === "string") return plan;
       if (!plan) return null;
+      this.applyChanges(plan);
+      return null;
+    },
+    applyChanges(plan) {
+      if (!plan.length) return;
       const changes = view.state.changes(plan);
-      const marks = plan.map((c) =>
-        Decoration.mark({ class: "cm-viewport-edit" }).range(changes.mapPos(c.from, -1), changes.mapPos(c.to, 1)),
-      );
+      const marks = plan
+        .map((c) => ({ from: changes.mapPos(c.from, -1), to: changes.mapPos(c.to, 1) }))
+        .filter((r) => r.to > r.from)
+        .map((r) => Decoration.mark({ class: "cm-viewport-edit" }).range(r.from, r.to));
       view.dispatch({
         // One transaction: one undo step, however many numbers it rewrites.
         changes,
@@ -244,7 +261,6 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
         ],
       });
       setTimeout(() => view.dispatch({ effects: flash.set.of(Decoration.none) }), 900);
-      return null;
     },
     setDiagnostics(diags, tracker) {
       const mapped = diags.flatMap((d) => {
@@ -254,7 +270,7 @@ export function createEditor(parent: HTMLElement, doc: string, onDocChanged: (te
       view.dispatch({ effects: diagMarks.set.of(diagnosticDecorations(view.state, mapped)) });
     },
     highlightFeature(span, tracker) {
-      const s = span && tracker ? mapSpan(span, tracker.changes) : null;
+      const s = span ? (tracker ? mapSpan(span, tracker.changes) : span) : null;
       if (!s || s.to <= s.from) {
         view.dispatch({ effects: featureMark.set.of(Decoration.none) });
         return;

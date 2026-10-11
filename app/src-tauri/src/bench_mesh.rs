@@ -57,6 +57,8 @@ pub fn torus(target_tris: usize) -> Mesh {
             feature: None,
             edit: None,
             note: Some("benchmark mesh".into()),
+            plane: None,
+            sketch_on: None,
         });
     }
     m

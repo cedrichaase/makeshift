@@ -1,0 +1,510 @@
+// Sketching on faces and the bed, and turning a sketch into material
+// (design doc §5, spec §13).
+//
+// - A tool strip (Select, Rectangle, Circle; keys V, R, C). With a shape
+//   tool, a drag that starts on a flat face draws on that face's plane; one
+//   that starts on empty space draws on the bed. Fingers only draw while no
+//   Pencil has been seen (design doc §8).
+// - The first shape writes a named sketch block (in the face's body, or at
+//   the end of the file on `xy`); more shapes on the same plane are added to
+//   it. Values snap to a grid that follows the zoom.
+// - The sketch being worked on (and any named sketch nothing uses yet) is
+//   shown filled. Clicking it selects it; its arrow handle drags along the
+//   normal: out = extrude (a new body on the bed), in = cut, past the far side
+//   = `depth: through`. Candidates are previewed; the release commits the
+//   last one that evaluated.
+
+import {
+  BufferGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  Line,
+  LineBasicMaterial,
+  LineSegments,
+  Mesh,
+  MeshBasicMaterial,
+  Shape as ThreeShape,
+  ShapeGeometry,
+  Vector2,
+  Vector3,
+} from "three/webgpu";
+import type { TextChange } from "./editor";
+import type { Rendered } from "./edge-tool";
+import type { FaceInfo, PlaneFrame, SketchRow } from "./mesh";
+import { formatLiteral } from "./numbers";
+import { PreviewLoop, type PreviewResult } from "./preview-loop";
+import {
+  circleFrom,
+  freshName,
+  insidePolygon,
+  planAddShape,
+  planNewSketch,
+  planSolid,
+  rectFrom,
+  snap,
+  solidFor,
+  solidLine,
+  type Shape,
+  type SketchTarget,
+  type Solid,
+} from "./sketch-text";
+import { applyChanges } from "./edge-ops";
+import type { PointerTool, Viewport } from "./viewport";
+
+type ToolName = "select" | "rect" | "circle";
+
+const BED: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
+const GRIDS = [0.1, 0.5, 1, 5, 10];
+
+export interface SketchToolDeps {
+  viewport: Viewport;
+  container: HTMLElement;
+  doc(): string;
+  rendered(): Rendered | null;
+  apply(changes: TextChange[]): void;
+  preview(source: string): Promise<PreviewResult>;
+  restore(): void;
+  status(text: string, error?: boolean): void;
+  /** The tool strip goes here (above the viewport canvas). */
+  strip: HTMLElement;
+}
+
+/** The plane being drawn on. */
+interface Target {
+  /** `face:<body>/<name>` or `bed`: shapes on the same key go into the same sketch. */
+  key: string;
+  frame: PlaneFrame;
+  face: FaceInfo | null;
+}
+
+export class SketchTool implements PointerTool {
+  private readonly d: SketchToolDeps;
+  private tool: ToolName = "select";
+  private readonly buttons = new Map<ToolName, HTMLButtonElement>();
+  /** The sketch being worked on: by name, found again in every render. */
+  private active: { name: string; key: string } | null = null;
+  private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
+  private readonly handle: HTMLElement;
+  private dragging = false;
+
+  constructor(d: SketchToolDeps) {
+    this.d = d;
+    for (const [name, label, key, title] of [
+      ["select", "↖", "V", "Select (V)"],
+      ["rect", "▭", "R", "Rectangle (R): drag corner to corner on a flat face or the bed"],
+      ["circle", "◯", "C", "Circle (C): drag from the centre outwards"],
+    ] as const) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      b.dataset.key = key;
+      b.addEventListener("click", () => this.setTool(name));
+      d.strip.append(b);
+      this.buttons.set(name, b);
+    }
+    this.handle = document.createElement("div");
+    this.handle.className = "extrude-handle";
+    this.handle.hidden = true;
+    this.handle.title = "drag out to extrude, in to cut";
+    d.container.append(this.handle);
+    this.attachHandle();
+    this.setTool("select");
+    d.viewport.tool = this;
+    d.viewport.frameHooks.push(() => this.placeHandle());
+    d.viewport.beforeClick = (e) => this.click(e);
+    window.addEventListener("keydown", (e) => {
+      if (document.activeElement !== document.body || e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "v") this.setTool("select");
+      else if (k === "r") this.setTool("rect");
+      else if (k === "c") this.setTool("circle");
+      else if (e.key === "Escape") {
+        this.setTool("select");
+        this.active = null;
+        this.redraw();
+      }
+    });
+  }
+
+  setTool(t: ToolName): void {
+    this.tool = t;
+    for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
+    this.d.viewport.renderer.domElement.style.cursor = t === "select" ? "default" : "crosshair";
+  }
+
+  /** After every real render: redraw the visible sketches and the handle. */
+  afterRender(): void {
+    if (this.dragging) return;
+    this.redraw();
+  }
+
+  // -------------------------------------------------------------------------
+  // Drawing (PointerTool)
+
+  down(e: PointerEvent): boolean {
+    if (this.tool === "select") return false;
+    if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
+    const target = this.targetAt(e.clientX, e.clientY);
+    if (!target) return false;
+    const p = this.toPlane(e.clientX, e.clientY, target.frame);
+    if (!p) return false;
+    const grid = this.grid();
+    const a: [number, number] = [snap(p[0], grid), snap(p[1], grid)];
+    this.drawing = { target, a, b: a, grid };
+    return true;
+  }
+
+  move(e: PointerEvent): void {
+    const dr = this.drawing;
+    if (!dr) return;
+    const p = this.toPlane(e.clientX, e.clientY, dr.target.frame);
+    if (!p) return;
+    const grid = e.altKey ? 0 : dr.grid;
+    dr.b = [snap(p[0], grid), snap(p[1], grid)];
+    const shape = this.shape();
+    this.showDraft(shape, dr.target.frame);
+    this.d.viewport.showHud(
+      e.clientX,
+      e.clientY,
+      !shape
+        ? ""
+        : shape.kind === "rect"
+          ? `${formatLiteral(shape.size[0], 1)} × ${formatLiteral(shape.size[1], 1)} mm`
+          : `⌀ ${formatLiteral(shape.d, 1)} mm`,
+    );
+  }
+
+  up(_e: PointerEvent, cancelled: boolean): void {
+    const dr = this.drawing;
+    this.drawing = null;
+    this.d.viewport.hideHud();
+    this.showDraft(null, BED);
+    if (!dr || cancelled) return;
+    const shape = this.shape(dr);
+    if (!shape) return;
+    this.commitShape(dr.target, shape);
+  }
+
+  private shape(dr = this.drawing): Shape | null {
+    if (!dr) return null;
+    const min = Math.max(dr.grid / 2, 0.05);
+    return this.tool === "circle" ? circleFrom(dr.a, dr.b, dr.grid, min) : rectFrom(dr.a, dr.b, min);
+  }
+
+  /** A flat face under the pointer, or the bed if there is nothing; null for a curved face. */
+  private targetAt(x: number, y: number): Target | null {
+    const hit = this.d.viewport.faceAt(x, y);
+    if (!hit) return { key: "bed", frame: BED, face: null };
+    const f = hit.face;
+    if (!f.plane || !f.sketch_on) {
+      this.d.status(f.plane ? `can't name ${f.name} in code yet: sketch on another face` : "sketch on a flat face or on the bed", true);
+      return null;
+    }
+    return { key: `face:${f.body}/${f.name}`, frame: f.plane, face: f };
+  }
+
+  private toPlane(x: number, y: number, f: PlaneFrame): [number, number] | null {
+    const o = new Vector3(...f.origin);
+    const p = this.d.viewport.rayPlane(x, y, o, new Vector3(...f.n));
+    if (!p) return null;
+    p.sub(o);
+    return [p.dot(new Vector3(...f.u)), p.dot(new Vector3(...f.v))];
+  }
+
+  /** The smallest grid step that is at least ~8 px on screen. */
+  private grid(): number {
+    const px = this.d.viewport.mmPerPx();
+    return GRIDS.find((g) => g / px >= 8) ?? GRIDS[GRIDS.length - 1];
+  }
+
+  private commitShape(target: Target, shape: Shape): void {
+    const r = this.d.rendered();
+    if (!r) return;
+    const doc = this.d.doc();
+    const c = r.tracker.changes;
+    const row = this.activeRow(r);
+    if (row && this.active?.key === target.key) {
+      this.d.apply(planAddShape(doc, c.mapPos(row.append_at, -1), row.indent, shape));
+      return;
+    }
+    let where: SketchTarget = { kind: "bed" };
+    if (target.face) {
+      const body = r.data.meta.bodies?.find((b) => b.name === target.face!.body);
+      const ref = target.face.sketch_on!;
+      if (!body) return this.d.status(`no body ${target.face.body} in the last render`, true);
+      where = {
+        kind: "face",
+        reference: ref.reference,
+        binding: ref.binding ? { at: c.mapPos(ref.binding.at, 1), text: ref.binding.text } : null,
+        appendAt: c.mapPos(body.append_at, -1),
+        indent: body.indent,
+      };
+    }
+    const name = freshName(doc, "sketch");
+    this.active = { name, key: target.key };
+    this.d.apply(planNewSketch(doc, where, name, shape));
+  }
+
+  // -------------------------------------------------------------------------
+  // Showing sketches
+
+  private activeRow(r = this.d.rendered()): SketchRow | null {
+    const name = this.active?.name;
+    return (name && r?.data.meta.sketches?.find((s) => s.name === name && !s.repeated)) || null;
+  }
+
+  /** The active sketch, and named sketches that nothing uses yet. */
+  private visibleRows(): SketchRow[] {
+    const r = this.d.rendered();
+    const doc = r?.source ?? "";
+    return (r?.data.meta.sketches ?? []).filter(
+      (s) =>
+        !s.repeated &&
+        s.name &&
+        s.regions.length &&
+        (s.name === this.active?.name || (doc.match(new RegExp(`\\b${s.name}\\b`, "g")) ?? []).length === 1),
+    );
+  }
+
+  private redraw(): void {
+    const g = this.d.viewport.overlays;
+    for (const o of [...g.children].filter((o) => o.userData.sketch)) {
+      g.remove(o);
+      (o as Mesh).geometry.dispose();
+    }
+    if (this.active && !this.activeRow()) this.active = null; // consumed or deleted
+    for (const row of this.visibleRows()) {
+      const on = row.name === this.active?.name;
+      const lift = new Vector3(...row.frame.n).multiplyScalar(0.06);
+      const toWorld = (p: [number, number]) =>
+        new Vector3(...row.frame.origin)
+          .addScaledVector(new Vector3(...row.frame.u), p[0])
+          .addScaledVector(new Vector3(...row.frame.v), p[1])
+          .add(lift);
+      for (const reg of row.regions) {
+        const shape = new ThreeShape(reg.outer.map(([x, y]) => new Vector2(x, y)));
+        shape.holes = reg.holes.map((h) => new ThreeShape(h.map(([x, y]) => new Vector2(x, y))));
+        const sg = new ShapeGeometry(shape);
+        const pos = sg.getAttribute("position");
+        const out: number[] = [];
+        for (let i = 0; i < pos.count; i++) {
+          const w = toWorld([pos.getX(i), pos.getY(i)]);
+          out.push(w.x, w.y, w.z);
+        }
+        const fill = new BufferGeometry();
+        fill.setAttribute("position", new Float32BufferAttribute(out, 3));
+        fill.setIndex(sg.getIndex());
+        sg.dispose();
+        const m = new Mesh(
+          fill,
+          new MeshBasicMaterial({ color: on ? 0xff9f3c : 0x7fb8ff, transparent: true, opacity: on ? 0.45 : 0.25, side: DoubleSide, depthWrite: false }),
+        );
+        m.renderOrder = 5;
+        m.userData.sketch = true;
+        g.add(m);
+        const segs: number[] = [];
+        for (const loop of [reg.outer, ...reg.holes]) {
+          for (let i = 0; i < loop.length; i++) {
+            const a = toWorld(loop[i]);
+            const b = toWorld(loop[(i + 1) % loop.length]);
+            segs.push(a.x, a.y, a.z, b.x, b.y, b.z);
+          }
+        }
+        const lg = new BufferGeometry();
+        lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
+        const l = new LineSegments(lg, new LineBasicMaterial({ color: on ? 0xff9f3c : 0x7fb8ff }));
+        l.userData.sketch = true;
+        g.add(l);
+      }
+    }
+    this.handle.hidden = !this.activeRow();
+    this.placeHandle();
+    this.d.viewport.requestRender();
+  }
+
+  /** The outline being drawn. */
+  private showDraft(shape: Shape | null, f: PlaneFrame): void {
+    const g = this.d.viewport.overlays;
+    const old = g.children.find((o) => o.userData.draft);
+    if (old) {
+      g.remove(old);
+      (old as Line).geometry.dispose();
+    }
+    if (shape) {
+      const pts: [number, number][] = [];
+      if (shape.kind === "rect") {
+        const [cx, cy] = shape.center;
+        const [w, h] = shape.size;
+        pts.push([cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2], [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2]);
+      } else {
+        for (let i = 0; i < 64; i++) {
+          const t = (i / 64) * 2 * Math.PI;
+          pts.push([shape.center[0] + (shape.d / 2) * Math.cos(t), shape.center[1] + (shape.d / 2) * Math.sin(t)]);
+        }
+      }
+      pts.push(pts[0]);
+      const pos: number[] = [];
+      for (const [a, b] of pts) {
+        const w = new Vector3(...f.origin)
+          .addScaledVector(new Vector3(...f.u), a)
+          .addScaledVector(new Vector3(...f.v), b)
+          .addScaledVector(new Vector3(...f.n), 0.08);
+        pos.push(w.x, w.y, w.z);
+      }
+      const lg = new BufferGeometry();
+      lg.setAttribute("position", new Float32BufferAttribute(pos, 3));
+      const line = new Line(lg, new LineBasicMaterial({ color: 0xff9f3c }));
+      line.userData.draft = true;
+      g.add(line);
+    }
+    this.d.viewport.requestRender();
+  }
+
+  /** Select tool: a click inside a visible sketch's region makes it the active one. */
+  private click(e: PointerEvent): boolean {
+    if (this.tool !== "select") return false;
+    for (const row of this.visibleRows()) {
+      const p = this.toPlane(e.clientX, e.clientY, row.frame);
+      if (p && row.regions.some((r) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h)))) {
+        this.active = { name: row.name!, key: "" };
+        this.redraw();
+        return true;
+      }
+    }
+    if (this.active) {
+      this.active = null;
+      this.redraw();
+    }
+    return false;
+  }
+
+  // -------------------------------------------------------------------------
+  // Extrude / cut handle
+
+  /** The handle sits at the middle of the active sketch's first region. */
+  private anchor(): { p: Vector3; n: Vector3; row: SketchRow } | null {
+    const row = this.activeRow();
+    const reg = row?.regions[0];
+    if (!row || !reg) return null;
+    let cx = 0;
+    let cy = 0;
+    for (const [x, y] of reg.outer) {
+      cx += x;
+      cy += y;
+    }
+    cx /= reg.outer.length;
+    cy /= reg.outer.length;
+    const f = row.frame;
+    const p = new Vector3(...f.origin).addScaledVector(new Vector3(...f.u), cx).addScaledVector(new Vector3(...f.v), cy);
+    return { p, n: new Vector3(...f.n), row };
+  }
+
+  private placeHandle(offset = 0): void {
+    if (this.handle.hidden) return;
+    const a = this.anchor();
+    if (!a) return;
+    const s = this.d.viewport.toClient(a.p.clone().addScaledVector(a.n, offset));
+    const r = this.d.container.getBoundingClientRect();
+    this.handle.style.left = `${s.x - r.left}px`;
+    this.handle.style.top = `${s.y - r.top}px`;
+  }
+
+  /** How far material reaches behind the sketch plane in its body (for `through`). */
+  private thickness(row: SketchRow): number {
+    const r = this.d.rendered();
+    if (!r || !row.body) return Infinity;
+    const d = r.data;
+    const faces = new Set(d.meta.faces.filter((f) => f.body === row.body).map((f) => f.id));
+    const o = new Vector3(...row.frame.origin);
+    const n = new Vector3(...row.frame.n);
+    const p = new Vector3();
+    let deepest = 0;
+    for (let t = 0; t < d.faceIds.length; t++) {
+      if (!faces.has(d.faceIds[t])) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = d.indices[t * 3 + k] * 3;
+        p.set(d.positions[v], d.positions[v + 1], d.positions[v + 2]);
+        deepest = Math.max(deepest, -p.sub(o).dot(n));
+      }
+    }
+    return deepest;
+  }
+
+  private planFor(row: SketchRow, s: Solid | null): TextChange[] | null {
+    const r = this.d.rendered();
+    if (!r || !s) return null;
+    const doc = this.d.doc();
+    if (!row.body) return planSolid(doc, row.name!, s, { kind: "new-body", name: freshName(doc, "body") });
+    const body = r.data.meta.bodies?.find((b) => b.name === row.body);
+    if (!body) return null;
+    return planSolid(doc, row.name!, s, { kind: "body", appendAt: r.tracker.changes.mapPos(body.append_at, -1), indent: body.indent });
+  }
+
+  private attachHandle(): void {
+    const h = this.handle;
+    h.addEventListener("pointerdown", (e) => {
+      const a = this.anchor();
+      if (!a) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        h.setPointerCapture(e.pointerId);
+      } catch {
+        // synthetic events (self-test) have no active pointer to capture
+      }
+      const row = a.row;
+      const onFace = !!row.body;
+      const thick = this.thickness(row);
+      const key = (s: Solid | null) => (s ? solidLine("x", s) : "none");
+      const loop = new PreviewLoop<Solid | null>(
+        null,
+        key,
+        (s) => {
+          const plan = this.planFor(row, s);
+          return plan ? applyChanges(this.d.doc(), plan) : s === null ? this.d.doc() : null;
+        },
+        (src) => this.d.preview(src),
+      );
+      let want: Solid | null = null;
+      this.dragging = true;
+      const move = (ev: PointerEvent) => {
+        const travel = this.d.viewport.travelAlong(ev.clientX, ev.clientY, a.p, a.n, e.clientY);
+        want = solidFor(travel, ev.altKey ? 0.01 : this.grid(), onFace, thick);
+        const bad = loop.status(want) === false;
+        const shown = bad ? loop.lastGood : want;
+        const off = !shown ? 0 : shown.kind === "extrude" ? shown.by : shown.depth === "through" ? -thick : -shown.depth;
+        this.placeHandle(off);
+        this.d.viewport.showHud(
+          ev.clientX,
+          ev.clientY,
+          (want ? solidLine(row.name!, want) : onFace ? "drag out to extrude, in to cut" : "drag up to extrude") +
+            (bad ? `  (${loop.lastMessage})` : ""),
+        );
+        loop.request(want);
+      };
+      const up = async (ev: PointerEvent) => {
+        h.removeEventListener("pointermove", move);
+        h.removeEventListener("pointerup", upL);
+        h.removeEventListener("pointercancel", upL);
+        this.d.viewport.hideHud();
+        const v = ev.type === "pointercancel" ? null : await loop.settle();
+        this.dragging = false;
+        if (!v) {
+          this.d.restore();
+          this.redraw();
+          return;
+        }
+        if (loop.status(want) === false) this.d.status(`${solidLine(row.name!, want!)}: ${loop.lastMessage}; wrote the last one that worked`, true);
+        const plan = this.planFor(row, v);
+        if (plan) {
+          this.active = null;
+          this.d.apply(plan);
+        }
+      };
+      const upL = (ev: PointerEvent) => void up(ev);
+      h.addEventListener("pointermove", move);
+      h.addEventListener("pointerup", upL);
+      h.addEventListener("pointercancel", upL);
+    });
+  }
+}

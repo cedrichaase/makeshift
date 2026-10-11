@@ -11,7 +11,7 @@ use std::time::Instant;
 use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
-use makeshift_eval::sketch::{PointLit, outlines};
+use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
 use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
 use makeshift_kernel::{CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
@@ -290,12 +290,26 @@ pub fn sketch_rows(
                 }
                 Err(m) => (Vec::new(), Some(m.clone())),
             };
+            let sizes = |size: &Result<SizeLit, String>| -> (Vec<NumSpan>, bool, Option<String>) {
+                match size {
+                    _ if s.evaluations > 1 => (Vec::new(), false, Some("the sketch is repeated: change it in code".into())),
+                    Ok(SizeLit::Rect { w, h }) => (vec![num(*w), num(*h)], false, None),
+                    Ok(SizeLit::Circle { n, radius }) => (vec![num(*n)], *radius, None),
+                    Err(m) => (Vec::new(), false, Some(m.clone())),
+                }
+            };
             let shapes = s
                 .shapes
                 .iter()
-                .map(|sh| match *sh {
-                    makeshift_eval::SketchShape::Rect { center, corners } => SketchShape::Rect { center, corners },
-                    makeshift_eval::SketchShape::Circle { center, r } => SketchShape::Circle { center, r },
+                .map(|sh| match sh {
+                    makeshift_eval::SketchShape::Rect { center, corners, size } => {
+                        let (size, _, size_note) = sizes(size);
+                        SketchShape::Rect { center: *center, corners: *corners, size, size_note }
+                    }
+                    makeshift_eval::SketchShape::Circle { center, r, size } => {
+                        let (size, radius, size_note) = sizes(size);
+                        SketchShape::Circle { center: *center, r: *r, size, radius, size_note }
+                    }
                 })
                 .collect();
             Some(SketchRow {
@@ -886,16 +900,15 @@ mod tests {
         assert!(meta.ok, "{:?}", meta.diagnostics);
         let s = &meta.sketches[0];
         assert_eq!(s.move_note, None);
-        assert_eq!(
-            s.shapes[1],
-            SketchShape::Circle { center: [0.0, 0.0], r: 5.0 },
-            "construction lines are not shapes"
-        );
-        let SketchShape::Rect { center, corners } = s.shapes[0] else { panic!("{:?}", s.shapes) };
+        assert_eq!(s.shapes.len(), 2, "construction lines are not shapes");
+        let SketchShape::Rect { center, corners, ref size, .. } = s.shapes[0] else { panic!("{:?}", s.shapes) };
         assert_eq!((center, corners[0], corners[2]), ([-2.0, 10.0], [-22.0, -5.0], [18.0, 25.0]));
         // UTF-16 offsets: `ä` and `😀` are 1 + 2 units, 2 + 4 bytes
         let utf16: Vec<u16> = src.encode_utf16().collect();
         let text = |n: &NumSpan| String::from_utf16(&utf16[n.from as usize..n.to as usize]).unwrap();
+        assert_eq!((text(&size[0]), text(&size[1]), size[1].value_mm), ("40".into(), "30".into(), 30.0));
+        let SketchShape::Circle { center, r, ref size, radius, .. } = s.shapes[1] else { panic!("{:?}", s.shapes) };
+        assert_eq!((center, r, radius, text(&size[0])), ([0.0, 0.0], 5.0, false, "10".into()));
         let m = &s.moves;
         assert_eq!(m.len(), 4, "{m:?}");
         assert_eq!((text(&m[0].x), text(&m[0].y), m[0].y.value_mm, m[0].y.unit_mm), ("-2".into(), "1".into(), 10.0, 10.0));
@@ -909,6 +922,16 @@ mod tests {
         let (_, meta) = render(computed);
         assert!(meta.sketches[0].moves.is_empty());
         assert_eq!(meta.sketches[0].move_note.as_deref(), Some("rect: `at:` is computed: move it in code"));
+
+        let sized = "param w = 4\nsketch p on: xy\n  rect size: (w, 4)\n  circle at: (20, 0) r: 2in\n";
+        let (_, meta) = render(sized);
+        let s = &meta.sketches[0];
+        let SketchShape::Rect { size, size_note, .. } = &s.shapes[0] else { panic!("{:?}", s.shapes) };
+        assert!(size.is_empty());
+        assert_eq!(size_note.as_deref(), Some("`size:` is computed: change it in code"));
+        let SketchShape::Circle { size, radius, .. } = &s.shapes[1] else { panic!("{:?}", s.shapes) };
+        assert!(*radius);
+        assert_eq!((size[0].value_mm, size[0].unit_mm), (50.8, 25.4));
     }
 
     #[test]

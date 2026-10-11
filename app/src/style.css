@@ -152,6 +152,20 @@ button, select {
   white-space: nowrap;
 }
 .dim-label[hidden] { display: none; }
+/* A selected sketch's size (design doc §6.1): click or type to change it. */
+.dim-label.sketch-dim { pointer-events: auto; cursor: text; z-index: 2; }
+.dim-label.sketch-dim.driven { border-color: #e5c07b; cursor: default; }
+.dim-label.sketch-dim.editing { padding: 1px 4px; }
+.dim-label.sketch-dim input {
+  width: 5em;
+  background: #16181d;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 3px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
 
 /* Fillet/chamfer handle: a pill on the edge, dragged into the material. */
 .edge-handle {

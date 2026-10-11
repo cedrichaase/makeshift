@@ -97,8 +97,17 @@ pub struct SketchUse {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchShape {
     /// Corners counter-clockwise from the rectangle's own bottom left.
-    Rect { center: makeshift_kernel::Vec2, corners: [makeshift_kernel::Vec2; 4] },
-    Circle { center: makeshift_kernel::Vec2, r: f64 },
+    Rect {
+        center: makeshift_kernel::Vec2,
+        corners: [makeshift_kernel::Vec2; 4],
+        /// What typing its size rewrites, or why it can't (design doc §6.1).
+        size: Result<sketch::SizeLit, String>,
+    },
+    Circle {
+        center: makeshift_kernel::Vec2,
+        r: f64,
+        size: Result<sketch::SizeLit, String>,
+    },
 }
 
 /// One reference expression and the final faces or edges it resolves to.
@@ -215,15 +224,30 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
         } else {
             sketch::assemble(&items)
         };
+        let size = |e: &sketch::Entity| -> Result<sketch::SizeLit, String> {
+            if r.constrained {
+                return Err("the sketch has constraints: change it in code".into());
+            }
+            e.size
+                .clone()
+                .unwrap_or_else(|| Err(format!("a `{}` made this way is changed in code", e.kind)))
+        };
         let shapes = items
             .iter()
             .filter_map(|i| match i {
                 sketch::Item::Entity(e) => match &e.props {
-                    sketch::Props::Rect { center, corners, .. } => Some(SketchShape::Rect {
+                    sketch::Props::Rect {
+                        center, corners, ..
+                    } => Some(SketchShape::Rect {
                         center: *center,
                         corners: *corners,
+                        size: size(e),
                     }),
-                    sketch::Props::Circle { c, r } => Some(SketchShape::Circle { center: *c, r: *r }),
+                    sketch::Props::Circle { c, r } => Some(SketchShape::Circle {
+                        center: *c,
+                        r: *r,
+                        size: size(e),
+                    }),
                     _ => None,
                 },
                 sketch::Item::Region(_) => None,

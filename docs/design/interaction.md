@@ -327,9 +327,9 @@ Two ways in:
   view as a dolly zoom, so the scale at the face doesn't jump). The
   Rectangle tool is picked, every shape goes on that plane whatever is
   under the pointer, and the face's fill is toned down to an outline.
-  **Done** (✓ in the tool strip), Esc, or extruding/cutting the sketch
-  leaves sketch mode and animates back to perspective, keeping the view
-  direction. So does a drag that starts off the face (any pointer): past
+  **Done** (✓ in the tool strip) or Esc leaves sketch mode and animates
+  back to perspective, keeping the view direction (extruding and cutting
+  happen outside sketch mode, changed 2026-10-11). So does a drag that starts off the face (any pointer): past
   the click threshold it leaves sketch mode and orbits as it would outside
   it; a click off the face does nothing. Orbiting during the animation
   stops it where it is.
@@ -400,6 +400,11 @@ Each label is an input (§6).
 
 With the Select tool, in an active sketch:
 - Dragging an entity moves it (rewrites `at:` / `from:` / `to:`).
+  **Changed 2026-10-11 (user):** for now a drag moves the whole sketch, and
+  does so whatever tool is picked: a press on a visible sketch never starts
+  a new shape. In sketch mode a sketch can't be extruded or cut (the handle
+  is hidden); leave sketch mode for that. A selected sketch's size can be
+  typed (§6.1): w and h for a rectangle, ⌀ for a circle.
 - Dragging a corner, endpoint or circle rim resizes (rewrites `size:`,
   `to:`, `d:`), keeping the opposite side fixed, as for faces in spec §13.
 - Values marked `~` are hints: dragging rewrites the hint, the solver

@@ -4,7 +4,7 @@ use makeshift_kernel::Vec2;
 
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, Lit};
-use crate::sketch::{self, Entity, PointLit};
+use crate::sketch::{self, Entity, NumLit, PointLit, SizeLit};
 use crate::text;
 use crate::value::Value;
 
@@ -40,15 +40,7 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
     if args.head == "polyline" {
         return Err("a polyline's points are moved in code".into());
     }
-    let num = |l: &Option<Lit>| match l {
-        Some(Lit::Num {
-            range,
-            value,
-            unit_mm,
-            param: None,
-        }) => Some((*range, *value, *unit_mm)),
-        _ => None,
-    };
+    let num = plain;
     let mut out = Vec::new();
     for l in args.labels.iter().filter(|l| POINT_LABELS.contains(&l.name.as_str())) {
         let point = match &l.lit {
@@ -69,6 +61,49 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
     Ok(out)
 }
 
+/// A label value that is one plain literal length (not a param, not an expression).
+fn plain(l: &Option<Lit>) -> Option<NumLit> {
+    match l {
+        Some(Lit::Num {
+            range,
+            value,
+            unit_mm,
+            param: None,
+        }) => Some((*range, *value, *unit_mm)),
+        _ => None,
+    }
+}
+
+/// What typing a rectangle's or circle's dimensions rewrites (design doc
+/// §6.1): `size: (w, h)`, or `d:` / `r:`, when they are plain literals.
+fn sizing(args: &Args) -> Option<Result<SizeLit, String>> {
+    let lit = |name: &str| args.labels.iter().find(|l| l.name == name).map(|l| &l.lit);
+    Some(match args.head.as_str() {
+        "rect" => match lit("size") {
+            Some(Some(Lit::Tuple(v))) if v.len() == 2 => match (plain(&v[0]), plain(&v[1])) {
+                (Some(w), Some(h)) => Ok(SizeLit::Rect { w, h }),
+                _ => Err("`size:` is computed: change it in code".into()),
+            },
+            _ => Err("`size:` is computed: change it in code".into()),
+        },
+        "circle" => {
+            let (name, l) = match (lit("d"), lit("r")) {
+                (Some(l), _) => ("d", l),
+                (None, Some(l)) => ("r", l),
+                (None, None) => return None,
+            };
+            match plain(l) {
+                Some(n) => Ok(SizeLit::Circle {
+                    n,
+                    radius: name == "r",
+                }),
+                None => Err(format!("`{name}:` is computed: change it in code")),
+            }
+        }
+        _ => return None,
+    })
+}
+
 impl Evaluator<'_> {
     pub(crate) fn entity(&mut self, args: Args) -> EResult<Value> {
         let frame = self.sketch_frame().expect("sketch context");
@@ -84,6 +119,7 @@ impl Evaluator<'_> {
         };
         let broadcast = matches!(args.get("at"), Some((Value::List(_), _)));
         let place = placement(&args, broadcast);
+        let size = sizing(&args);
         let mut out = Vec::new();
         let count = ats.as_ref().map_or(1, |a| a.len());
         for i in 0..count {
@@ -93,6 +129,7 @@ impl Evaluator<'_> {
             let mut e = e;
             e.construction = construction;
             e.place = Some(place.clone());
+            e.size = size.clone();
             out.push(Value::Entity(self.add_entity(e)));
         }
         Ok(if broadcast {

@@ -9,16 +9,19 @@
 //   the end of the file on `xy`); more shapes on the same plane are added to
 //   it. Values snap to a grid that follows the zoom.
 // - The sketch being worked on (and any named sketch nothing uses yet) is
-//   shown filled. Clicking it selects it; its arrow handle drags along the
-//   normal: out = extrude (a new body on the bed), in = cut, past the far side
-//   = `depth: through`. Candidates are previewed; the release commits the
-//   last one that evaluated.
+//   shown filled. Clicking it selects it; outside sketch mode its arrow
+//   handle drags along the normal: out = extrude (a new body on the bed), in
+//   = cut, past the far side = `depth: through`. Candidates are previewed;
+//   the release commits the last one that evaluated. Sketch mode has no
+//   handle: there a sketch is only drawn, moved and sized.
+// - Sizing (design doc §6.1): a selected sketch shows its size beside the
+//   shape (w and h, or ⌀); typing changes it (`sketch-dims.ts`).
 // - Sketch mode (design doc §5.1): double-clicking a flat face, or Sketch in
 //   its context bar, locks drawing to that face's plane and turns the camera
 //   to face it, animating into an orthographic view. Done, Esc, or turning
 //   the sketch into material leaves it and animates back to perspective. A
 //   drag that starts off the face leaves it too, and orbits as usual.
-// - Moving (design doc §5.3, §5.4): with Select, dragging a visible sketch
+// - Moving (design doc §5.3, §5.4): with any tool, dragging a visible sketch
 //   moves the whole sketch on its plane, rewriting its point literals on
 //   release. Its centre snaps to the grid, and to the centre of the face
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
@@ -62,6 +65,7 @@ import {
 import { applyChanges } from "./edge-ops";
 import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget } from "./sketch-snap";
 import { faceExtent } from "./measure";
+import { SketchDims } from "./sketch-dims";
 import type { PointerTool, Viewport } from "./viewport";
 
 type ToolName = "select" | "rect" | "circle";
@@ -96,6 +100,9 @@ export class SketchTool implements PointerTool {
   private readonly buttons = new Map<ToolName, HTMLButtonElement>();
   /** The sketch being worked on: by name, found again in every render. */
   private active: { name: string; key: string } | null = null;
+  /** Where the active sketch was picked (its plane), to choose the shape whose size is typed. */
+  private pickAt: P2 | null = null;
+  private readonly dims: SketchDims;
   private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
   private readonly handle: HTMLElement;
   private dragging = false;
@@ -144,6 +151,16 @@ export class SketchTool implements PointerTool {
     this.handle.title = "drag out to extrude, in to cut";
     d.container.append(this.handle);
     this.attachHandle();
+    this.dims = new SketchDims({
+      viewport: d.viewport,
+      container: d.container,
+      doc: d.doc,
+      mapPos: (pos, assoc) => d.rendered()?.tracker.changes.mapPos(pos, assoc) ?? pos,
+      apply: d.apply,
+      preview: d.preview,
+      restore: d.restore,
+      status: d.status,
+    });
     this.setTool("select");
     d.viewport.tool = this;
     d.viewport.frameHooks.push(() => this.placeHandle());
@@ -206,6 +223,7 @@ export class SketchTool implements PointerTool {
     this.d.viewport.setQuietSelection(false);
     this.setTool("select");
     this.d.viewport.animateCamera({ ortho: false });
+    this.redraw();
   }
 
   /** Face the plane head-on, orthographic, with the face filling about half the view. */
@@ -234,13 +252,14 @@ export class SketchTool implements PointerTool {
     // Sketch mode: a drag that starts off the face leaves it and orbits.
     if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
-    if (this.tool === "select") {
-      const row = this.rowAt(e.clientX, e.clientY);
-      const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
-      if (!row || !start) return false;
+    // A press on a visible sketch moves it (or, without a drag, selects it), whatever the tool.
+    const row = this.rowAt(e.clientX, e.clientY);
+    const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
+    if (row && start) {
       this.moving = { row, start, x: e.clientX, y: e.clientY, started: false, refused: false, c0: null, targets: [], delta: [0, 0] };
       return true;
     }
+    if (this.tool === "select") return false;
     const target = this.targetAt(e.clientX, e.clientY);
     if (!target) return false;
     const p = this.toPlane(e.clientX, e.clientY, target.frame);
@@ -333,6 +352,7 @@ export class SketchTool implements PointerTool {
     const c = r.tracker.changes;
     const row = this.activeRow(r);
     if (row && this.active?.key === target.key) {
+      this.pickAt = shape.center;
       this.d.apply(planAddShape(doc, c.mapPos(row.append_at, -1), row.indent, shape));
       return;
     }
@@ -351,6 +371,7 @@ export class SketchTool implements PointerTool {
     }
     const name = freshName(doc, "sketch");
     this.active = { name, key: target.key };
+    this.pickAt = shape.center;
     this.d.apply(planNewSketch(doc, where, name, shape));
   }
 
@@ -426,8 +447,10 @@ export class SketchTool implements PointerTool {
         g.add(l);
       }
     }
-    this.handle.hidden = !this.activeRow();
+    const active = this.activeRow();
+    this.handle.hidden = !active || this.locked !== null;
     this.placeHandle();
+    this.dims.show(active, this.pickAt);
     this.d.viewport.requestRender();
   }
 
@@ -474,7 +497,7 @@ export class SketchTool implements PointerTool {
     if (this.tool !== "select") return false;
     const row = this.rowAt(e.clientX, e.clientY);
     if (row) {
-      this.select(row);
+      this.select(row, this.toPlane(e.clientX, e.clientY, row.frame));
       return true;
     }
     if (this.active) {
@@ -493,8 +516,9 @@ export class SketchTool implements PointerTool {
     return null;
   }
 
-  private select(row: SketchRow): void {
+  private select(row: SketchRow, at: P2 | null): void {
     this.active = { name: row.name!, key: "" };
+    this.pickAt = at;
     this.redraw();
   }
 
@@ -512,6 +536,7 @@ export class SketchTool implements PointerTool {
         return;
       }
       this.dragging = true;
+      this.dims.show(null, null);
       const r = this.d.rendered();
       const f = mv.row.frame;
       mv.c0 = sketchCenter(mv.row);
@@ -547,7 +572,7 @@ export class SketchTool implements PointerTool {
     this.d.viewport.hideHud();
     this.showGuides(mv.row.frame, []);
     if (!mv.started) {
-      if (!cancelled) this.select(mv.row);
+      if (!cancelled) this.select(mv.row, mv.start);
       return;
     }
     const r = this.d.rendered();
@@ -560,6 +585,7 @@ export class SketchTool implements PointerTool {
     }
     // The overlays stay shifted until the render of the moved sketch redraws them.
     this.active = { name: mv.row.name!, key: "" };
+    this.pickAt = [mv.start[0] + dx, mv.start[1] + dy];
     this.d.apply(plan);
   }
 

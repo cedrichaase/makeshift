@@ -175,7 +175,8 @@ impl Lexer<'_> {
         }
     }
 
-    /// `IDENT :` at the current position (a label line).
+    /// `IDENT :` at the current position (a label line). Keywords count:
+    /// they are valid label names (`through:`).
     fn is_continuation_line(&self) -> bool {
         let mut i = self.pos;
         if !is_ident_start(self.bytes[i]) {
@@ -183,9 +184,6 @@ impl Lexer<'_> {
         }
         while i < self.bytes.len() && is_ident_continue(self.bytes[i]) {
             i += 1;
-        }
-        if SyntaxKind::from_keyword(&self.src[self.pos..i]).is_some() {
-            return false;
         }
         while i < self.bytes.len() && self.bytes[i] == b' ' {
             i += 1;

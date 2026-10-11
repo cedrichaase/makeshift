@@ -18,6 +18,7 @@ pub mod fastener;
 mod features;
 pub mod geom;
 mod members;
+mod offset;
 pub mod provenance;
 pub mod refwriter;
 pub mod render;

@@ -251,9 +251,11 @@ No other example changed. All still pass `fmt --check` and `check`.
   file, and §15.7 (a shipped, deterministic font) is undecided, so a system
   font would break "same input, same output".
 - Not implemented, each reported as `unsupported: …`: `push`, `style: nut`,
-  the `offset` entity, `polyline round:`, `sketch.only` / `.region_near`,
-  `symmetric(...)` constraints, `draft:` on `cut`, `symmetric:` on face
-  extrudes, cutting with a face as the profile, STEP export.
+  `draft:` on `cut`, `symmetric:` on face extrudes, cutting with a face as
+  the profile, STEP export. (`offset`, `polyline round:`, `sketch.only` /
+  `.region_near` and `symmetric(...)` constraints were added on
+  2026-10-12; `offset` of text or of a region, and offsets that would split
+  an outline, are still `unsupported`.)
 - **The §8.1 stability warning** (a reference's cardinality changes between
   two evaluations) needs state that outlives one evaluation, so it belongs
   to the editor loop. It is not done.

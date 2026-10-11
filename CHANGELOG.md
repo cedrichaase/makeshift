@@ -7,6 +7,38 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
+  closed entity's outline outward, or inward for a negative `by:`, with
+  round joins where the outline would open up and sharp corners where it
+  overlaps (spec decision, 2026-10-12). Works on circles, rects (rounded
+  too), slots, polygons, closed polylines and other offsets, and with a
+  list subject (`offset holes by: 1`). The subject stays in the profile, so
+  `offset r by: -2` inside `r` makes a wall; the offset is a profile and a
+  region-arithmetic operand, and `.side(o)` names its faces. Open entities
+  are an error; text, and offsets that would split an outline, are
+  `unsupported`. `construction:` is in its signature.
+- **`polyline round: r`** (spec §6.3) fillets every corner of a closed
+  polyline, or the interior corners of an open one. A segment too short
+  for its fillets is an error at `round:` that gives the largest radius
+  that fits.
+- **`s.only(a, b, …)` and `s.region_near(p)`** (spec §6.4): the profile
+  of just some entities, classified among themselves, and the single
+  material region containing `p` (or the nearest one). Both are regions:
+  extrude or cut them, or combine them with `+`, `-` and `intersect`.
+- **`symmetric(a, b, about: l)` constraints** (spec §6.5) for two points,
+  or two lines (start and end points mirrored pairwise). Constraint
+  predicates now take **labelled arguments** by their spec names
+  (`parallel(a: l1, b: l2)`), with errors for unknown, repeated or missing
+  ones.
+
+### Fixed
+- **Keywords as label names:** `arc from: a through: m to: b` parses
+  (`through` is a keyword, as in `depth: through`). Any keyword followed
+  by `:` is a label, also on continuation lines and in call arguments, so
+  `fmt` sorts it and `check` and the evaluator see it. A `def` parameter
+  named after a keyword is an error, since its body could not refer to it.
+- `polyline.segments` counts the polyline's segments, not its tags.
+
 - **Showing and hiding bodies** (design doc §4.5): the viewport shows only
   the exported bodies by default (those named by `export`, or every body
   when there is none), so cutters and helpers that are only subtracted
@@ -295,9 +327,9 @@ yet, so changes are grouped by date until 0.1.0.
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - multi-line `text`, and fonts other than the bundled ones.
-  - `push`, `style: nut`, the `offset` entity, `polyline round:`,
-    `sketch.only` / `region_near`, `symmetric()` constraints, `draft:` on
-    `cut`, STEP export.
+  - `push`, `style: nut`, `draft:` on `cut`, STEP export.
+  - `offset` of text, of region-arithmetic results, and offsets that
+    would split an outline or make it touch itself.
 - **Missing behaviour:**
   - The app evaluates on macOS only. iPadOS needs the OCCT 8 build, so
     `render` reports that there.

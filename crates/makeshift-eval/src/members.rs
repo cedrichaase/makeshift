@@ -533,8 +533,8 @@ impl Evaluator<'_> {
                 Value::list(points.iter().map(|c| p2(*c)).collect())
             }
             (Props::Polyline { points }, "segments") => {
-                let n = e.tags().len();
-                let _ = points;
+                // one per segment, not counting `round:` corner arcs
+                let n = points.len() - usize::from(e.closed.is_none());
                 Value::list((0..n).map(|k| edge(&format!("segment{k}"))).collect())
             }
             _ => return err("no such member", r),
@@ -640,10 +640,34 @@ impl Evaluator<'_> {
                 let all = self.member(v.clone(), "faces", recv_range, name_range, recv_range)?;
                 self.method(all, name, args, recv_range, name_range, range)
             }
-            (Value::Sketch(_), "only" | "region_near") => err(
-                format!("unsupported: `.{name}(...)` on sketches is not implemented yet"),
-                name_range,
-            ),
+            (Value::Sketch(s), "only") => {
+                let s = s.clone();
+                let mut items = Vec::new();
+                for (label, v, r) in &args {
+                    if let Some(l) = label {
+                        return err(format!("`.only(...)` takes no `{l}:`"), *r);
+                    }
+                    self.only_items(&s, v, *r, &mut items)?;
+                }
+                if items.is_empty() {
+                    return err(
+                        "`.only(...)` needs at least one entity of the sketch",
+                        range,
+                    );
+                }
+                let node =
+                    sketch::only(&items).map_err(|m| Box::new(Diagnostic::error(m, range)))?;
+                Ok(self.sketch_region(&s, node))
+            }
+            (Value::Sketch(s), "region_near") => {
+                let s = s.clone();
+                let (p, r) = need(0, "p")?;
+                let p = self.to_point2(&p, r, Some(&s.frame))?;
+                let items = s.profile_items();
+                let node = sketch::region_near(&items, p)
+                    .map_err(|m| Box::new(Diagnostic::error(m, range)))?;
+                Ok(self.sketch_region(&s, node))
+            }
             _ => err(
                 format!("{} has no method `.{name}(...)`", v.type_name()),
                 name_range,
@@ -1240,6 +1264,70 @@ impl Evaluator<'_> {
         }
     }
 
+    /// The profile items `s.only(...)` names: entities or region results
+    /// of the sketch `s`, or lists of them.
+    fn only_items(
+        &self,
+        s: &Rc<sketch::SketchVal>,
+        v: &Value,
+        r: TextRange,
+        out: &mut Vec<Item>,
+    ) -> EResult<()> {
+        let mine = |it: &Item| {
+            s.items.iter().any(|x| match (x, it) {
+                (Item::Entity(a), Item::Entity(b)) => Rc::ptr_eq(a, b),
+                (Item::Region(a), Item::Region(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            })
+        };
+        let item = match v {
+            Value::List(l) => {
+                for x in l.iter() {
+                    self.only_items(s, x, r, out)?;
+                }
+                return Ok(());
+            }
+            Value::Entity(e) => {
+                if e.construction {
+                    return err("construction geometry is not part of a profile", r);
+                }
+                Item::Entity(e.clone())
+            }
+            Value::Region(rv) => Item::Region(rv.clone()),
+            o => {
+                return err(
+                    format!(
+                        "`.only(...)` takes entities of the sketch, found {}",
+                        o.type_name()
+                    ),
+                    r,
+                );
+            }
+        };
+        if !mine(&item) {
+            return err(
+                format!(
+                    "not an entity of sketch `{}`",
+                    s.name.as_deref().unwrap_or("?")
+                ),
+                r,
+            );
+        }
+        out.push(item);
+        Ok(())
+    }
+
+    /// A region of the finished sketch `s`, for extrude/cut and region
+    /// arithmetic.
+    fn sketch_region(&self, s: &sketch::SketchVal, node: sketch::RegionNode) -> Value {
+        Value::Region(Rc::new(sketch::RegionVal {
+            node: Rc::new(node),
+            frame: s.frame,
+            on_face: s.on_face,
+            consumed: std::cell::Cell::new(false),
+        }))
+    }
+
     /// Registers a new entity with the open sketch.
     pub fn add_entity(&mut self, e: Entity) -> Rc<Entity> {
         let e = Rc::new(e);
@@ -1263,7 +1351,7 @@ fn entity_members(e: &Entity) -> &'static [&'static str] {
         Props::Slot { .. } => &["start", "end", "bounds"],
         Props::Polygon { .. } => &["corners", "edges", "bounds"],
         Props::Polyline { .. } => &["points", "segments", "bounds"],
-        Props::Text { .. } => &["bounds"],
+        Props::Text { .. } | Props::Offset => &["bounds"],
     }
 }
 

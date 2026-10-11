@@ -95,6 +95,20 @@ fn label_reordering() {
 }
 
 #[test]
+fn keyword_label_names() {
+    // `through:` is a label even though `through` is a keyword; it sorts
+    // into the `arc` signature order.
+    check(
+        "arc to: (10, 0) through :(5,5) from: (0, 0)\n",
+        "arc from: (0, 0) to: (10, 0) through: (5, 5)\n",
+    );
+    check(
+        "a = arc through: q from: p to: r\n",
+        "a = arc from: p to: r through: q\n",
+    );
+}
+
+#[test]
 fn label_order_from_defs() {
     let input = "\
 def standoff at: vec2 h: 6mm screw: m3

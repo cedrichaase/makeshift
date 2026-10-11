@@ -144,7 +144,7 @@ impl Loop {
     }
 
     /// The same loop, counter-clockwise.
-    fn ccw(&self) -> Loop {
+    pub(crate) fn ccw(&self) -> Loop {
         match self {
             Loop::Circle { .. } => self.clone(),
             Loop::Path(segs) => {
@@ -190,7 +190,7 @@ pub fn signed_area(p: &[Vec2]) -> f64 {
 
 /// Even-odd point in polygon; points within `eps` of the boundary count as
 /// inside.
-fn point_in(poly: &[Vec2], p: Vec2) -> bool {
+pub(crate) fn point_in(poly: &[Vec2], p: Vec2) -> bool {
     let n = poly.len();
     let eps = 1e-7;
     for i in 0..n {
@@ -264,6 +264,8 @@ pub enum Props {
         /// Ink bounds of the laid-out string.
         bounds: (Vec2, Vec2),
     },
+    /// `offset`: no members of its own (§6.3).
+    Offset,
 }
 
 #[derive(Debug)]
@@ -420,6 +422,58 @@ pub enum RegionKind {
 pub enum RegionNode {
     Leaf(Rc<Entity>),
     Op(RegionKind, Rc<RegionNode>, Rc<RegionNode>),
+    /// Loops classified by containment among themselves (§6.4): the
+    /// result of `s.only(...)` and `s.region_near(p)`.
+    Profile(Classified),
+}
+
+/// Pieces of a profile with their containment depth among each other.
+#[derive(Debug)]
+pub struct Classified {
+    pieces: Vec<Piece>,
+    depth: Vec<usize>,
+}
+
+impl Classified {
+    fn new(pieces: Vec<Piece>) -> Classified {
+        let depth = depths(&pieces);
+        Classified { pieces, depth }
+    }
+
+    /// Material where the deepest loop around `p` has even depth.
+    fn contains(&self, p: Vec2) -> bool {
+        (0..self.pieces.len())
+            .filter(|&i| self.pieces[i].contains(p))
+            .map(|i| self.depth[i])
+            .max()
+            .is_some_and(|d| d % 2 == 0)
+    }
+
+    /// Distance from `p` to the nearest boundary of these pieces.
+    fn distance(&self, p: Vec2) -> f64 {
+        self.pieces
+            .iter()
+            .map(|pc| polygon_distance(&pc.samples(), p))
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// Distance from `p` to the edges of a closed polygon.
+fn polygon_distance(poly: &[Vec2], p: Vec2) -> f64 {
+    let n = poly.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let ab = sub2(b, a);
+            let l2 = ab[0] * ab[0] + ab[1] * ab[1];
+            let t = if l2 > 0.0 {
+                (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            len2(sub2(p, add2(a, mul2(ab, t))))
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 impl RegionNode {
@@ -431,6 +485,7 @@ impl RegionNode {
                 RegionKind::Difference => a.contains(p) && !b.contains(p),
                 RegionKind::Intersection => a.contains(p) && b.contains(p),
             },
+            RegionNode::Profile(c) => c.contains(p),
         }
     }
 
@@ -442,8 +497,114 @@ impl RegionNode {
                 a.positive_samples(out);
                 b.positive_samples(out);
             }
+            RegionNode::Profile(c) => {
+                for (i, pc) in c.pieces.iter().enumerate() {
+                    if c.depth[i] % 2 == 0 {
+                        out.extend(pc.samples());
+                    }
+                }
+            }
         }
     }
+}
+
+/// `s.only(a, b, …)` (§6.4): the profile of just these items, classified
+/// by containment among themselves.
+pub fn only(items: &[Item]) -> Result<RegionNode, String> {
+    let pieces = pieces_of(items)?;
+    if pieces.is_empty() {
+        return Err("the profile has no closed region".into());
+    }
+    Ok(RegionNode::Profile(Classified::new(pieces)))
+}
+
+/// `s.region_near(p)` (§6.4): the material region of the profile that
+/// contains `p`, or else the one whose boundary is nearest to it (ties go
+/// to the first). A region is a group of overlapping material loops at
+/// one depth, minus the hole loops directly inside them; islands in those
+/// holes are regions of their own.
+pub fn region_near(items: &[Item], p: Vec2) -> Result<RegionNode, String> {
+    let pieces = pieces_of(items)?;
+    let n = pieces.len();
+    let depth = depths(&pieces);
+    let samples: Vec<Vec<Vec2>> = pieces.iter().map(Piece::samples).collect();
+    let areas: Vec<f64> = pieces.iter().map(Piece::area).collect();
+    // overlapping material loops at the same depth form one region
+    let mut group: Vec<usize> = (0..n).collect();
+    fn root(g: &mut [usize], mut i: usize) -> usize {
+        while g[i] != i {
+            g[i] = g[g[i]];
+            i = g[i];
+        }
+        i
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            if depth[i] == depth[j]
+                && depth[i].is_multiple_of(2)
+                && polygons_overlap(&samples[i], &samples[j])
+            {
+                let (a, b) = (root(&mut group, i), root(&mut group, j));
+                group[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let inside = |i: usize, j: usize| {
+        areas[j] > areas[i] + 1e-9 && samples[i].iter().all(|&q| pieces[j].contains(q))
+    };
+    let mut best: Option<(bool, f64, Classified)> = None;
+    for r in 0..n {
+        if depth[r] % 2 == 1 || root(&mut group, r) != r {
+            continue;
+        }
+        let members: Vec<usize> = (0..n).filter(|&i| root(&mut group, i) == r).collect();
+        let holes =
+            (0..n).filter(|&h| depth[h] == depth[r] + 1 && members.iter().any(|&m| inside(h, m)));
+        let region = Classified::new(
+            members
+                .iter()
+                .copied()
+                .chain(holes)
+                .map(|i| pieces[i].clone())
+                .collect(),
+        );
+        let hit = region.contains(p);
+        let dist = if hit { 0.0 } else { region.distance(p) };
+        let better = match &best {
+            None => true,
+            Some((bh, bd, _)) => (hit && !bh) || (hit == *bh && dist < *bd - 1e-12),
+        };
+        if better {
+            best = Some((hit, dist, region));
+        }
+    }
+    best.map(|(_, _, c)| RegionNode::Profile(c))
+        .ok_or_else(|| "the profile has no closed region".into())
+}
+
+/// Whether two closed polygons share any area or boundary point.
+fn polygons_overlap(a: &[Vec2], b: &[Vec2]) -> bool {
+    let (ba, bb) = (bounds_of(a), bounds_of(b));
+    if (0..2).any(|k| ba.1[k] < bb.0[k] - 1e-9 || bb.1[k] < ba.0[k] - 1e-9) {
+        return false;
+    }
+    if a.iter().any(|&p| point_in(b, p)) || b.iter().any(|&p| point_in(a, p)) {
+        return true;
+    }
+    let cross =
+        |o: Vec2, p: Vec2, q: Vec2| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+    for i in 0..a.len() {
+        let (p1, p2) = (a[i], a[(i + 1) % a.len()]);
+        for j in 0..b.len() {
+            let (q1, q2) = (b[j], b[(j + 1) % b.len()]);
+            if cross(p1, p2, q1) * cross(p1, p2, q2) < 0.0
+                && cross(q1, q2, p1) * cross(q1, q2, p2) < 0.0
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The result of region arithmetic in a sketch.
@@ -873,30 +1034,150 @@ pub fn polygon(
     ))
 }
 
-pub fn polyline(id: u32, frame: Frame, points: Vec<Vec2>, closed: bool) -> Result<Entity, String> {
+/// A polyline through `points`. With `round > 0`, every corner (every
+/// point of a closed polyline, the interior points of an open one) is
+/// filleted with that radius (§6.3).
+pub fn polyline(
+    id: u32,
+    frame: Frame,
+    points: Vec<Vec2>,
+    closed: bool,
+    round: f64,
+) -> Result<Entity, String> {
     if points.len() < 2 || (closed && points.len() < 3) {
         return Err("polyline needs at least 2 points (3 when closed)".into());
     }
     let n = points.len();
     let count = if closed { n } else { n - 1 };
-    let mut segs = Vec::new();
     for k in 0..count {
-        let (a, b) = (points[k], points[(k + 1) % n]);
-        if len2(sub2(b, a)) < 1e-9 {
+        if len2(sub2(points[(k + 1) % n], points[k])) < 1e-9 {
             return Err(format!("polyline segment {k} has zero length"));
         }
-        segs.push(PSeg::Line {
-            a,
-            b,
-            tag: Entity::tag(id, &format!("segment{k}")),
-        });
     }
+    let segs = if round > 1e-12 {
+        round_polyline(id, &points, closed, round)?
+    } else {
+        (0..count)
+            .map(|k| PSeg::Line {
+                a: points[k],
+                b: points[(k + 1) % n],
+                tag: Entity::tag(id, &format!("segment{k}")),
+            })
+            .collect()
+    };
     let props = Props::Polyline { points };
     Ok(if closed {
         entity(id, "polyline", frame, Some(Loop::Path(segs)), vec![], props)
     } else {
         entity(id, "polyline", frame, None, segs, props)
     })
+}
+
+/// `offset <subject> by: d` (§6.3): the subject's closed outline moved
+/// outward by `d` (inward when negative). See [`crate::offset`].
+pub fn offset(id: u32, frame: Frame, subject: &Entity, d: f64) -> Result<Entity, String> {
+    let Some(l) = &subject.closed else {
+        return Err(if subject.glyphs.is_empty() {
+            let a = if subject.kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!(
+                "`offset` needs a closed entity (circle, rect, slot, polygon, closed polyline), but {a} {} is open",
+                subject.kind
+            )
+        } else {
+            "unsupported: `offset` of text".into()
+        });
+    };
+    let l = crate::offset::offset_loop(l, d, id)?;
+    Ok(entity(id, "offset", frame, Some(l), vec![], Props::Offset))
+}
+
+/// `polyline round: r`: each segment trimmed back from its corners by the
+/// fillet's tangent length, with an arc `corner{k}` at point k. An error
+/// names the segment too short for its two fillets.
+fn round_polyline(id: u32, pts: &[Vec2], closed: bool, r: f64) -> Result<Vec<PSeg>, String> {
+    let n = pts.len();
+    let count = if closed { n } else { n - 1 };
+    let unit = |a: Vec2, b: Vec2| mul2(sub2(b, a), 1.0 / len2(sub2(b, a)));
+    let prev = |k: usize| pts[(k + n - 1) % n];
+    let next = |k: usize| pts[(k + 1) % n];
+    // per point: (tangent length per unit radius, signed turning angle);
+    // none at the ends of an open polyline or where it runs straight on
+    let mut corner: Vec<Option<(f64, f64)>> = vec![None; n];
+    for (k, c) in corner.iter_mut().enumerate() {
+        if !closed && (k == 0 || k == n - 1) {
+            continue;
+        }
+        let (u1, u2) = (unit(prev(k), pts[k]), unit(pts[k], next(k)));
+        let turn = (u1[0] * u2[1] - u1[1] * u2[0]).atan2(u1[0] * u2[0] + u1[1] * u2[1]);
+        if turn.abs() < 1e-9 {
+            continue;
+        }
+        if PI - turn.abs() < 1e-6 {
+            return Err(format!(
+                "polyline round: the polyline doubles back at point {k}, which cannot be rounded"
+            ));
+        }
+        *c = Some(((turn.abs() / 2.0).tan(), turn));
+    }
+    // every segment must hold the tangent lengths of both its corners
+    let fmt = crate::value::fmt_num;
+    for k in 0..count {
+        let j = (k + 1) % n;
+        let need = corner[k].map_or(0.0, |c| c.0) + corner[j].map_or(0.0, |c| c.0);
+        let len = len2(sub2(pts[j], pts[k]));
+        if need * r > len * (1.0 + 1e-9) {
+            return Err(format!(
+                "polyline round: {}mm is too large: segment {k} ({}mm long) fits at most {}mm",
+                fmt(r),
+                fmt((len * 1e4).round() / 1e4),
+                fmt((len / need * 1e4).floor() / 1e4),
+            ));
+        }
+    }
+    let trim = |k: usize| corner[k].map_or(0.0, |c| c.0 * r);
+    // where the fillet at point k starts and ends
+    let before = |k: usize| add2(pts[k], mul2(unit(pts[k], prev(k)), trim(k)));
+    let after = |k: usize| add2(pts[k], mul2(unit(pts[k], next(k)), trim(k)));
+    let arc_at = |k: usize| -> Option<PSeg> {
+        let (_, turn) = corner[k]?;
+        let a = before(k);
+        let u1 = unit(prev(k), pts[k]);
+        let c = add2(a, mul2([-u1[1], u1[0]], r * turn.signum()));
+        Some(PSeg::Arc {
+            a,
+            m: add2(c, mul2(unit(c, pts[k]), r)),
+            b: after(k),
+            tag: Entity::tag(id, &format!("corner{k}")),
+        })
+    };
+    let mut segs = Vec::new();
+    for k in 0..count {
+        let j = (k + 1) % n;
+        let (a, b) = (after(k), before(j));
+        // a segment used up by its two fillets leaves no line
+        if len2(sub2(b, a)) > 1e-9 {
+            segs.push(PSeg::Line {
+                a,
+                b,
+                tag: Entity::tag(id, &format!("segment{k}")),
+            });
+        }
+        segs.extend(arc_at(j));
+    }
+    // share the joints exactly
+    let m = segs.len();
+    let joints = if closed { m } else { m - 1 };
+    for i in 0..joints {
+        let e = segs[i].end();
+        match &mut segs[(i + 1) % m] {
+            PSeg::Line { a, .. } | PSeg::Arc { a, .. } | PSeg::Bezier { a, .. } => *a = e,
+        }
+    }
+    Ok(segs)
 }
 
 // ------------------------------------------------------------- profile --
@@ -943,6 +1224,7 @@ fn chain(mut segs: Vec<PSeg>) -> Result<Vec<Loop>, String> {
     Ok(loops)
 }
 
+#[derive(Debug, Clone)]
 enum Piece {
     Loop(Loop),
     Region(Rc<RegionNode>),
@@ -995,6 +1277,16 @@ fn emit(
             loops.push(l.to_kernel());
             prog.push(RegionOp::Loop(loops.len() as u32 - 1));
         }
+        RegionNode::Profile(c) => {
+            // classified on its own, then used as one operand
+            let sub = classify(c.pieces.clone())?;
+            let base = loops.len() as u32;
+            loops.extend(sub.loops);
+            prog.extend(sub.program.into_iter().map(|op| match op {
+                RegionOp::Loop(i) => RegionOp::Loop(i + base),
+                op => op,
+            }));
+        }
         RegionNode::Op(k, a, b) => {
             emit(a, loops, prog)?;
             emit(b, loops, prog)?;
@@ -1012,6 +1304,11 @@ fn emit(
 /// even containment depth are material, odd depth are holes, same-depth
 /// overlaps are unioned.
 pub fn assemble(items: &[Item]) -> Result<Region, String> {
+    classify(pieces_of(items)?)
+}
+
+/// The loops of profile items; open lines and arcs are chained into loops.
+fn pieces_of(items: &[Item]) -> Result<Vec<Piece>, String> {
     let mut pieces = Vec::new();
     let mut open = Vec::new();
     for it in items {
@@ -1031,17 +1328,14 @@ pub fn assemble(items: &[Item]) -> Result<Region, String> {
     for l in chain(open)? {
         pieces.push(Piece::Loop(l));
     }
-    classify(pieces)
+    Ok(pieces)
 }
 
-/// Even-depth pieces are material, odd-depth are holes (§6.4).
-fn classify(pieces: Vec<Piece>) -> Result<Region, String> {
-    if pieces.is_empty() {
-        return Err("the profile has no closed region".into());
-    }
+/// A piece's depth: the number of larger pieces that contain it (§6.4).
+fn depths(pieces: &[Piece]) -> Vec<usize> {
     let samples: Vec<Vec<Vec2>> = pieces.iter().map(Piece::samples).collect();
     let areas: Vec<f64> = pieces.iter().map(Piece::area).collect();
-    let depth: Vec<usize> = (0..pieces.len())
+    (0..pieces.len())
         .map(|i| {
             (0..pieces.len())
                 .filter(|&j| {
@@ -1051,7 +1345,16 @@ fn classify(pieces: Vec<Piece>) -> Result<Region, String> {
                 })
                 .count()
         })
-        .collect();
+        .collect()
+}
+
+/// Even-depth pieces are material, odd-depth are holes (§6.4).
+fn classify(pieces: Vec<Piece>) -> Result<Region, String> {
+    if pieces.is_empty() {
+        return Err("the profile has no closed region".into());
+    }
+    let samples: Vec<Vec<Vec2>> = pieces.iter().map(Piece::samples).collect();
+    let depth = depths(&pieces);
     let mut region = Region::default();
     let max_depth = depth.iter().copied().max().unwrap_or(0);
     let mut have_acc = false;

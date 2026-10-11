@@ -42,7 +42,11 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
     }
     let num = plain;
     let mut out = Vec::new();
-    for l in args.labels.iter().filter(|l| POINT_LABELS.contains(&l.name.as_str())) {
+    for l in args
+        .labels
+        .iter()
+        .filter(|l| POINT_LABELS.contains(&l.name.as_str()))
+    {
         let point = match &l.lit {
             Some(Lit::Tuple(v)) if v.len() == 2 => num(&v[0]).zip(num(&v[1])),
             _ => None,
@@ -53,7 +57,10 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
         out.push(PointLit::Tuple { x, y });
     }
     if args.get("at").is_none()
-        && matches!(args.head.as_str(), "point" | "circle" | "rect" | "polygon" | "text")
+        && matches!(
+            args.head.as_str(),
+            "point" | "circle" | "rect" | "polygon" | "text"
+        )
     {
         let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
         out.push(PointLit::Missing { at: after.end() });
@@ -111,6 +118,9 @@ impl Evaluator<'_> {
             Some((v, r)) => self.to_bool(v, r)?,
             None => false,
         };
+        if args.head == "offset" {
+            return self.offset_entity(&args, frame, construction);
+        }
         // broadcasting: a list of points in `at:` creates one entity each (§6.3)
         let ats: Option<Vec<(Value, makeshift_syntax::TextRange)>> = match args.get("at") {
             Some((Value::List(l), r)) => Some(l.iter().map(|v| (v.clone(), r)).collect()),
@@ -137,6 +147,72 @@ impl Evaluator<'_> {
         } else {
             out.pop().unwrap_or(Value::None)
         })
+    }
+
+    /// `offset <entity> by: d` (§6.3). A list subject (a broadcast entity)
+    /// gives one offset per element. The subject is not consumed.
+    fn offset_entity(
+        &mut self,
+        args: &Args,
+        frame: crate::geom::Frame,
+        construction: bool,
+    ) -> EResult<Value> {
+        let (sv, sr) = args.subject.clone().ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                "`offset` needs an entity, as in `offset r by: 2mm`",
+                args.head_range,
+            ))
+        })?;
+        let (dv, dr) = args
+            .get("by")
+            .ok_or_else(|| Box::new(Diagnostic::error("`offset` needs `by:`", args.head_range)))?;
+        let d = self.to_length(dv, dr)?;
+        if d.abs() < 1e-9 {
+            return err("`offset by:` must not be zero", dr);
+        }
+        let one = |s: &mut Self, v: &Value| -> EResult<Value> {
+            let e = match v {
+                Value::Entity(e) => e.clone(),
+                Value::Region(_) => {
+                    return err(
+                        "unsupported: `offset` of a region; offset the entities before combining them",
+                        sr,
+                    );
+                }
+                o => {
+                    return err(
+                        format!("`offset` expected a sketch entity, found {}", o.type_name()),
+                        sr,
+                    );
+                }
+            };
+            if e.frame != frame {
+                return err("`offset` takes an entity of this sketch's plane", sr);
+            }
+            let id = s.ids.fresh();
+            let mut ne = sketch::offset(id, frame, &e, d).map_err(|m| {
+                let r = if m.contains("needs a closed entity") || m.contains("of text") {
+                    sr
+                } else {
+                    dr
+                };
+                Box::new(Diagnostic::error(m, r))
+            })?;
+            ne.construction = construction;
+            // it follows its subject, so a move has nothing of its own to shift
+            ne.place = Some(Ok(vec![]));
+            Ok(Value::Entity(s.add_entity(ne)))
+        };
+        match &sv {
+            Value::List(l) => {
+                let mut out = Vec::new();
+                for v in l.iter() {
+                    out.push(one(self, v)?);
+                }
+                Ok(Value::list(out))
+            }
+            v => one(self, v),
+        }
     }
 
     fn one_entity(
@@ -303,13 +379,21 @@ impl Evaluator<'_> {
                     Some((v, r)) => self.to_bool(v, r)?,
                     None => false,
                 };
-                if len(self, "round")?.is_some_and(|r| r > 0.0) {
+                let round = len(self, "round")?.unwrap_or(0.0);
+                if round < 0.0 {
                     return err(
-                        "unsupported: `polyline round:` is not implemented yet",
+                        "`round:` must not be negative",
                         args.get("round").expect("round").1,
                     );
                 }
-                sketch::polyline(id, frame, pts, closed).map_err(size_err)?
+                sketch::polyline(id, frame, pts, closed, round).map_err(|m| {
+                    // a radius that doesn't fit is reported at `round:`
+                    let r = match args.get("round") {
+                        Some((_, r)) if m.starts_with("polyline round:") => r,
+                        _ => range,
+                    };
+                    Box::new(Diagnostic::error(m, r))
+                })?
             }
             "text" => {
                 let (sv, sr) = args
@@ -362,12 +446,6 @@ impl Evaluator<'_> {
                     Box::new(Diagnostic::error(m, r))
                 })?;
                 sketch::text(id, frame, l.glyphs, l.bounds)
-            }
-            "offset" => {
-                return err(
-                    "unsupported: `offset` entities are not implemented yet",
-                    args.head_range,
-                );
             }
             other => return err(format!("unknown entity `{other}`"), args.head_range),
         };

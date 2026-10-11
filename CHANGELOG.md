@@ -7,6 +7,41 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Rename in the editor** (spec §13): F2 on a name opens a field at the
+  caret; Enter renames the binding and every use of it as one undoable
+  edit. Resolution follows the scoping rules (`makeshift_syntax::names`):
+  inner scopes and loop bodies, names bound in a loop or in every branch
+  of an `if … else` and used after it, sketch entity names unqualified and
+  qualified (`profile.foot`), macro namespaces (`s.post.top`), `def`
+  parameters with their call labels, and `{expr}` interpolations. A name
+  that is a keyword or built in, already bound in that scope, or that
+  would change what another name refers to is refused with a message.
+- **Delete a feature** (spec §13): ⇧⌘⌫ in the editor deletes the statement
+  at the caret; ⌘⌫ or Delete in the viewport deletes the selected face's
+  feature, or the selected body. Its lines go (block and `##` doc comment
+  included; a block left empty takes its owner along), as one undoable
+  edit. Every use of a name it bound is then marked in the text, "`cut1`
+  was deleted", with a **delete dependants** button that removes every
+  statement that uses it, transitively (`makeshift_syntax::stmt_edit`).
+  The evaluator's "undefined name" errors offer the same fix.
+- **Parameters drawer** (design doc §7.4): the toolbar's **Parameters**
+  lists every top-level `param` with its `##` doc comment: a slider with
+  `min:` and `max:` (stepping by `step:`), a number field otherwise, a
+  picker for `options: [...]` and fastener presets, a switch for booleans.
+  Changing one rewrites only the number of the default literal, keeping its
+  unit, rounded to 0.01 mm / 0.1°; the slider previews in the viewport, and
+  a value that doesn't evaluate is never committed (the last one that did
+  is). `makeshift_syntax::params` reads params, doc comments and labels.
+- **Errors located in the model** (spec §13): when an edit breaks
+  evaluation, the dimmed last good model shows in red what the error's
+  reference resolved to (`plate.end`, `l.top.edges`), or the faces of the
+  feature it is in. Clicking the message at the end of the line selects the
+  error's span and shows just that error in the model.
+- **GUI edits format the statements they touch** (spec §13 "Minimal
+  edits"): `makeshift_fmt::format_ranges` formats only the statement heads
+  overlapping given ranges and leaves the rest of the file byte-identical;
+  the app's viewport edits go through it in the same transaction, so one
+  undo still reverts the whole gesture.
 - **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
   closed entity's outline outward, or inward for a negative `by:`, with
   round joins where the outline would open up and sharp corners where it

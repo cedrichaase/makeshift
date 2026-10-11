@@ -625,7 +625,8 @@ impl Walker {
                 let scope = self.pop_scope();
                 // names bound in a loop are lists outside it (§5)
                 for (n, slot) in scope.names {
-                    if Some(slot.sym) == var || slot.sketch.is_some() {
+                    // (the evaluator collects leaked sketch names too)
+                    if Some(slot.sym) == var || slot.ambiguous {
                         continue;
                     }
                     self.bind_sym(&n, slot.sym, slot.range);
@@ -1240,6 +1241,12 @@ mod tests {
         );
         let src = "for $i in 0..3\n  h = i * 2\n";
         assert_eq!(rn(src, "j").unwrap(), "for j in 0..3\n  h = j * 2\n");
+        // entity names of a sketch in a loop, too
+        let src = "for i in 0..2\n  sketch on: xy\n    $c = circle d: 2\nx = c[0]\n";
+        assert_eq!(
+            rn(src, "k").unwrap(),
+            "for i in 0..2\n  sketch on: xy\n    k = circle d: 2\nx = k[0]\n"
+        );
     }
 
     #[test]

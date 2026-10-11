@@ -286,6 +286,9 @@ pub struct Entity {
     /// the viewport (design doc §5.4): `None` when no entity statement
     /// made it.
     pub place: Option<Result<Vec<PointLit>, String>>,
+    /// Where a rectangle's or circle's size is written, for typing it from
+    /// the viewport (design doc §6.1): `None` for other entities.
+    pub size: Option<Result<SizeLit, String>>,
 }
 
 /// A point label of an entity statement that a move shifts (§13).
@@ -299,6 +302,20 @@ pub enum PointLit {
     },
     /// No `at:`: the entity sits at the origin, and `at:` is inserted here.
     Missing { at: TextSize },
+}
+
+/// A plain literal length: the digits' range (sign included, unit not),
+/// value in mm and mm per unit.
+pub type NumLit = (TextRange, f64, f64);
+
+/// The size literals of an entity statement that typing a dimension
+/// rewrites (design doc §6.1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SizeLit {
+    /// `size: (w, h)`.
+    Rect { w: NumLit, h: NumLit },
+    /// `d:`, or `r:` when `radius` is set.
+    Circle { n: NumLit, radius: bool },
 }
 
 impl Entity {
@@ -501,6 +518,7 @@ fn entity(
         glyphs: Vec::new(),
         props,
         place: None,
+        size: None,
     }
 }
 

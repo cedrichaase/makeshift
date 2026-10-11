@@ -75,9 +75,20 @@ export interface SketchRow {
   move_note?: string | null;
 }
 
+/**
+ * `size`: the literals typing the shape's size rewrites (design doc §6.1), a
+ * rectangle's `size: (w, h)` or a circle's `d:` (`r:` when `radius`); empty
+ * when it can't, and `size_note` says why. Absent in older payloads.
+ */
 export type SketchShape =
-  | { kind: "rect"; center: [number, number]; corners: [[number, number], [number, number], [number, number], [number, number]] }
-  | { kind: "circle"; center: [number, number]; r: number };
+  | {
+      kind: "rect";
+      center: [number, number];
+      corners: [[number, number], [number, number], [number, number], [number, number]];
+      size?: NumSpan[];
+      size_note?: string | null;
+    }
+  | { kind: "circle"; center: [number, number]; r: number; size?: NumSpan[]; radius?: boolean; size_note?: string | null };
 
 /** A numeric literal: span of the digits and sign (not the unit), value in mm, mm per unit. */
 export interface NumSpan {

@@ -201,8 +201,11 @@ pub struct SketchRow {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SketchShape {
     /// Corners counter-clockwise from the rectangle's own bottom left.
-    Rect { center: [f64; 2], corners: [[f64; 2]; 4] },
-    Circle { center: [f64; 2], r: f64 },
+    /// `size`: the `size: (w, h)` literals typing its size rewrites (design
+    /// doc §6.1); empty when it can't, and `size_note` says why.
+    Rect { center: [f64; 2], corners: [[f64; 2]; 4], size: Vec<NumSpan>, size_note: Option<String> },
+    /// `size`: the `d:` literal, or the `r:` one when `radius` is set.
+    Circle { center: [f64; 2], r: f64, size: Vec<NumSpan>, radius: bool, size_note: Option<String> },
 }
 
 /// A point literal `(x, y)` that a sketch move shifts, or, with `insert`,

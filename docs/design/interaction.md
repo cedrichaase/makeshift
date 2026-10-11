@@ -1,6 +1,8 @@
 # Interaction concept: viewport, text, desktop and iPad
 
-Status: **proposal** (2026-10-11), for review. Nothing here is implemented
+Status: **proposal** (2026-10-11), for review. Revised 2026-10-11: the
+seven decisions in §13 are agreed; dimension locks (§5.6) and angle
+editing (§5.5, §4.3) added. Nothing here is implemented
 beyond what `CHANGELOG.md` lists (face selection, push/pull of
 literal-driven faces). Where it changes the normative GUI ↔ text mapping
 (spec §13), §11 lists the edits; the spec is not changed until this is
@@ -26,7 +28,9 @@ things and should not try to be good at more:
 Everything that has a *reason* behind it (this wall equals that one, this
 hole is centred, this gap is the PCB plus clearance) is a relationship, and
 relationships live in the text. The GUI shows them and respects them, but
-it does not author them.
+it does not author them. One kind is the exception, because it is a single
+tap on something already on screen: **"keep this dimension as it is"**, a
+lock on a sketch length or angle (§5.6).
 
 ### 1.1 The rule
 
@@ -39,7 +43,8 @@ it does not author them.
 | Approximate size or position | "about this tall", "roughly here" | **drag** | Fastest on both platforms; the value is judged visually anyway |
 | One exact number | "the hole is 3.4", "40 deep" | **type into the live label** during or after a drag | One number is cheap even on iPad (§6), and dragging to an exact value is slow |
 | A choice from a short list | fillet vs chamfer, join vs cut vs new body | **tap** a segmented control | No typing, and the options are few |
-| A relationship | equal, tangent, symmetric, `wall * 2`, centred on a face | **code** | Invisible in a picture, ambiguous to infer from clicks, and needs a name to survive edits |
+| Keep one dimension as it is | "this side stays 30", "this corner stays square" | **tap the lock** on its label (§5.6) | The dimension is already on screen; locking it is one tap and needs no second pick |
+| A relationship between things | equal, tangent, symmetric, `wall * 2`, centred on a face | **code** | Invisible in a picture, ambiguous to infer from clicks, and needs a name to survive edits |
 | Repetition and logic | `for`, `grid()`, `def`, `if` | **code** | Structure, not shape |
 | Parametrization | `param`, `min:`/`max:`, doc comments | **code** (tweaked in the Parameters drawer, §7.4) | Creating a parameter is naming; tweaking one is a slider |
 
@@ -65,21 +70,26 @@ build and learn); only layout and input mapping differ (§7, §8).
 
 ## 2. Principles
 
-1. **The GUI writes literals and appends features; it never writes
-   relationships.** A gesture may: change a numeric literal, change a point
-   literal, change a command name (`fillet` ↔ `chamfer`), append a
-   statement, delete a statement it can identify. It never writes `param`,
-   `constrain`, `def`, `for`, `if`, or an arithmetic expression. (One
-   deliberate exception, references, in §2.4.)
+1. **The GUI writes literals and appends features; it writes
+   relationships only in three fixed forms.** A gesture may: change a
+   numeric literal, change a point literal, toggle a `~` hint, change a
+   command name (`fillet` ↔ `chamfer`), append a statement, delete a
+   statement it can identify. It never writes `param`, `def`, `for`, `if`,
+   or an arithmetic expression. The three exceptions:
+   - **references** to faces and edges (principle 4, §3.4);
+   - **drawn connectivity**: a line drawn from the end of another is
+     written `from: l1.end` (§5.2);
+   - **locks**: a small, fixed vocabulary of `constrain` lines that pin one
+     dimension to its current value (§5.6).
 2. **Respect what the code says.** If a value is driven by an expression,
-   the GUI does not overwrite it. It shows why the handle is locked
+   the GUI does not overwrite it. It shows why the handle is read-only
    (`driven by wall * 2`) and offers "Show in code". Dragging a sketch point
    that is constrained moves its `~` hint and lets the solver decide (spec
    §6.5), so constraints written in code keep working under the mouse.
 3. **Noun, then verb.** Select something; the applicable actions appear
    next to it. There is no modal 3D tool palette. The only tools that need
    choosing first are sketch shapes, because there's nothing to select yet.
-4. **References are the GUI's one authored relationship.** Every selection
+4. **References are the GUI's main authored relationship.** Every selection
    must turn into a reference in the text. The GUI always writes the most
    stable one it can find (spec §8): generator names first, then a selector
    that matches the selection exactly, picks only as a last resort.
@@ -211,7 +221,7 @@ face).
 - **A face driven by a bare `param` name** (`by: height`) is draggable and
   edits the param's default. The handle label says so: `height = 32 (used
   4×)`, so it's clear the change is global. A face driven by an expression
-  is locked, with `driven by height - wall`.
+  is read-only, with `driven by height - wall`.
 - **Crossing zero.** Pulling a cut's floor past the material snaps to
   `depth: through` (a detent with a visible "through" tick). Pushing an
   extrude below zero flips direction (`by:` goes negative) rather than
@@ -242,7 +252,7 @@ Dragging the pill into the material:
 **Re-editing:** selecting the faces a fillet made (its `.faces`), or
 re-selecting exactly the same edges, re-attaches the handle to the
 **existing** line instead of appending a new one. A fillet whose `r:` is an
-expression is locked like any other driven value.
+expression is read-only like any other driven value.
 
 **Failure:** fillets often fail at large radii. During the drag the handle
 stops at the largest value that evaluated, with a red tick and the kernel's
@@ -253,15 +263,23 @@ fillets on edge sets the expansions can't express.
 
 ### 4.3 Bodies
 
-Selecting a body (double-click/double-tap) shows a **move gizmo**: three
-axis arrows plus a free drag on the bed plane, and **rotate 90° buttons**
-about x, y, z. Most rotations in printing are quarter turns; arbitrary
-rotation by eye is rare and belongs in code.
+Selecting a body (double-click/double-tap) shows a **gizmo**: three axis
+arrows plus a free drag on the bed plane for moving, and three **rotation
+rings** about x, y, z through the body's centre.
 
 - Moving appends `move by: (dx, dy, dz)` at the end of the body. Repeated
   moves edit that same trailing line, as spec §13 already does for `push`.
   A body whose last feature is not a `move` gets a new one.
-- Rotate buttons append or edit a trailing `rotate by: (…)`.
+- Dragging a ring rotates by eye, with detents every 15° and a stronger
+  one at each 90° (most print rotations are quarter turns). Alt (desktop)
+  or a slow Pencil drag gives 1° steps. The live label (`32°`) is an input.
+- A ring writes `rotate axis: z angle: 30deg` at the end of the body.
+  Further rotation about the **same axis** edits that trailing line;
+  another axis appends a new line. One axis per line avoids the x-then-y-
+  then-z composition of `rotate by: (…)`, which no one can read back from
+  a picture.
+- Double-tapping a ring adds exactly 90°, the quick "lay it on its side"
+  for printing.
 - Dragging a body snaps to the bed (z = 0) and to other bodies' faces
   (flush contact), which is what "placing by eye" usually means.
 - Overflow menu: **Delete body**, **Duplicate** (copies the block with a
@@ -311,7 +329,7 @@ The sketch ends with **Done**, Esc, or by tapping empty space twice.
 |---|---|---|
 | Rectangle | drag corner to corner | `rect at: <centre> size: …` |
 | Circle | drag from centre outwards | `circle at: … d: …` |
-| Line / polyline | tap points, tap first point to close | `line from: … to: …` per segment, or `polyline points: […] closed: true` |
+| Line chain | tap points, tap the first point to close | one `line` per segment, chained: `l2 = line from: l1.end to: (30, 20)` |
 | Arc | three taps (start, end, through) | `arc from: … to: … through: …` |
 | Slot | drag centre line, then width | `slot from: … to: … w: …` |
 
@@ -320,11 +338,18 @@ Not in the strip, code only: `polygon`, `text` (its content is typing),
 corner gets a small round handle after it is drawn; dragging it writes
 `round:`.
 
+The line tool writes **chained `line`s, not a `polyline`**, because a
+segment needs a name to carry a lock (`l2.length`, §5.6), and the chained
+form is what the solver already works with (`examples/09_phone_stand`).
+The chain itself (`from: l1.end`) is drawn connectivity, principle 1's
+second exception. Closing the chain writes `to: l1.start`.
+
 Each shape becomes one entity line in the sketch block. A sketch drawn on a
 face lives inside that face's body (`sketch on: <ref>`, spec §13); one on
 the bed or a datum plane is a top-level `sketch sketchN on: xy`. Entities
 are not named unless a later gesture needs the name (lazy naming, spec
-§13: `r1`, `c1`).
+§13: `r1`, `c1`), except lines, which are named as they are chained (`l1`,
+`l2`, …).
 
 ### 5.3 Snapping and values
 
@@ -354,12 +379,121 @@ With the Select tool, in an active sketch:
   `to:`, `d:`), keeping the opposite side fixed, as for faces in spec §13.
 - Values marked `~` are hints: dragging rewrites the hint, the solver
   re-solves, and the geometry lands where the constraints allow (spec
-  §6.5). A fully driven value is locked, as everywhere else.
+  §6.5). A fully driven value is read-only, as everywhere else.
 - Remaining degrees of freedom (from the solver) are drawn as small arrows
   on under-constrained points, so a code-constrained sketch shows what is
-  still free to drag. There is no constraint *authoring* UI (§9).
+  still free to drag. The only constraint authoring in the viewport is the
+  lock (§5.6); everything else is code (§9).
 
-### 5.5 Extrude and cut from a sketch
+### 5.5 Angles
+
+Angles are dragged like lengths, with a rotation handle and a live label
+that is an input:
+
+| Selected | Handle | Pivot | Writes |
+|---|---|---|---|
+| A line | round knob at its end | the line's start | the end point (`to:`), keeping the length |
+| Corner of two chained lines | arc handle between them, label `120°` | the shared point | the far end of the second line, keeping its length |
+| A rectangle | rotation knob above its top edge | its centre | `angle:` |
+| A slot | rotation knob at one end | its midpoint | `from:` and `to:` |
+| A body | rotation rings (§4.3) | the body's centre | `rotate axis: … angle: …` |
+
+Detents every 15°, and stronger ones at 0°/90°/180° relative to the
+sketch axes and to the adjacent line (so square corners are easy to hit).
+Alt (desktop) or a slow Pencil drag gives 1° steps. A line's absolute angle
+is shown against the sketch's u axis; a corner's is the inside angle
+between the two lines, 0–180°.
+
+The text gets **point literals**, not angles: rotating a line rewrites its
+end point. That keeps the sketch in the form it was drawn in. An angle is
+only written as an angle where the entity has an `angle:` label (rect,
+polygon, the body's `rotate`) or when it is locked (§5.6).
+
+Not dragged: `revolve angle:`, `draft:`, arc start/end angles. They stay
+code (§9).
+
+### 5.6 Locks
+
+**What gets a lock.** A lock icon sits next to a dimension label when the
+dimension is **not its own literal**, i.e. when dragging *something else*
+could change it:
+
+| Dimension | Lock writes |
+|---|---|
+| Length of a line | `constrain l2.length == 30` |
+| A line's angle to the sketch axes, at 0° or 180° | `constrain horizontal(l2)` |
+| … at 90° | `constrain vertical(l2)` |
+| … at any other angle | `constrain l2.angle == 30deg` |
+| A corner between two chained lines, at 90° | `constrain perpendicular(l1, l2)` |
+| … at any other angle | `constrain corner(l1, l2) == 120deg`, **needs a spec addition** (below) |
+
+A rectangle's width, a circle's diameter, a slot's width, an extrude's
+depth: these are their own literals (`size: (40, 25)`, `d: 6`). Nothing
+but their own handle changes them, so they get **no lock**. A lock there
+would either do nothing or need a redundant `constrain` that turns every
+later edit of the literal into an over-constraint error. The same holds for
+all 3D dimensions, so **locks exist only in sketches**.
+
+**What locking does to the text.** Locking the first dimension in a line
+chain:
+1. appends the `constrain` line at the end of the sketch block, with the
+   current value, rounded (spec §13);
+2. turns the chain's free end points (`to:`) into `~` hints. The chain's
+   first point stays a plain literal and anchors the shape, as `P0` does in
+   `examples/09_phone_stand`. This is the spec §6.5 rule "when the GUI adds
+   a constraint, it turns the values that constraint drives into hints".
+
+```
+sketch on: plate.top
+  l1 = line from: (0, 0) to: ~(30, 0)
+  l2 = line from: l1.end to: ~(30, 20)
+  l3 = line from: l2.end to: ~(0, 20)
+  l4 = line from: l3.end to: l1.start
+  constrain l1.length == 30
+  constrain perpendicular(l1, l2)
+```
+
+**Dragging with locks.** Dragging a point rewrites its hint; the solver
+keeps every lock and moves the rest as little as possible, so the shape
+rubber-bands around the locked dimensions. After the drag, every hint in
+the chain is rewritten to its solved position (rounded), so the text says
+what the picture shows and hints don't drift away from the geometry.
+
+**Unlocking** (tap the lock) removes that `constrain` line. When a sketch
+has no `constrain` lines left, its hints become plain literals again; hints
+without constraints have no effect, and the tildes would only be noise.
+
+**Typed values lock** (§6.1): typing `30` into a line's length label sets
+it and locks it in one step.
+
+**Conflicts.** A lock is only offered while the dimension is still free:
+the solver's remaining degrees of freedom (§5.4) decide. If locking would
+over-constrain the sketch (the last free dimension of a closed triangle,
+say), the icon is greyed out, and tapping it names the locks it would
+conflict with.
+
+**Round trip with code.** Constraints written by hand in exactly these
+forms (`constrain l.length == 30`, `horizontal(l)`, `perpendicular(a, b)`,
+…) show as locks too, and can be unlocked. The same forms with an
+expression on the right (`constrain base.length == depth`) show a lock
+with a `{}` badge: the label is read-only, and the lock can't be removed
+from the viewport. Every other `constrain` (tangent, equal, symmetric,
+distance, `on`) shows no icon; it is visible through the remaining
+degrees of freedom and code ↔ viewport highlighting (§3.5).
+
+**Clutter.** Labels and locks show for the selected or hovered entity
+only. A "Dimensions" toggle in the context bar shows them for the whole
+sketch.
+
+**Spec gap: obtuse corners.** `angle(a, b)` is the unsigned angle between
+undirected lines, 0–90° (spec §6.5). A 120° corner can only be written as
+`angle(l1, l2) == 60deg`, with the hints choosing the branch, which reads
+wrong next to a label showing `120°`. Proposal: a measure
+`corner(a, b)`, the inside angle at the shared end point of two connected
+lines, 0–180°. Until that is decided, corner locks are offered only at
+90° (`perpendicular`) and below 90° (`angle(a, b) == x`).
+
+### 5.7 Extrude and cut from a sketch
 
 Closed regions of the sketch are shaded. Selecting a region (tap inside it)
 shows the same **arrow handle** as a face, along the sketch normal, both
@@ -400,7 +534,10 @@ Every value the viewport shows next to a handle (`r 2.5`, `by 12`, `40 ×
   and simple arithmetic (`40/2`, `+3` relative to the current value). It
   writes the **result** as a literal, rounded per spec §13. Expressions
   that should stay expressions belong in code.
-- A label on a locked value is read-only and shows the driving expression.
+- A label on a driven value is read-only and shows the driving expression.
+- Typing into a lockable sketch label (§5.6) also **locks** it: a typed
+  number is a measured, exact intent. The lock shows, and one tap undoes
+  it. Dragging never locks.
 
 ### 6.2 On iPad
 
@@ -542,16 +679,17 @@ preview.
 ## 9. What stays in code, explicitly
 
 These have **no viewport UI**. The viewport shows their effect, highlights
-what they reference (§3.5), and locks values they drive (principle 2).
+what they reference (§3.5), and makes values they drive read-only
+(principle 2).
 
 | Stays in code | Reason |
 |---|---|
-| `constrain`, and choosing what's a `~` hint | Relationships (§1.1). Drawing them as icons and authoring them through pick-two-then-menu is the clutter this design avoids. Dragging hints *does* work. |
+| `constrain` beyond locks (§5.6): equal, tangent, parallel, symmetric, concentric, distance, `on`, and anything with an expression | Relationships between things (§1.1). Authoring them through pick-two-then-menu is the clutter this design avoids. Dragging hints *does* work, and locks cover "keep this one as it is". |
 | `param`, `def`, `for`, `if`, `assert` | Structure and naming. Params are *tweaked* in the drawer (§7.4). |
 | Expressions anywhere (`wall * 2`, `pcb.x + 2 * clearance`) | Relationships. The label field evaluates arithmetic but writes the result. |
 | `hole` with fasteners and styles | Holes need exact positions (a PCB, a hinge) and the fastener table; a circle + cut covers the by-eye case. Candidate for v2: "tap to place, pick m3/insert" is list choice, not typing. |
 | `text` | Its content is typing. |
-| `revolve`, `mirror`, `shell`, `draft:`, `symmetric:` | Less common in quick prototypes; each needs an axis, a plane or a flag that is clearer in text. `shell` is the first candidate to promote (one face + one number). |
+| `revolve` (and its angle), `mirror`, `shell`, `draft:`, `symmetric:` | Less common in quick prototypes; each needs an axis, a plane or a flag that is clearer in text. `shell` is the first candidate to promote (one face + one number). |
 | `polygon`, `offset`, construction geometry, region arithmetic | Precision sketching. |
 | References beyond the four expansions (§3.3) | Selector logic. "Copy reference" helps write them. |
 | `export` statements and their options | File → Export covers the one-off case. |
@@ -588,11 +726,14 @@ Not designed here, but the concept keeps these cheap:
 
 | Change | Kind |
 |---|---|
-| Remove the row "Add a sketch constraint → append `constrain …`". Constraints are authored in text only. | remove |
+| Replace the row "Add a sketch constraint → append `constrain …`" with "Lock a sketch dimension → append one of the lock forms (§5.6) and turn the chain's free end points into hints; unlocking removes the line, and a sketch with no constraints left gets plain literals back". Other constraints are authored in text only. | narrow |
+| "Drawing a line from the end of another writes `from: <prev>.end`." | new |
+| "Rotating a sketch line or corner rewrites its end point; rect/slot rotation writes `angle:` / the end points." | new |
+| §6.5: add `corner(a, b)`, the inside angle 0–180° at the shared end point of two connected lines (§5.6). | new, needs a decision |
 | Fillet/chamfer: "Toggle Fillet/Chamfer rewrites the command and keeps the value; dragging the radius to 0 removes the line; re-selecting the same edges or the fillet's faces edits the existing line." | extend |
 | "A value that is a bare `param` name is edited at the `param`'s default." | new |
 | "A value driven by any other expression is not draggable." (Current behaviour; make it normative.) | new |
-| "Select a body, drag → append or edit a trailing `move by:`; rotate buttons → trailing `rotate by:`." | new |
+| "Select a body, drag → append or edit a trailing `move by:`; drag a rotation ring → append, or edit if it's about the same axis, a trailing `rotate axis: … angle: …`." | new |
 | "Selection expansions write selectors (§8): `.edges`, `.edges.parallel(d)`, `.sides`, `edge(a, b)`." | new |
 | Editor rule: "The GUI never commits a value that fails to evaluate; it commits the last value that did." | new |
 | Editor rule: "The GUI writes only literals, command names and appended statements, plus references." | new |
@@ -617,21 +758,24 @@ Each step is usable on its own and keeps the corpus green.
 5. **Live labels as inputs** (desktop typing during drag), param-name
    dragging, the finger-only-handles rule.
 6. **Sketch on face:** rectangle and circle first, snapping, region
-   selection, extrude/cut drag. Then line/polyline, arc, slot, and editing
+   selection, extrude/cut drag. Then line chains, arc, slot, and editing
    with hints.
-7. **Body move/rotate.**
-8. **iPad layout:** code peek, slide-over editor, outline, keypad popover,
+7. **Angles and locks:** rotation handles for lines, corners, rects and
+   slots; locks for line lengths, directions and right angles; typed values
+   lock; hint settling after drags; DOF display. `corner()` locks once the
+   spec has it.
+8. **Body move/rotate** with rotation rings.
+9. **iPad layout:** code peek, slide-over editor, outline, keypad popover,
    gesture undo, Parameters drawer. Real-device session for Pencil, Scribble
    and gestures. (iPad evaluation also needs the OCCT 8 build.)
-9. Later: `shell` and `hole` in the viewport, Pencil shape recognition
+10. Later: `shell` and `hole` in the viewport, Pencil shape recognition
    (draw a rough box, get a `rect`), the LLM hooks (§10).
 
 ---
 
 ## 13. Decisions for the user
 
-These are made above with a recommendation; each is easy to flip before
-implementation, harder after.
+**Agreed 2026-10-11** (by the user, on the first draft): all seven below.
 
 1. **Snaps write literals** (§5.3), not references like `plate.top.center`.
 2. **Dragging a face driven by a bare param edits the param** (§4.1),
@@ -643,3 +787,12 @@ implementation, harder after.
    (§7.4).
 6. **`hole` stays code-only for v1** (§9).
 7. **`move` changes the model** until spec §15.8 is decided (§4.3).
+
+**Open, from the second draft:**
+
+8. **Typing a value into a lockable label locks it** (§6.1, §5.6).
+   Recommended: yes, since a typed number is an exact intent.
+9. **`corner(a, b)`** as a spec addition for obtuse corner locks (§5.6).
+   Recommended: yes. Until then, corner locks only at ≤ 90°.
+10. **The line tool writes chained `line`s** instead of a `polyline`
+    (§5.2), so segments can carry locks.

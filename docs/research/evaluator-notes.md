@@ -184,6 +184,7 @@ At 4 × 3: 20.9 s → 8.6 s. 06_knob: 0.76 s.
   `subtract cells` is about 0.4 s at 2 × 2. Going further needs fewer,
   larger booleans, or reusing results across evaluations (e.g. memoised
   kernel ops in the app, so editing `baseplate` doesn't rebuild `cells`).
+  The brief for that follow-up is `eval-performance-handoff.md`.
 
 **Cancellation.** `makeshift_kernel::Cancel` is a shared flag. The
 evaluator stops at the next statement, and the booleans, fillets,
@@ -250,12 +251,11 @@ No other example changed. All still pass `fmt --check` and `check`.
 - **`text`** (02, 05) is unsupported. `Font_BRepTextBuilder` needs a font
   file, and §15.7 (a shipped, deterministic font) is undecided, so a system
   font would break "same input, same output".
-- Not implemented, each reported as `unsupported: …`: `push`, `style: nut`,
-  `draft:` on `cut`, `symmetric:` on face extrudes, cutting with a face as
-  the profile, STEP export. (`offset`, `polyline round:`, `sketch.only` /
-  `.region_near` and `symmetric(...)` constraints were added on
-  2026-10-12; `offset` of text or of a region, and offsets that would split
-  an outline, are still `unsupported`.)
+- Not implemented, each reported as `unsupported: …`: `offset` of text or
+  of a region, and offsets that would split an outline. (`offset`,
+  `polyline round:`, `sketch.only` / `.region_near` and `symmetric(...)`
+  constraints, then `push`, `style: nut`, `draft:` on `cut`, face profiles
+  and STEP export were added on 2026-10-12.)
 - **The §8.1 stability warning** (2026-10-12: done). Every reference
   records its face or edge count at its point of use under a key made of
   the enclosing top-level and body statements (binding name, or kind and
@@ -263,8 +263,8 @@ No other example changed. All still pass `fmt --check` and `check`.
   `Session` compares consecutive evaluations; the app keeps one for the
   document's renders. Only keys present in both are compared, and a
   changed reference that contains another changed one is not reported.
-- **Mirrored copies have no generator names.** Only the original's faces
-  keep theirs after `mirror`.
+- ~~Mirrored copies have no generator names.~~ Since 2026-10-12 the
+  mirror step's history maps each face to itself and its image (§8).
 - **Coplanar faces from 3D booleans are not merged** (`UnifySameDomain` runs
   only on 2D profiles). The topology is valid, just with more faces.
 - **Performance:** 06_knob takes about 1 s. Nearly all of it is one OCCT

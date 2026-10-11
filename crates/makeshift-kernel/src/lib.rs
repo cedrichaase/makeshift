@@ -421,4 +421,21 @@ pub trait Kernel {
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh>;
     /// Drop a shape handle.
     fn release(&mut self, s: ShapeId);
+
+    /// Revolve copies of planar faces of `s` about the axis through
+    /// `axis_origin` along `axis_dir` (model space) by `angle` radians. The
+    /// result is a new tool shape, not fused. Named faces: `start`/`end`
+    /// (partial revolves only) and `edge<i>` per boundary edge `i` of `s`.
+    fn revolve_faces(
+        &mut self,
+        s: ShapeId,
+        faces: &[FaceIdx],
+        axis_origin: Vec3,
+        axis_dir: Vec3,
+        angle: f64,
+    ) -> KResult<OpResult>;
+    /// A STEP file (AP214, millimetres) with one product per `(name,
+    /// shape)`, as bytes. The same shapes give byte-identical output: the
+    /// header carries fixed values instead of a time stamp or user name.
+    fn write_step(&self, parts: &[(String, ShapeId)]) -> KResult<Vec<u8>>;
 }

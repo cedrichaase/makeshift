@@ -34,7 +34,7 @@ Usage:
       Report syntax errors and undefined names.
   makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
       Evaluate FILE and write its exports (spec §11). With -o, every
-      exported body goes into OUT (.3mf or .stl); otherwise each `export`
+      exported body goes into OUT (.3mf, .stl or .step); otherwise each `export`
       names its file, written next to FILE or into --out-dir. -D overrides
       a parameter, e.g. `-D wall=3mm`.
 

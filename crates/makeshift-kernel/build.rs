@@ -22,6 +22,9 @@ const OCCT_LIBS: &[&str] = &[
     "TKMesh",
     "TKShHealing",
     "TKFeat",
+    // STEP export
+    "TKXSBase",
+    "TKDESTEP",
 ];
 
 fn main() {

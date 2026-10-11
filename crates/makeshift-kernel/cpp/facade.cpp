@@ -13,6 +13,17 @@
 #include <vector>
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <APIHeaderSection_MakeHeader.hxx>
+#include <DESTEP_Parameters.hxx>
+#include <STEPControl_Writer.hxx>
+#include <StepData_StepModel.hxx>
+#include <StepBasic_Product.hxx>
+#include <Message_Messenger.hxx>
+#include <Transfer_FinderProcess.hxx>
+#include <XSControl_TransferWriter.hxx>
+#include <XSControl_WorkSession.hxx>
+#include <TCollection_HAsciiString.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
@@ -763,7 +774,10 @@ std::unique_ptr<Shape> sweep_profile(const TopoDS_Shape& prof, const TagMap& tag
     return s;
   }
   std::vector<std::unique_ptr<LocOpe_DPrism>> keep;
-  TopoDS_Shape res = draft_prism(faces_of(prof), distance, draft, keep);
+  // LocOpe_DPrism's angle is relative to the face normal, not to the
+  // direction of growth: going backwards (negative distance) it would
+  // flare where the spec says taper, so flip it.
+  TopoDS_Shape res = draft_prism(faces_of(prof), distance, distance < 0 ? -draft : draft, keep);
   auto s = std::make_unique<Shape>(res);
   std::vector<uint32_t> start, end;
   for (auto& dp : keep) {
@@ -782,6 +796,24 @@ std::unique_ptr<Shape> sweep_profile(const TopoDS_Shape& prof, const TagMap& tag
                },
                out_named);
   return s;
+}
+
+// BRepPrimAPI_MakeRevol (OCCT 7.9) reports no Generated() face for a
+// profile segment perpendicular to the axis: the swept surface becomes a
+// plane and its history entry is lost. Find the face by geometry instead:
+// the segment's midpoint, revolved by half the sweep, lies inside the face
+// it generated and on no other face.
+TopTools_ListOfShape revolved_faces_at(const Shape& s, const TopoDS_Edge& e, const gp_Ax1& axis, double sweep) {
+  TopTools_ListOfShape out;
+  if (BRep_Tool::Degenerated(e)) return out;
+  BRepAdaptor_Curve c(e);
+  gp_Pnt p = c.Value(0.5 * (c.FirstParameter() + c.LastParameter())).Rotated(axis, 0.5 * sweep);
+  TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(p).Vertex();
+  for (int i = 1; i <= s.faces.Extent(); ++i) {
+    BRepExtrema_DistShapeShape d(v, s.faces(i));
+    if (d.IsDone() && d.Value() < 1e-6) out.Append(s.faces(i));
+  }
+  return out;
 }
 
 }  // namespace
@@ -822,7 +854,15 @@ std::unique_ptr<Shape> revolve_profile(V3 origin, V3 normal, V3 u_axis, rust::Sl
       out_named.push_back(named("start", start));
       out_named.push_back(named("end", end));
     }
-    named_by_tag(prof.tags, *s, [&](const TopoDS_Shape& e) { return mr.Generated(e); }, out_named);
+    const gp_Ax1 axis(ap, gp_Dir(ad));
+    const double sweep = full ? 2 * M_PI : angle;
+    named_by_tag(prof.tags, *s,
+                 [&](const TopoDS_Shape& e) {
+                   TopTools_ListOfShape g = mr.Generated(e);
+                   if (g.IsEmpty()) g = revolved_faces_at(*s, TopoDS::Edge(e), axis, sweep);
+                   return g;
+                 },
+                 out_named);
     return s;
   });
 }
@@ -867,6 +907,67 @@ std::unique_ptr<Shape> extrude_faces(const Shape& body, rust::Slice<const uint32
     // outward normal; LocOpe_DPrism grows along the face's own normal.
     TopoDS_Shape prof = fs.size() == 1 ? TopoDS_Shape(fs[0]) : copied;
     return sweep_profile(prof, tm, dir, distance, draft, out_named);
+  });
+}
+
+// Revolve planar faces of `body` (copies) about a 3D axis. Names like
+// revolve_profile, with `edge<i>` tags as in extrude_faces.
+std::unique_ptr<Shape> revolve_faces(const Shape& body, rust::Slice<const uint32_t> faces, V3 axis_origin,
+                                     V3 axis_dir, double angle, rust::Vec<NamedFaces>& out_named) {
+  return guarded("revolve", [&]() -> std::unique_ptr<Shape> {
+    if (faces.empty()) fail("revolve: no faces");
+    BRep_Builder bb;
+    TopoDS_Compound comp;
+    bb.MakeCompound(comp);
+    for (uint32_t f : faces) {
+      if (int(f) >= body.faces.Extent()) fail("revolve: face index out of range");
+      const TopoDS_Face& face = TopoDS::Face(body.faces(int(f) + 1));
+      if (face_info(face).surface != int(GeomAbs_Plane)) fail("revolve: only planar faces can be revolved");
+      bb.Add(comp, face);
+    }
+    BRepBuilderAPI_Copy cp(comp);
+    TopoDS_Shape copied = cp.Shape();
+    TagMap tm;
+    for (uint32_t f : faces) {
+      for (TopExp_Explorer ex(body.faces(int(f) + 1), TopAbs_EDGE); ex.More(); ex.Next()) {
+        int ei = body.edges.FindIndex(ex.Current());
+        const TopTools_ListOfShape& m = cp.Modified(ex.Current());
+        for (TopTools_ListIteratorOfListOfShape it(m); it.More(); it.Next())
+          tm.add(it.Value(), {"edge" + std::to_string(ei - 1)});
+      }
+    }
+    std::vector<TopoDS_Face> fs = faces_of(copied);
+    TopoDS_Shape prof = fs.size() == 1 ? TopoDS_Shape(fs[0]) : copied;
+    const gp_Ax1 axis(P(axis_origin), D(axis_dir));
+    const bool full = std::abs(angle) >= 2 * M_PI - 1e-9;
+    const double sweep = full ? 2 * M_PI : angle;
+    BRepPrimAPI_MakeRevol mr(prof, axis, sweep, false);
+    mr.Build();
+    if (!mr.IsDone()) fail("revolve: BRepPrimAPI_MakeRevol failed");
+    TopoDS_Shape res = mr.Shape();
+    // A face of the body may be oriented either way; keep the solid
+    // positive (outward normals) whatever its orientation was.
+    {
+      GProp_GProps props;
+      BRepGProp::VolumeProperties(res, props);
+      if (props.Mass() < 0) res.Reverse();
+    }
+    auto s = std::make_unique<Shape>(res);
+    if (!full) {
+      std::vector<uint32_t> start, end;
+      indices_of(mr.FirstShape(), TopAbs_FACE, s->faces, start);
+      indices_of(mr.LastShape(), TopAbs_FACE, s->faces, end);
+      out_named.push_back(named("start", start));
+      out_named.push_back(named("end", end));
+    }
+    named_by_tag(tm, *s,
+                 [&](const TopoDS_Shape& e) {
+                   TopTools_ListOfShape g = mr.Generated(e);
+                   if (g.IsEmpty()) g = revolved_faces_at(*s, TopoDS::Edge(e), axis, sweep);
+                   return g;
+                 },
+                 out_named);
+    return s;
   });
 }
 
@@ -1139,6 +1240,63 @@ void tessellate(const Shape& s, double lin_defl, double ang_defl, MeshOut& out) 
       }
     }
     return 0;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// STEP export
+
+// Writes every shape as one product (named `names[i]`) of an AP214 file in
+// mm. The header carries fixed values instead of the time, user and OCCT
+// version, so the same shapes always give the same bytes.
+rust::Vec<uint8_t> write_step(const ShapeList& list, rust::Slice<const rust::String> names) {
+  return guarded("step", [&] {
+    if (list.items.empty()) fail("step: nothing to write");
+    if (names.size() != list.items.size()) fail("step: one name per shape required");
+    STEPControl_Writer w;
+    {
+      // no transfer statistics on stdout
+      const Handle(Transfer_FinderProcess)& fp = w.WS()->TransferWriter()->FinderProcess();
+      Handle(Message_Messenger) quiet = new Message_Messenger();
+      quiet->ChangePrinters().Clear();
+      fp->SetMessenger(quiet);
+      fp->SetTraceLevel(0);
+    }
+    for (size_t i = 0; i < list.items.size(); ++i) {
+      DESTEP_Parameters params;
+      params.WriteUnit = UnitsMethods_LengthUnit_Millimeter;
+      params.WriteProductName = TCollection_AsciiString(std::string(names[i]).c_str());
+      if (w.Transfer(list.items[i]->shape, STEPControl_AsIs, params) != IFSelect_RetDone)
+        fail("step: could not translate shape " + std::string(names[i]));
+    }
+    // OCCT appends a process-wide counter to product names ("plate 3"):
+    // set them again, in transfer order.
+    {
+      Handle(StepData_StepModel) m = w.Model();
+      size_t k = 0;
+      for (int i = 1; i <= m->NbEntities(); ++i) {
+        Handle(StepBasic_Product) p = Handle(StepBasic_Product)::DownCast(m->Value(i));
+        if (p.IsNull() || k >= names.size()) continue;
+        Handle(TCollection_HAsciiString) n = new TCollection_HAsciiString(std::string(names[k++]).c_str());
+        p->SetId(n);
+        p->SetName(n);
+      }
+    }
+    APIHeaderSection_MakeHeader mh(w.Model());
+    mh.SetName(new TCollection_HAsciiString("makeshift"));
+    mh.SetTimeStamp(new TCollection_HAsciiString("1970-01-01T00:00:00"));
+    mh.SetAuthorValue(1, new TCollection_HAsciiString(""));
+    mh.SetOrganizationValue(1, new TCollection_HAsciiString(""));
+    mh.SetPreprocessorVersion(new TCollection_HAsciiString("makeshift"));
+    mh.SetOriginatingSystem(new TCollection_HAsciiString("makeshift"));
+    mh.SetAuthorisation(new TCollection_HAsciiString(""));
+    std::ostringstream os;
+    if (w.WriteStream(os) != IFSelect_RetDone) fail("step: writing failed");
+    const std::string s = os.str();
+    rust::Vec<uint8_t> out;
+    out.reserve(s.size());
+    for (char c : s) out.push_back(uint8_t(c));
+    return out;
   });
 }
 

@@ -76,32 +76,30 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     let t_mesh = Instant::now();
     let mut ok = true;
     for f in &plan {
-        let objects = match render::meshes(&kernel, &outcome, f, quality) {
-            Ok(o) => o,
+        let w = match render::write_file(&mut kernel, &outcome, f, quality) {
+            Ok(w) => w,
             Err(d) => {
                 reporter.eval_diagnostics(&name, &src, &[d]);
                 ok = false;
                 continue;
             }
         };
-        if let Err(e) = render::write(&f.path, &objects) {
-            reporter.plain_error(&e);
-            ok = false;
-            continue;
-        }
         if !quiet {
-            let tris: usize = objects.iter().map(|(_, m)| m.triangles.len()).sum();
-            let watertight = objects.iter().all(|(_, m)| m.report().watertight());
-            let names: Vec<&str> = objects.iter().map(|(n, _)| n.as_str()).collect();
+            let what = match w.mesh {
+                Some((tris, watertight)) => format!(
+                    "{tris} triangles{}",
+                    if watertight {
+                        ", watertight"
+                    } else {
+                        ", NOT watertight"
+                    }
+                ),
+                None => "B-rep".into(),
+            };
             reporter.note(&format!(
-                "wrote {} ({}; {tris} triangles{})",
+                "wrote {} ({}; {what})",
                 f.path.display(),
-                names.join(", "),
-                if watertight {
-                    ", watertight"
-                } else {
-                    ", NOT watertight"
-                }
+                w.bodies.join(", "),
             ));
         }
     }

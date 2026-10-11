@@ -75,8 +75,47 @@ yet, so changes are grouped by date until 0.1.0.
   predicates now take **labelled arguments** by their spec names
   (`parallel(a: l1, b: l2)`), with errors for unknown, repeated or missing
   ones.
+- **`push <faces> by: d`** (spec §7.1, §15.3): each planar face is swept
+  along its own outward normal; a positive `by:` joins the prism, a
+  negative one cuts it. The body's coplanar faces are merged afterwards,
+  so the sides grow instead of gaining a seam, and the pushed face's
+  references follow it (`b.top` after `push b.top by: 5` is the new top;
+  `.end` of the push names the moved faces). Curved faces report
+  `unsupported: push on a non-planar face`.
+- **`draft:` on `cut`** (§7.1): positive tapers inward as the cut goes
+  deeper. A drafted `through` cut stops 1 mm past the body's bounding box;
+  on a datum plane each direction tapers from the plane.
+- **Face profiles everywhere** (§7.1): `extrude <face> symmetric: true`,
+  `cut <face> depth: d | through` (against the outward normal) and
+  `revolve <face> axis: u | v | line`, with `Kernel::revolve_faces`.
+- **`hole … style: nut`** (§7.1): a hex nut trap at the far side (where
+  the drill leaves the body, or at `depth:`), `nut_af + fit` across flats
+  with no hidden allowance and `nut_h` deep, flats parallel to the `on:`
+  face's u axis, over the clearance hole. Its flats are in `.walls`, the
+  ledge in `.floors`.
+- **References after `mirror keep: true`** cover the original face and its
+  mirror image (§8): the mirror step's history maps each face and edge to
+  both, so `b.top` is a set of two tops afterwards.
+- **Cylinder corner anchors** (§7.1): `anchor: bottom_left_front` and the
+  like now place the cylinder's bounding box (across the axis in the u/v
+  of a frame with the axis as normal; world x/y for axis z). The x/y parts
+  used to be ignored.
+- **STEP export** (§11): `makeshift render -o part.step`, `export … file:
+  "part.step"` and the app's Export dialog (a STEP filter). Written from
+  the B-rep by `Kernel::write_step` (AP214, mm, one product per body named
+  after it), in export orientation (`rotate:` / `move:` / on the bed as
+  B-rep transforms). Byte-identical for the same input: fixed header
+  values and product names. Write failures are diagnostics on the `export`
+  line. `makeshift_eval::render::write_file` writes any format.
 
 ### Fixed
+- **Planar faces of `revolve`** swept by segments perpendicular to the axis
+  had no name (`rv.side(r.top)` was "never created"), and neither had the
+  floors of blind, insert and counterbore holes (`h.floors`). OCCT's
+  `MakeRevol` drops their history; the facade now finds them by geometry.
+- **`extrude … by: <negative> draft:`** flared where positive draft should
+  taper (OCCT's draft angle follows the face normal, not the direction of
+  growth).
 - **Keywords as label names:** `arc from: a through: m to: b` parses
   (`through` is a keyword, as in `depth: through`). Any keyword followed
   by `:` is a label, also on continuation lines and in call arguments, so
@@ -320,6 +359,10 @@ yet, so changes are grouped by date until 0.1.0.
 
 ### Decided
 - **Default font for `text`:** Inter, bundled (spec §15.7).
+- **`push`** (spec §15.3, user decision 2026-10-12): a prism along the
+  face's outward normal, planar faces only; positive joins, negative cuts.
+- **Nut traps** are exactly `nut_af + fit` across flats, no hidden
+  allowance (user decision 2026-10-12).
 
 ### Changed
 - **`.near(p)` uses the nearest point** of each face or edge, not its
@@ -377,7 +420,6 @@ yet, so changes are grouped by date until 0.1.0.
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - multi-line `text`, and fonts other than the bundled ones.
-  - `push`, `style: nut`, `draft:` on `cut`, STEP export.
   - `offset` of text, of region-arithmetic results, and offsets that
     would split an outline or make it touch itself.
 - **Missing behaviour:**
@@ -387,7 +429,6 @@ yet, so changes are grouped by date until 0.1.0.
     `param`'s default isn't followed (`by: wall`), so most corpus faces
     aren't draggable yet: in 04_enclosure only the lid's lip cap is.
   - Dragging a sketch-dimension side face, and `push` for every other face.
-  - Mirrored copies have no generator names.
   - Coplanar faces left by 3D booleans aren't merged.
   - Inside a body, evaluation still stops at the body's first error.
   - The `shell` help line is only reached when OCCT reports a shelled face
@@ -399,7 +440,8 @@ yet, so changes are grouped by date until 0.1.0.
     face sketch being written and the cut previewing live; the commit on
     release and the bed half are covered by unit tests of the text plans and
     by rendering the text they produce, not end to end.
-  - 3MF output hasn't been opened in a slicer.
+  - 3MF output hasn't been opened in a slicer, and STEP output hasn't been
+    opened in another CAD program.
   - Linux (WebKitGTK).
   - Real iPad and Pencil hardware.
   - OCCT 8 and the iOS kernel build.

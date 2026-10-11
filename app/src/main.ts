@@ -358,8 +358,8 @@ async function main(): Promise<void> {
           return;
         }
         setStatus(
-          `exported ${f.path} (${f.bodies.join(", ")}; ${f.triangles.toLocaleString()} tris` +
-            `${f.watertight ? "" : ", NOT watertight"})`,
+          `exported ${f.path} (${f.bodies.join(", ")}; ` +
+            (f.triangles === null ? "B-rep)" : `${f.triangles.toLocaleString()} tris${f.watertight ? "" : ", NOT watertight"})`),
           !f.watertight,
         );
       }

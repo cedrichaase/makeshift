@@ -775,7 +775,7 @@ Each step is usable on its own and keeps the corpus green.
   dragging are done. Typing during a drag is open.
 - **Step 6:** rectangle and circle, region display, and extrude/cut/through
   drag are done, and moving a whole sketch with centre snaps (face,
-  holes, other sketches' rectangles and circles; dashed guides). Snapping
+  holes, other sketches' rectangles and circles; dotted guides). Snapping
   to points and edges, line chains, arcs, slots, region picking within a
   sketch, and Join | Cut | New body are open.
 - **Not started:** steps 7–10.

@@ -16,9 +16,9 @@ yet, so changes are grouped by date until 0.1.0.
   on, a hole in that face, or a rectangle or circle of another sketch on
   the same plane, when the face or hole is a rectangle or a circle. Near
   one of a rectangle's centre lines it snaps onto that line only (inside
-  the rectangle, for another sketch's). Dashed guides show the snap: a
-  centre cross and a radius for a circle, the line joining two opposite
-  edge midpoints (with a mark on each edge) for a rectangle; the label
+  the rectangle, for another sketch's). Dotted guides show the snap: a
+  ringed centre dot and a radius for a circle, a line of dots joining two
+  opposite edge midpoints (with a mark on each edge) for a rectangle; the label
   says what it is centred on. Alt turns snapping off. A click still
   selects. Sketches with constraints, computed positions, `at:` lists or
   polylines say so in the status bar and stay put. The render payload's

@@ -3,6 +3,7 @@ import {
   appReady,
   benchConfig,
   benchMesh,
+  exportFile,
   forgetFile,
   inTauri,
   log,
@@ -176,13 +177,14 @@ async function main(): Promise<void> {
     void forgetFile();
     loadDocument(select.value, "", EXAMPLES[select.value]);
   });
-  // File → Open… / Save / Save As… (toolbar or the native File menu).
+  // File → Open… / Save / Save As… / Export… (toolbar or the native File menu).
   // Loading a file replaces the text like picking an example: one undoable edit.
   let busy = false;
   const fileAction = async (what: string) => {
     if (busy) return;
     busy = true;
     try {
+      const suggested = docState.name.replace(/\.shift$/, "").replace(/[^\w.-]+/g, "_");
       if (what === "open") {
         const f = await openFile();
         if (!f) return;
@@ -191,13 +193,24 @@ async function main(): Promise<void> {
         setStatus(`opened ${f.path}`);
       } else if (what === "save" || what === "save-as") {
         const text = editor.view.state.doc.toString();
-        const suggested = docState.name.replace(/\.shift$/, "").replace(/[^\w.-]+/g, "_");
         const f = await saveFile(text, what === "save-as", suggested);
         if (!f) return;
         Object.assign(docState, { name: f.name, path: f.path, savedText: text });
         select.selectedIndex = -1;
         updateTitle();
         setStatus(`saved ${f.path}`);
+      } else if (what === "export") {
+        setStatus("exporting…");
+        const f = await exportFile(editor.view.state.doc.toString(), suggested);
+        if (!f) {
+          setStatus("export cancelled");
+          return;
+        }
+        setStatus(
+          `exported ${f.path} (${f.bodies.join(", ")}; ${f.triangles.toLocaleString()} tris` +
+            `${f.watertight ? "" : ", NOT watertight"})`,
+          !f.watertight,
+        );
       }
     } catch (e) {
       setStatus(`${what} failed: ${String(e)}`, true);
@@ -207,6 +220,7 @@ async function main(): Promise<void> {
   };
   $("open").addEventListener("click", () => fileAction("open"));
   $("save").addEventListener("click", (e) => fileAction(e.shiftKey ? "save-as" : "save"));
+  $("export").addEventListener("click", () => fileAction("export"));
   await onMenuFile(fileAction);
   $("fit").addEventListener("click", () => viewport.fit());
   $("bench").addEventListener("click", async () => {

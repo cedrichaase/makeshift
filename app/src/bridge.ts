@@ -74,7 +74,26 @@ export async function forgetFile(): Promise<void> {
   if (inTauri) await invoke("forget_file");
 }
 
-/** Calls `f` with `open`, `save` or `save-as` when that File menu item is chosen. */
+export interface ExportedFile {
+  path: string;
+  name: string;
+  bodies: string[];
+  triangles: number;
+  watertight: boolean;
+}
+
+/**
+ * File → Export…: a native dialog picks a `.3mf` or `.stl` path (suggesting
+ * `suggestedName`, without extension), then the Rust side evaluates `source`
+ * and writes every exported body there, like `makeshift render -o`. Null if
+ * cancelled. Throws a message on failure.
+ */
+export async function exportFile(source: string, suggestedName: string): Promise<ExportedFile | null> {
+  if (!inTauri) throw new Error("not running inside Tauri: cannot export");
+  return invoke<ExportedFile | null>("export_file", { source, suggestedName });
+}
+
+/** Calls `f` with `open`, `save`, `save-as` or `export` when that File menu item is chosen. */
 export async function onMenuFile(f: (id: string) => void): Promise<void> {
   if (inTauri) await listen<string>("menu-file", (e) => f(e.payload));
 }

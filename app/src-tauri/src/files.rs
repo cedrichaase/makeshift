@@ -10,7 +10,8 @@ use std::sync::Mutex;
 /// The file the editor's text belongs to (`None`: an example or a new text).
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-fn current() -> Option<PathBuf> {
+/// The current document's path, if it is a file.
+pub fn current_path() -> Option<PathBuf> {
     CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
@@ -33,7 +34,7 @@ pub struct SavedFile {
     pub name: String,
 }
 
-fn name_of(path: &Path) -> String {
+pub fn name_of(path: &Path) -> String {
     path.file_name()
         .map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -78,7 +79,7 @@ pub async fn save_file(
     save_as: bool,
     suggested_name: String,
 ) -> Result<Option<SavedFile>, String> {
-    let path = match current() {
+    let path = match current_path() {
         Some(p) if !save_as => p,
         _ => match pick_save_path(&app, &suggested_name)? {
             Some(p) => p,
@@ -112,7 +113,7 @@ fn pick_save_path(app: &tauri::AppHandle, suggested: &str) -> Result<Option<Path
         .set_title("Save the makeshift file")
         .add_filter("makeshift", &["shift"])
         .set_file_name(&name);
-    if let Some(dir) = current().as_deref().and_then(Path::parent) {
+    if let Some(dir) = current_path().as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
     }
     let Some(picked) = dialog.blocking_save_file() else {
@@ -149,9 +150,10 @@ pub fn write_source(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-/// The platform's default menu, with Open… (⌘O), Save (⌘S) and Save As…
-/// (⇧⌘S) at the top of the File menu. Choosing one emits `menu-file` with
-/// the item id (`open`, `save`, `save-as`); the frontend does the rest.
+/// The platform's default menu, with Open… (⌘O), Save (⌘S), Save As…
+/// (⇧⌘S) and Export… (⇧⌘E) at the top of the File menu. Choosing one emits
+/// `menu-file` with the item id (`open`, `save`, `save-as`, `export`); the
+/// frontend does the rest.
 #[cfg(desktop)]
 pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
@@ -159,6 +161,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
     let save_as = MenuItem::with_id(app, "save-as", "Save As…", true, Some("CmdOrCtrl+Shift+S"))?;
+    let export = MenuItem::with_id(app, "export", "Export…", true, Some("CmdOrCtrl+Shift+E"))?;
     let file = menu.items()?.into_iter().find_map(|item| match item {
         MenuItemKind::Submenu(s) if s.text().is_ok_and(|t| t == "File") => Some(s),
         _ => None,
@@ -166,12 +169,14 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     match file {
         Some(file) => {
             file.prepend(&PredefinedMenuItem::separator(app)?)?;
+            file.prepend(&export)?;
+            file.prepend(&PredefinedMenuItem::separator(app)?)?;
             file.prepend(&save_as)?;
             file.prepend(&save)?;
             file.prepend(&open)?;
         }
         // no File menu on this platform's default: add one after the app menu
-        None => menu.insert(&Submenu::with_items(app, "File", true, &[&open, &save, &save_as])?, 1)?,
+        None => menu.insert(&Submenu::with_items(app, "File", true, &[&open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &export])?, 1)?,
     }
     Ok(menu)
 }
@@ -181,7 +186,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 pub fn on_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     use tauri::Emitter;
     let id = event.id().as_ref();
-    if matches!(id, "open" | "save" | "save-as") {
+    if matches!(id, "open" | "save" | "save-as" | "export") {
         let _ = app.emit("menu-file", id);
     }
 }

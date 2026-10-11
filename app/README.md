@@ -42,7 +42,7 @@ Other scripts:
 ```sh
 npm run build            # typecheck + Vite build into dist/
 npm test                 # frontend unit tests (vitest)
-(cd src-tauri && cargo test)   # Rust: face table, renderer, payload encoding (needs OCCT)
+(cd src-tauri && cargo test)   # Rust: face table, renderer, export, payload encoding (needs OCCT)
 npm run dev              # frontend only, in a browser (fixed fallback cube, no IPC)
 ```
 
@@ -56,6 +56,10 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   writes go through a temporary file and a rename. A `•` in the toolbar and
   window title marks unsaved changes. There is no prompt about unsaved
   changes when opening another file or quitting yet.
+- **Export…** (⇧⌘E, also File → Export…) writes the model to a `.3mf` or
+  `.stl` file, like `makeshift render -o FILE`: every exported body in its
+  export orientation, at print tessellation. A file with errors is not
+  exported.
 - Hovering a face shows its reference in the status bar, and either "drag to
   edit" or why it is not draggable yet. Clicking a face highlights the
   feature that made it in the editor.

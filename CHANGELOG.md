@@ -49,6 +49,13 @@ yet, so changes are grouped by date until 0.1.0.
   - The file name shows in the toolbar and the window title, with `•` when
     there are unsaved changes.
   - There is no "discard unsaved changes?" prompt yet.
+- **File → Export… (⇧⌘E)** in the app, also as a toolbar button: writes the
+  model to a `.3mf` or `.stl` file picked in a native save dialog. It works
+  like `makeshift render -o FILE`: every exported body goes into that file,
+  in export orientation (`rotate:` / `move:`, on the bed) and at print
+  tessellation, not the coarser viewport mesh. The status bar reports the
+  bodies, the triangle count, and whether the mesh is watertight. Desktop
+  only.
 
 ### Changed
 - The IPC and viewport benchmarks get their synthetic torus from a

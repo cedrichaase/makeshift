@@ -29,7 +29,13 @@ fn revolve_names_planar_faces() {
         line([2.0, 3.0], [2.0, 0.0], "inner"),
     ]);
     let res = k
-        .revolve_region(&Plane::XY, &r, [0.0, 0.0], [0.0, 1.0], std::f64::consts::TAU)
+        .revolve_region(
+            &Plane::XY,
+            &r,
+            [0.0, 0.0],
+            [0.0, 1.0],
+            std::f64::consts::TAU,
+        )
         .unwrap();
     println!("{:?}", res.named);
     let infos = k.faces(res.shape).unwrap();
@@ -59,7 +65,13 @@ fn revolve_names_disc_on_the_axis() {
         line([0.0, 6.0], [0.0, 0.0], "axis"),
     ]);
     let res = k
-        .revolve_region(&Plane::XY, &r, [0.0, 0.0], [0.0, 1.0], std::f64::consts::TAU)
+        .revolve_region(
+            &Plane::XY,
+            &r,
+            [0.0, 0.0],
+            [0.0, 1.0],
+            std::f64::consts::TAU,
+        )
         .unwrap();
     println!("{:?}", res.named);
     for tag in ["cap", "wall", "floor"] {

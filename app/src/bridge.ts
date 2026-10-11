@@ -136,12 +136,13 @@ export interface ExportedFile {
   path: string;
   name: string;
   bodies: string[];
-  triangles: number;
+  /** Null for STEP, which is written from the B-rep. */
+  triangles: number | null;
   watertight: boolean;
 }
 
 /**
- * File → Export…: a native dialog picks a `.3mf` or `.stl` path (suggesting
+ * File → Export…: a native dialog picks a `.3mf`, `.stl` or `.step` path (suggesting
  * `suggestedName`, without extension), then the Rust side evaluates `source`
  * and writes every exported body there, like `makeshift render -o`. Null if
  * cancelled. Throws a message on failure.

@@ -251,17 +251,16 @@ No other example changed. All still pass `fmt --check` and `check`.
 - **`text`** (02, 05) is unsupported. `Font_BRepTextBuilder` needs a font
   file, and §15.7 (a shipped, deterministic font) is undecided, so a system
   font would break "same input, same output".
-- Not implemented, each reported as `unsupported: …`: `push`, `style: nut`,
-  `draft:` on `cut`, `symmetric:` on face extrudes, cutting with a face as
-  the profile, STEP export. (`offset`, `polyline round:`, `sketch.only` /
-  `.region_near` and `symmetric(...)` constraints were added on
-  2026-10-12; `offset` of text or of a region, and offsets that would split
-  an outline, are still `unsupported`.)
+- Not implemented, each reported as `unsupported: …`: `offset` of text or
+  of a region, and offsets that would split an outline. (`offset`,
+  `polyline round:`, `sketch.only` / `.region_near` and `symmetric(...)`
+  constraints, then `push`, `style: nut`, `draft:` on `cut`, face profiles
+  and STEP export were added on 2026-10-12.)
 - **The §8.1 stability warning** (a reference's cardinality changes between
   two evaluations) needs state that outlives one evaluation, so it belongs
   to the editor loop. It is not done.
-- **Mirrored copies have no generator names.** Only the original's faces
-  keep theirs after `mirror`.
+- ~~Mirrored copies have no generator names.~~ Since 2026-10-12 the
+  mirror step's history maps each face to itself and its image (§8).
 - **Coplanar faces from 3D booleans are not merged** (`UnifySameDomain` runs
   only on 2D profiles). The topology is valid, just with more faces.
 - **Performance:** 06_knob takes about 1 s. Nearly all of it is one OCCT

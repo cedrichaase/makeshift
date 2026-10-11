@@ -773,7 +773,10 @@ std::unique_ptr<Shape> sweep_profile(const TopoDS_Shape& prof, const TagMap& tag
     return s;
   }
   std::vector<std::unique_ptr<LocOpe_DPrism>> keep;
-  TopoDS_Shape res = draft_prism(faces_of(prof), distance, draft, keep);
+  // LocOpe_DPrism's angle is relative to the face normal, not to the
+  // direction of growth: going backwards (negative distance) it would
+  // flare where the spec says taper, so flip it.
+  TopoDS_Shape res = draft_prism(faces_of(prof), distance, distance < 0 ? -draft : draft, keep);
   auto s = std::make_unique<Shape>(res);
   std::vector<uint32_t> start, end;
   for (auto& dp : keep) {

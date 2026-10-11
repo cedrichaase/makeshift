@@ -8,6 +8,7 @@ use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
 
 use makeshift_kernel::{Region, RegionLoop, RegionOp, Seg, Vec2};
+use makeshift_syntax::{TextRange, TextSize};
 
 use crate::geom::{Frame, circle3, rot2};
 
@@ -281,6 +282,23 @@ pub struct Entity {
     /// containment classification one by one, like separate loops (§6.4).
     pub glyphs: Vec<Loop>,
     pub props: Props,
+    /// Where the entity's position is written, for moving its sketch from
+    /// the viewport (design doc §5.4): `None` when no entity statement
+    /// made it.
+    pub place: Option<Result<Vec<PointLit>, String>>,
+}
+
+/// A point label of an entity statement that a move shifts (§13).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PointLit {
+    /// `(x, y)` with two literal lengths: each the digits' range (sign
+    /// included, unit not), value in mm and mm per unit.
+    Tuple {
+        x: (TextRange, f64, f64),
+        y: (TextRange, f64, f64),
+    },
+    /// No `at:`: the entity sits at the origin, and `at:` is inserted here.
+    Missing { at: TextSize },
 }
 
 impl Entity {
@@ -482,6 +500,7 @@ fn entity(
         open,
         glyphs: Vec::new(),
         props,
+        place: None,
     }
 }
 

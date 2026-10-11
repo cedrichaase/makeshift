@@ -68,6 +68,30 @@ export interface SketchRow {
   regions: Region2[];
   /** Evaluated more than once (loop, macro): not editable from the viewport. */
   repeated: boolean;
+  /** The profile's rectangles and circles, for centring on them. Absent in older payloads. */
+  shapes?: SketchShape[];
+  /** What dragging the whole sketch rewrites; empty when it can't move, and `move_note` says why. */
+  moves?: PointEdit[];
+  move_note?: string | null;
+}
+
+export type SketchShape =
+  | { kind: "rect"; center: [number, number]; corners: [[number, number], [number, number], [number, number], [number, number]] }
+  | { kind: "circle"; center: [number, number]; r: number };
+
+/** A numeric literal: span of the digits and sign (not the unit), value in mm, mm per unit. */
+export interface NumSpan {
+  from: number;
+  to: number;
+  value_mm: number;
+  unit_mm: number;
+}
+
+/** A point literal `(x, y)` a sketch move shifts; `insert`: write `at: (x, y)` at `x.from`. */
+export interface PointEdit {
+  x: NumSpan;
+  y: NumSpan;
+  insert: boolean;
 }
 
 export interface FaceInfo {

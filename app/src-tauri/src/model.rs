@@ -11,15 +11,15 @@ use std::time::Instant;
 use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
-use makeshift_eval::sketch::outlines;
+use makeshift_eval::sketch::{PointLit, outlines};
 use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
 use makeshift_kernel::{CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
 
 use crate::mesh::{
-    BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, PlaneFrame,
-    RefResult, RefSpan, Region2, SketchRow, Span,
+    BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, NumSpan,
+    PlaneFrame, PointEdit, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
@@ -270,6 +270,34 @@ pub fn sketch_rows(
                 Ok(region) => outlines(k, &s.frame, region).unwrap_or_default(),
                 Err(_) => Vec::new(),
             };
+            let num = |(r, value_mm, unit_mm): (TextRange, f64, f64)| NumSpan {
+                from: pos.at(r.start().into()),
+                to: pos.at(r.end().into()),
+                value_mm,
+                unit_mm,
+            };
+            let (moves, move_note) = match &s.moves {
+                _ if s.evaluations > 1 => (Vec::new(), Some("the sketch is repeated: move it in code".into())),
+                Ok(points) => {
+                    let edits = points.iter().map(|p| match *p {
+                        PointLit::Tuple { x, y } => PointEdit { x: num(x), y: num(y), insert: false },
+                        PointLit::Missing { at } => {
+                            let here = (TextRange::empty(at), 0.0, 1.0);
+                            PointEdit { x: num(here), y: num(here), insert: true }
+                        }
+                    });
+                    (edits.collect(), None)
+                }
+                Err(m) => (Vec::new(), Some(m.clone())),
+            };
+            let shapes = s
+                .shapes
+                .iter()
+                .map(|sh| match *sh {
+                    makeshift_eval::SketchShape::Rect { center, corners } => SketchShape::Rect { center, corners },
+                    makeshift_eval::SketchShape::Circle { center, r } => SketchShape::Circle { center, r },
+                })
+                .collect();
             Some(SketchRow {
                 name: s.name.clone(),
                 body: s.body.map(|b| outcome.bodies[b].name.clone()),
@@ -279,6 +307,9 @@ pub fn sketch_rows(
                 frame: plane_frame(&s.frame),
                 regions: regions.into_iter().map(|o| Region2 { outer: o.outer, holes: o.holes }).collect(),
                 repeated: s.evaluations > 1,
+                shapes,
+                moves,
+                move_note,
             })
         })
         .collect()
@@ -846,6 +877,38 @@ mod tests {
         let json = serde_json::to_value(s).unwrap();
         assert_eq!(json["regions"][0]["outer"].as_array().unwrap().len(), 4);
         assert!(json["frame"]["n"].is_array());
+    }
+
+    #[test]
+    fn sketch_rows_carry_their_shapes_and_what_a_move_rewrites() {
+        let src = "# ä😀\nsketch plate on: xy\n  r = rect at: (-2, 1cm) size: (40, 30)\n  c = circle d: 10\n  line from: (0, 0) to: (5, 0) construction: true\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let s = &meta.sketches[0];
+        assert_eq!(s.move_note, None);
+        assert_eq!(
+            s.shapes[1],
+            SketchShape::Circle { center: [0.0, 0.0], r: 5.0 },
+            "construction lines are not shapes"
+        );
+        let SketchShape::Rect { center, corners } = s.shapes[0] else { panic!("{:?}", s.shapes) };
+        assert_eq!((center, corners[0], corners[2]), ([-2.0, 10.0], [-22.0, -5.0], [18.0, 25.0]));
+        // UTF-16 offsets: `ä` and `😀` are 1 + 2 units, 2 + 4 bytes
+        let utf16: Vec<u16> = src.encode_utf16().collect();
+        let text = |n: &NumSpan| String::from_utf16(&utf16[n.from as usize..n.to as usize]).unwrap();
+        let m = &s.moves;
+        assert_eq!(m.len(), 4, "{m:?}");
+        assert_eq!((text(&m[0].x), text(&m[0].y), m[0].y.value_mm, m[0].y.unit_mm), ("-2".into(), "1".into(), 10.0, 10.0));
+        assert!(m[1].insert && m[1].x.from == m[1].x.to);
+        assert_eq!(String::from_utf16(&utf16[..m[1].x.from as usize]).unwrap(), "# ä😀\nsketch plate on: xy\n  r = rect at: (-2, 1cm) size: (40, 30)\n  c = circle");
+        assert_eq!((text(&m[3].x), m[3].x.value_mm), ("5".into(), 5.0));
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!(json["shapes"][1]["kind"], "circle");
+
+        let computed = "param w = 4\nsketch p on: xy\n  rect at: (w, 0) size: (4, 4)\n";
+        let (_, meta) = render(computed);
+        assert!(meta.sketches[0].moves.is_empty());
+        assert_eq!(meta.sketches[0].move_note.as_deref(), Some("rect: `at:` is computed: move it in code"));
     }
 
     #[test]

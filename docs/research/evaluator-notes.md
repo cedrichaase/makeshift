@@ -184,6 +184,7 @@ At 4 × 3: 20.9 s → 8.6 s. 06_knob: 0.76 s.
   `subtract cells` is about 0.4 s at 2 × 2. Going further needs fewer,
   larger booleans, or reusing results across evaluations (e.g. memoised
   kernel ops in the app, so editing `baseplate` doesn't rebuild `cells`).
+  The brief for that follow-up is `eval-performance-handoff.md`.
 
 **Cancellation.** `makeshift_kernel::Cancel` is a shared flag. The
 evaluator stops at the next statement, and the booleans, fillets,

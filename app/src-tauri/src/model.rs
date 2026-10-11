@@ -21,6 +21,8 @@ use crate::mesh::{
     BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, NumSpan,
     PlaneFrame, PointEdit, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
+use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow};
+use makeshift_eval::sketch::Props;
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
 /// for the printer, not the screen.
@@ -341,9 +343,74 @@ pub fn sketch_rows(
                 shapes,
                 moves,
                 move_note,
+                entities: s.entities.iter().map(|e| entity_row(e, &num)).collect(),
+                constraints: s
+                    .constraints
+                    .iter()
+                    .map(|c| ConstraintRow {
+                        span: span(c.range),
+                        lock: c.lock.as_ref().map(|l| LockRow {
+                            kind: l.kind.as_str().into(),
+                            lines: l.lines.clone(),
+                            value: l.value.map(num),
+                            driven: l.driven,
+                        }),
+                    })
+                    .collect(),
+                dof: s.solution.as_ref().map(|x| x.dof as u32),
+                hints: s
+                    .solution
+                    .iter()
+                    .flat_map(|x| &x.unknowns)
+                    .map(|u| HintRow { lit: u.lit.map(num), hint: u.hint, value: u.value, free: u.free })
+                    .collect(),
             })
         })
         .collect()
+}
+
+/// One sketch entity for the payload (design doc §5.4–§5.6).
+fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f64)) -> NumSpan) -> EntityRow {
+    let ends = match &e.props {
+        Props::Line { a, b } | Props::Arc { a, b, .. } | Props::Slot { a, b, .. } => vec![*a, *b],
+        Props::Rect { corners, .. } => corners.to_vec(),
+        Props::Circle { c, .. } => vec![*c],
+        Props::Point { p } => vec![*p],
+        _ => Vec::new(),
+    };
+    let (rot, rot_note) = match &e.rot {
+        None => (None, None),
+        Some(Err(m)) => (None, Some(m.clone())),
+        Some(Ok(r)) => {
+            let deg = match &e.props {
+                Props::Rect { angle, .. } => angle.to_degrees(),
+                _ => 0.0,
+            };
+            let insert_at = num((TextRange::empty(r.insert_at), 0.0, 1.0)).from;
+            (Some(RotRow { angle: r.angle.map(num), insert_at, pivot: r.pivot, deg }), None)
+        }
+    };
+    EntityRow {
+        kind: e.kind.into(),
+        name: e.name.clone(),
+        construction: e.construction,
+        ends,
+        path: e.path.clone(),
+        closed: e.closed,
+        points: e
+            .points
+            .iter()
+            .map(|p| PointRow {
+                label: p.label.clone(),
+                span: num((p.range, 0.0, 1.0)).span(),
+                x: p.lit.map(|l| num(l.0)),
+                y: p.lit.map(|l| num(l.1)),
+                hint: p.hint,
+            })
+            .collect(),
+        rot,
+        rot_note,
+    }
 }
 
 fn plane_frame(f: &Frame) -> PlaneFrame {
@@ -972,6 +1039,40 @@ mod tests {
         let SketchShape::Circle { size, radius, .. } = &s.shapes[1] else { panic!("{:?}", s.shapes) };
         assert!(*radius);
         assert_eq!((size[0].value_mm, size[0].unit_mm), (50.8, 25.4));
+    }
+
+    #[test]
+    fn sketch_rows_carry_lines_locks_hints_and_freedom() {
+        let src = "# ä😀\nsketch s on: xz\n  l1 = line from: (0, 0) to: ~(30, 0)\n  l2 = line from: l1.end to: ~(30, 20)\n  l3 = line from: l2.end to: l1.start\n  r = rect at: (50, 0) size: (4, 4)\n  constrain l1.length == 30\n  constrain horizontal(l1)\n  constrain l2.length == 20\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let s = &meta.sketches[0];
+        let utf16: Vec<u16> = src.encode_utf16().collect();
+        let text = |a: u32, b: u32| String::from_utf16(&utf16[a as usize..b as usize]).unwrap();
+        assert_eq!(s.entities.len(), 4);
+        let l2 = &s.entities[1];
+        assert_eq!((l2.kind.as_str(), l2.name.as_deref(), l2.closed), ("line", Some("l2"), false));
+        assert_eq!(l2.ends, vec![[30.0, 0.0], [30.0, 20.0]]);
+        assert_eq!(text(l2.points[0].span.from, l2.points[0].span.to), "l1.end");
+        assert_eq!(text(l2.points[1].span.from, l2.points[1].span.to), "~(30, 20)");
+        let x = l2.points[1].x.as_ref().unwrap();
+        assert_eq!((text(x.from, x.to), l2.points[1].hint), ("30".into(), true));
+        let rot = s.entities[3].rot.as_ref().unwrap();
+        assert!(rot.angle.is_none());
+        assert_eq!(text(0, rot.insert_at), src[..src.find(")\n  constrain").unwrap() + 1]);
+        assert_eq!(s.constraints.len(), 3);
+        let lock = s.constraints[0].lock.as_ref().unwrap();
+        assert_eq!((lock.kind.as_str(), lock.lines.clone(), lock.driven), ("length", vec!["l1".to_string()], false));
+        let v = lock.value.as_ref().unwrap();
+        assert_eq!(text(v.from, v.to), "30");
+        assert_eq!(text(s.constraints[1].span.from, s.constraints[1].span.to), "constrain horizontal(l1)");
+        assert_eq!(s.dof, Some(1), "the apex can still swing about l2's end");
+        assert_eq!(s.hints.len(), 4);
+        assert!(s.hints.iter().all(|h| h.lit.is_some()));
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!(json["entities"][0]["points"][1]["hint"], true);
+        assert_eq!(json["constraints"][0]["lock"]["kind"], "length");
+        assert_eq!(json["hints"][0]["free"], false);
     }
 
     #[test]

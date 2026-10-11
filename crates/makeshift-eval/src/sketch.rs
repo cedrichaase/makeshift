@@ -291,6 +291,40 @@ pub struct Entity {
     /// Where a rectangle's or circle's size is written, for typing it from
     /// the viewport (design doc §6.1): `None` for other entities.
     pub size: Option<Result<SizeLit, String>>,
+    /// How each point label (`at:`, `from:`, `to:`, `through:`) is
+    /// written, for dragging points and rotating lines (design doc §5.4,
+    /// §5.5). Empty when no entity statement made it.
+    pub points: Vec<PointCtl>,
+    /// A rectangle's `angle:`, for rotating it (design doc §5.5).
+    pub rot: Option<Result<RotLit, String>>,
+}
+
+/// One point label of an entity statement (design doc §5.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointCtl {
+    /// `from`, `to`, `at` or `through`.
+    pub label: String,
+    /// The value expression, `~` included (`l1.end`, `~(30, 0)`).
+    pub range: TextRange,
+    /// Its two literal lengths, when it is `(x, y)` or `~(x, y)` of plain
+    /// literals.
+    pub lit: Option<(NumLit, NumLit)>,
+    /// Written as a `~` hint (§6.5).
+    pub hint: bool,
+}
+
+/// What rotating a rectangle rewrites: its `angle:` literal, or where to
+/// insert one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RotLit {
+    /// The digits' range (sign included, unit not), the value in degrees
+    /// and degrees per unit; `None`: no `angle:` yet.
+    pub angle: Option<(TextRange, f64, f64)>,
+    /// Where ` angle: …` goes when there is none (after the last of `at:`
+    /// `size:` `anchor:` `round:`).
+    pub insert_at: TextSize,
+    /// The rotation's pivot: the rectangle's `at:` point.
+    pub pivot: Vec2,
 }
 
 /// A point label of an entity statement that a move shifts (§13).
@@ -680,6 +714,8 @@ fn entity(
         props,
         place: None,
         size: None,
+        points: Vec::new(),
+        rot: None,
     }
 }
 

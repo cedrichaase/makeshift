@@ -1,5 +1,10 @@
 # Handoff: evaluation performance, part 2 (2026-10-12)
 
+> **Status (2026-10-12): Tasks 1 and 2 are done.** Results are in ADR
+> 0002 and in `evaluator-notes.md` ("Performance: reuse across renders").
+> Still open: the out-of-scope item at the end, which needs a decision
+> from the user.
+
 A brief for the next agent picking up evaluation performance. Read
 `CLAUDE.md` first: it covers the toolchain, the 8 GB machine limits
 (`CARGO_BUILD_JOBS=4`, one heavy build at a time), the git workflow and

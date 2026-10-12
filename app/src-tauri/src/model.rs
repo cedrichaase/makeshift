@@ -99,31 +99,23 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel) -> (Mesh, Meta
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     k.inner_mut().set_cancel(cancel.clone());
     let outcome = evaluate(k, source, &Options { overrides: Vec::new() });
+    meta.eval_us = t0.elapsed().as_micros() as u64;
     if cancel.is_cancelled() {
+        meta.render_us = meta.eval_us;
+        trace_cache(k, "cancelled", &meta);
         return stale();
     }
-    meta.eval_us = t0.elapsed().as_micros() as u64;
     let outcome = match outcome {
         Ok(o) => o,
         Err(f) => {
             meta.diagnostics = f.diagnostics.iter().map(|d| diag(&pos, d)).collect();
             meta.render_us = t0.elapsed().as_micros() as u64;
+            trace_cache(k, "failed", &meta);
             return (Mesh::default(), meta);
         }
     };
     // every shape of `outcome` was used by this evaluation, so it survives
     k.finish();
-    if std::env::var_os("MAKESHIFT_TRACE").is_some() {
-        let st = k.take_stats();
-        eprintln!(
-            "[cache] {} hits, {} misses, {} evicted, {} cached; eval {} ms",
-            st.hits,
-            st.misses,
-            st.evicted,
-            k.len(),
-            meta.eval_us / 1000
-        );
-    }
     meta.diagnostics = outcome.warnings.iter().map(|d| diag(&pos, d)).collect();
     let mut mesh = Mesh::default();
     let parse = makeshift_syntax::parse(source);
@@ -210,7 +202,24 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel) -> (Mesh, Meta
     meta.sketches = sketch_rows(k, source, &root, &pos, &outcome);
     meta.ok = true;
     meta.render_us = t0.elapsed().as_micros() as u64;
+    trace_cache(k, "render", &meta);
     (mesh, meta)
+}
+
+/// With `MAKESHIFT_TRACE`: the engine's cache counters since the last line.
+fn trace_cache(k: &mut Engine, what: &str, meta: &Meta) {
+    if std::env::var_os("MAKESHIFT_TRACE").is_some() {
+        let st = k.take_stats();
+        eprintln!(
+            "[cache] {what}: {} hits, {} misses, {} evicted, {} cached; eval {} ms, total {} ms",
+            st.hits,
+            st.misses,
+            st.evicted,
+            k.len(),
+            meta.eval_us / 1000,
+            meta.render_us / 1000
+        );
+    }
 }
 
 /// The global face and edge ids of a render: faces and edges are numbered

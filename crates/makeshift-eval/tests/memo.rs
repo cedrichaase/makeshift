@@ -192,3 +192,41 @@ fn a_cancelled_evaluation_caches_nothing_wrong() {
     let reused = export(&mut k, &path, &o);
     assert!(reused == fresh_export(&path, &src));
 }
+
+/// Render times on a persistent kernel (evaluation, then viewport meshing):
+/// `cargo test --release -p makeshift-eval --test memo -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_rerenders() {
+    let (_, base) = example("13_gridfinity_baseplate.shift");
+    for (x, y) in [(2, 2), (4, 3)] {
+        let src = base
+            .replace("units_x = 2", &format!("units_x = {x}"))
+            .replace("units_y = 2", &format!("units_y = {y}"));
+        let fillet = src.replace("parallel(z) r: 4", "parallel(z) r: 3");
+        let cells = src.replace("magnet_d = 6.5mm", "magnet_d = 6.4mm");
+        let mut k = memo();
+        let steps = [
+            ("fresh", &src),
+            ("unchanged", &src),
+            ("baseplate fillet edited", &fillet),
+            ("fillet back", &src),
+            ("magnet_d edited", &cells),
+        ];
+        for (what, s) in steps {
+            let t = std::time::Instant::now();
+            let o = eval(&mut k, s);
+            let e = t.elapsed().as_millis();
+            view(&k, &o);
+            k.finish();
+            let st = k.take_stats();
+            println!(
+                "{x}x{y} {what}: eval {e} ms, total {} ms ({} hits, {} misses, {} cached)",
+                t.elapsed().as_millis(),
+                st.hits,
+                st.misses,
+                k.len()
+            );
+        }
+    }
+}

@@ -364,10 +364,13 @@ the kernel layer:
    - `BUILD_LIBRARY_TYPE=Static`
    - `BUILD_MODULE_Draw=OFF`, `BUILD_MODULE_Visualization=OFF`,
      `BUILD_MODULE_ApplicationFramework=OFF`
-   - DataExchange only if STEP export is wanted
+   - DataExchange only if STEP export is wanted (2026-10-12: it is;
+     `Kernel::write_step` uses `STEPControl_Writer`)
    - `USE_TCL/TK/FREEIMAGE/OPENGL/GLES2/VTK/TBB=OFF`
    - `USE_FREETYPE=ON` with a static FreeType built for the same slices.
-     Text/emboss (`Font_BRepFont`) needs it.
+     Text/emboss (`Font_BRepFont`) needs it. (2026-10-12: not any more;
+     `text` is laid out in Rust with rustybuzz and bundled fonts and
+     reaches OCCT as Bézier profile segments, so FreeType can stay off.)
 2. **Toolkits.** Only these are needed: TKernel, TKMath, TKG2d, TKG3d,
    TKGeomBase, TKBRep, TKGeomAlgo, TKTopAlgo, TKPrim, TKBO, TKBool,
    TKFillet, TKOffset, TKMesh, TKShHealing, plus TKService (for Font) once
@@ -397,11 +400,15 @@ the kernel layer:
 
 ## Didn't do / known gaps
 
-- Chamfer, revolve, sphere, draft, `UnifySameDomain`, transforms (`move`,
-  `mirror`) are not in the facade yet.
-- Profiles are line segments and full circles only (no arcs).
+- ~~Chamfer, revolve, sphere, draft, `UnifySameDomain`, transforms (`move`,
+  `mirror`) are not in the facade yet.~~ All added with the evaluator
+  (2026-10-11), plus face extrude/revolve, `push`, nut traps and STEP
+  output (2026-10-12).
+- ~~Profiles are line segments and full circles only (no arcs).~~ Arcs, and
+  cubic Béziers for `text`, are supported now.
 - No multi-threading.
 - No OCCT 8, and no iOS build.
-- 3MF is not yet checked in a slicer.
+- 3MF is not yet checked in a slicer, and STEP output (2026-10-12) not yet
+  opened in another CAD program.
 - The workspace `Cargo.lock` gained `cxx` and `cxx-build`, and their deps.
 - `cargo test --workspace` now needs OCCT installed (CI too).

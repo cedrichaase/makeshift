@@ -1,8 +1,9 @@
 # makeshift language — specification v0.1 (draft)
 
 Status: **draft**. The v0 evaluator (`makeshift render`) implements most of
-it; `docs/research/evaluator-notes.md` lists the gaps. Places marked
-**[open]** are undecided; see §15.
+it; **Known gaps** in `CHANGELOG.md` lists what is missing, and
+`docs/research/evaluator-notes.md` has the evaluator's judgement calls.
+Places marked **[open]** are undecided; see §15.
 
 File extension: `.shift`. Encoding: UTF-8.
 
@@ -78,7 +79,9 @@ joining).
 
 **Keywords** (reserved, cannot be identifiers):
 `makeshift param sketch body def for in if else then constrain assert
-export and or not true false none through`
+export and or not true false none through`. A keyword followed by `:` is
+a label name, so `arc … through: m` works; a `def` parameter can't be
+named after one (2026-10-12).
 
 **Numbers.** Decimal: `12`, `0.4`, `1e-3`. An optional unit suffix follows
 with no space:
@@ -128,7 +131,7 @@ statement continues onto later lines (§3.3) or opens a block.
 ```
 command  := IDENT [subject] {label}
 subject  := expr      -- must start with IDENT, NUMBER, STRING, true/false/none/through
-label    := IDENT ":" expr
+label    := (IDENT | keyword) ":" expr   -- e.g. `through:` (§2)
 ```
 
 - **At most one positional argument**, the *subject*. It comes first:
@@ -217,7 +220,7 @@ if          = "if" expr NEWLINE block
 
 block       = INDENT statement { statement } DEDENT ;
 continuation= NEWLINE CONT_INDENT label { label } { NEWLINE label { label } } DEDENT ;
-label       = IDENT ":" expr ;
+label       = ( IDENT | KEYWORD ) ":" expr ;   (* `through:` is a label (§2) *)
 subject     = expr ;            (* first token ∈ IDENT NUMBER STRING true false none through *)
 ```
 
@@ -608,6 +611,9 @@ body tray
   pushed face's references follow it to its moved position (`b.top` after
   `push b.top by: 5` is the new top). Curved faces are `unsupported: push
   on a non-planar face`.
+- *(2026-10-12)* **`move`** and **`rotate`** change the model (§15.8).
+  `rotate` turns about world axes through the origin, not about the body's
+  centre, for `axis:` and `by:` alike.
 - `loft` and `sweep` come later (v0.2).
 
 ---
@@ -661,11 +667,11 @@ to the point, with the same tie rule as `.near`. The linter flags them, and
 reference that names the same geometry where the pick is used.
 
 **Edge naming** follows the same scheme: a feature's `.edges` are all edges
-of its generated faces, `face.edges` are a face's boundary edges, and
-`edge(f, g)` gives the edges two faces share. Either argument may be a set,
-so `edge(blk.top, pockets.sides)` gives every pocket's entry edge.
-Edges have no history of their own; they are always derived from resolved
-faces.
+of its generated faces (and its `.faces` are those faces, 2026-10-12),
+`face.edges` are a face's boundary edges, and `edge(f, g)` gives the
+edges two faces share. Either argument may be a set, so
+`edge(blk.top, pockets.sides)` gives every pocket's entry edge. Edges have
+no history of their own; they are always derived from resolved faces.
 
 *(2026-10-12)* **Mirrored copies.** `mirror keep: true` maps every face (and
 edge) to itself *and* its mirror image, so a reference made before the
@@ -774,7 +780,8 @@ What each column is based on:
 Fields are reached as `m3.clearance`, `m3.insert_depth` and so on.
 **[open]** Print-fit variants (self-tapping holes at about 0.9·d, the coarse
 clearance series, nut pocket +0.3 mm) and the extra fields proposed in the
-research note (`washer_d`, `nut_e`, `pitch`, …).
+research note (`washer_d`, `nut_e`, `pitch`, …). Until then `style: nut`
+is exactly `nut_af + fit` across flats (user decision 2026-10-12, §7.1).
 
 ---
 
@@ -874,21 +881,21 @@ work.
 | Drag an `extrude` cap (`.end` / `.start`) | Edit that feature's `by:` |
 | Drag a blind `cut`'s floor (`.end`) | Edit that feature's `depth:` (added 2026-10-11) |
 | Drag a primitive's face | Edit the matching `size:` component, and `at:` so the opposite face stays put |
-| Drag a side face driven by a single sketch dimension | Edit that dimension (`size:`, `d:`, a `line` endpoint), keeping the opposite side fixed |
-| Drag any other face | Append `push <ref> by: <d>`. Repeated drags of the same face edit the same `push` line |
+| Drag a side face driven by a single sketch dimension | Edit that dimension (`size:`, `d:`, a `line` endpoint), keeping the opposite side fixed (2026-10-12: a sketch with constraints, or an entity statement that makes several entities, gets a `push` instead) |
+| Drag any other face | Append `push <ref> by: <d>`. Repeated drags of the same face edit the same `push` line (2026-10-12: the latest `push` of that face; its `by:` may cross zero, and dragging it to 0 removes the line). A face driven by an expression stays read-only |
 | Drag a face whose value is a bare `param` name | Edit the `param`'s default (added 2026-10-11) |
 | Select edges, drag the edge handle | Append `fillet <edges> r: <r>` at the end of the body. Further dragging edits that line's value; dragging to 0 removes the line. Re-selecting the same edges or the fillet's `.faces` edits the existing line (extended 2026-10-11) |
 | Toggle Fillet / Chamfer | Rewrite the command and its label, keeping the value: `fillet … r: 2` ↔ `chamfer … d: 2` (added 2026-10-11) |
-| Widen a selection (Loop, Parallel, Same feature, Shared) | Write the matching selector (§8): `f.edges`, `feat.edges.parallel(d)`, `feat.sides`, `edge(a, b)` (added 2026-10-11) |
+| Widen a selection (Loop, Parallel, Same feature, Shared) | Write the matching selector (§8): `f.edges`, `feat.edges.parallel(d)`, `feat.sides`, `edge(a, b)` (added 2026-10-11; Same feature writes `feat.faces` for a cap or a primitive's face, 2026-10-12) |
 | Draw connected lines | One `line` per segment, chained by reference: `l2 = line from: l1.end to: (…)`; closing writes `to: l1.start` (added 2026-10-11) |
 | Rotate a sketch line, or the corner between two chained lines | Rewrite the moved end point, keeping the line's length. A rect rotates through `angle:`, a slot through its end points (added 2026-10-11) |
 | Lock a sketch dimension | Append one `constrain` of a fixed form at the end of the sketch: `l.length == v`, `horizontal(l)`, `vertical(l)`, `l.angle == v`, `perpendicular(a, b)`, `corner(a, b) == v`. Turn the free end points of the line chain into `~` hints; the chain's first point stays plain. Typing a value into a lockable label sets it and locks it (added 2026-10-11) |
 | Unlock a sketch dimension | Remove that `constrain` line. A sketch with no `constrain` left gets plain values for its hints back (added 2026-10-11) |
 | Drag a sketch point | Rewrite the hint (or plain value) that controls it. In a sketch with constraints, then rewrite every hint of the chain to its solved position, rounded |
 | Drag a whole sketch on its plane | Shift every point literal of its entities (`at:`, `from:`, `to:`, `through:`) by the same amount, and write `at:` where it was left at the origin. Snapping it to a centre writes the resulting literals, not a relationship. A sketch with constraints or computed positions is moved in code (added 2026-10-11) |
-| Drag a body | Append `move by: (…)` at the end of the body; repeated moves edit that line (added 2026-10-11) |
-| Drag a body's rotation ring | Append `rotate axis: <a> angle: <v>` at the end of the body; rotating again about the same axis edits that line (added 2026-10-11) |
-| Rename in the GUI | Rename the binding and every reference (a language-server rename) |
+| Drag a body | Append `move by: (…)` at the end of the body; repeated moves edit that line (added 2026-10-11), and moving back to zero removes it (2026-10-12) |
+| Drag a body's rotation ring | Append `rotate axis: <a> angle: <v>` at the end of the body; rotating again about the same axis edits that line (added 2026-10-11). The rotation is about the world axis through the origin, as for any `rotate` (§7.1, 2026-10-12) |
+| Rename in the GUI | Rename the binding and every reference (a language-server rename). A new name that is a keyword or built in, already bound in that scope, or would change what another name refers to is refused (2026-10-12) |
 | Delete a feature | Remove its line. References to it become errors shown in place, which the user can fix or accept with "delete dependants" (every statement that uses it, transitively). Its block and `##` doc comment go with it; the only statement of a block takes the block's owner along, since a block cannot be empty (added 2026-10-12) |
 
 The interaction design behind this table, including what has no viewport
@@ -945,8 +952,8 @@ Classes of error:
 - solver errors (over- or under-constrained, with the constraints listed)
 - kernel errors: the feature and its line, plus the kernel's reason, for
   example `fillet r: 3 is too large for edge (max ≈ 2.4mm)`
-- print lints (warnings): a wall thinner than `min_wall`, overhangs over
-  45° (later)
+- print lints (warnings, not implemented yet): a wall thinner than
+  `min_wall`, overhangs over 45°
 
 ---
 

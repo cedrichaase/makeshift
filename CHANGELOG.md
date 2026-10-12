@@ -7,123 +7,61 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
-- **Drag any other face → `push`** (spec §13): a planar face that no
-  literal drives (a chamfer face, a polygon's side, a face several
-  features made) is draggable; the release appends `push <ref> by: <d>`
-  at the end of its body, with the most stable reference and a lazy
-  binding if needed (`chamfer1 = …`). Once pushed, dragging the face edits
-  that `push` (the latest one): `by:` may cross zero, and dragging it to 0
-  removes the line. Previewed like other push/pulls (prism ghost, then the
-  evaluated candidate); a value that doesn't evaluate is never committed.
-  Curved faces say why they can't be pushed. Faces driven by an
-  expression stay read-only. Payload: `meta.faces[].push`, and `FaceEdit`
-  gains `signed`, `remove` and `radial`; `FaceSource::pushable` in
-  `makeshift_eval::provenance`.
-- **Dragging a side face driven by a sketch dimension** (spec §13): the
-  side of an `extrude` or `cut` swept from a `rect` edits its `size:`
-  component and `at:` so the opposite side stays put (inserting `at:` when
-  missing; anchors, `angle:` and drafted sides are handled), a circle's
-  side edits `d:` / `r:` (a hole's wall shrinks the hole when pulled), and
-  a `line` with two literal points moves both. A sketch with constraints,
-  or an entity statement that makes several entities, falls back to
-  `push`. `Outcome::entity_dims` records what each entity statement wrote.
-- **Same feature and Shared** (design doc §3.3): the edge bar gains
-  **Same feature** (`feat.edges`); a face selection shows a small bar with
-  **Same feature** (one face → `boss.sides`, or `b.faces` for a cap or a
-  primitive's face) or **Shared** (two faces, or the faces of two
-  features → the edges between them, `edge(b.top, boss.sides)`, which then
-  get the fillet/chamfer handle). New `select_faces` command;
-  `refwriter::Expansion::Feature`, `Writer::expand_face`,
-  `Writer::shared_edges`, and `F.sides` / `F.faces` face candidates.
-- **Body gizmo** (design doc §4.3, spec §13): a selected body (double-click
-  a curved face or an edge) shows x/y/z arrows, a bed-plane square and
-  three rotation rings. Moving appends `move by: (dx, dy, dz)` at the end
-  of the body, or edits the trailing `move` (removed when it returns to
-  zero); 0.5 mm steps (Alt: 0.01 mm), and the z arrow snaps the body onto
-  the bed. A ring appends `rotate axis: z angle: 30deg`, or edits the
-  trailing rotate about the same axis; 15° steps (Alt: 0.1°), and a
-  double-click on a ring turns exactly 90°. The body's ghost follows the
-  pointer; the candidate is evaluated and the release commits the last
-  value that evaluated, as one undoable edit. `rotate` turns about the
-  world axis through the origin (§7.1), so each ring sits on that axis.
-  `MAKESHIFT_BENCH=selftest-push` runs push, re-push, move and rotate end
-  to end.
-- **Rename in the editor** (spec §13): F2 on a name opens a field at the
-  caret; Enter renames the binding and every use of it as one undoable
-  edit. Resolution follows the scoping rules (`makeshift_syntax::names`):
-  inner scopes and loop bodies, names bound in a loop or in every branch
-  of an `if … else` and used after it, sketch entity names unqualified and
-  qualified (`profile.foot`), macro namespaces (`s.post.top`), `def`
-  parameters with their call labels, and `{expr}` interpolations. A name
-  that is a keyword or built in, already bound in that scope, or that
-  would change what another name refers to is refused with a message.
-- **Delete a feature** (spec §13): ⇧⌘⌫ in the editor deletes the statement
-  at the caret; ⌘⌫ or Delete in the viewport deletes the selected face's
-  feature, or the selected body. Its lines go (block and `##` doc comment
-  included; a block left empty takes its owner along), as one undoable
-  edit. Every use of a name it bound is then marked in the text, "`cut1`
-  was deleted", with a **delete dependants** button that removes every
-  statement that uses it, transitively (`makeshift_syntax::stmt_edit`).
-  The evaluator's "undefined name" errors offer the same fix.
-- **Parameters drawer** (design doc §7.4): the toolbar's **Parameters**
-  lists every top-level `param` with its `##` doc comment: a slider with
-  `min:` and `max:` (stepping by `step:`), a number field otherwise, a
-  picker for `options: [...]` and fastener presets, a switch for booleans.
-  Changing one rewrites only the number of the default literal, keeping its
-  unit, rounded to 0.01 mm / 0.1°; the slider previews in the viewport, and
-  a value that doesn't evaluate is never committed (the last one that did
-  is). `makeshift_syntax::params` reads params, doc comments and labels.
-- **Errors located in the model** (spec §13): when an edit breaks
-  evaluation, the dimmed last good model shows in red what the error's
-  reference resolved to (`plate.end`, `l.top.edges`), or the faces of the
-  feature it is in. Clicking the message at the end of the line selects the
-  error's span and shows just that error in the model.
-- **GUI edits format the statements they touch** (spec §13 "Minimal
-  edits"): `makeshift_fmt::format_ranges` formats only the statement heads
-  overlapping given ranges and leaves the rest of the file byte-identical;
-  the app's viewport edits go through it in the same transaction, so one
-  undo still reverts the whole gesture.
-- **Lines, points, rotation and locks in the app** (design doc §5.2,
-  §5.4–§5.6, spec §13):
-  - **Line tool (L):** click point after point; each segment is written
-    as it is clicked, as a named `line` chained to the previous one
-    (`l2 = line from: l1.end to: (30, 20)`). Clicking the first point
-    closes the chain (`to: l1.start`); Esc, Enter or clicking the last
-    point again ends it. Points snap to the grid, the chain's first point
-    and the sketch's points; a rubber band shows length and angle.
-  - Sketches now draw every entity (open lines, arcs, construction
-    geometry), and a sketch of only lines is shown and pickable.
-  - With Select, clicking a line, arc or slot picks it: **point handles**
-    drag the literal or `~` hint that controls the point (following
-    `from: l1.end` to `l1`'s `to:`). A **rotation knob** turns a line about
-    its start keeping its length, a slot about its middle (rewriting both
-    end points), and a rectangle about its `at:` (writing `angle:`).
-    Detents every 15°, strong ones at right angles to the axes and to the
-    adjacent line; Alt gives 1°.
-  - A picked line shows its **length, angle and corner** (to the line
-    chained before it) with a **lock** each. Locking appends `constrain
-    l.length == v`, `horizontal(l)` / `vertical(l)` / `l.angle == v`, or
-    `perpendicular(a, b)` / `corner(a, b) == v` at the end of the sketch
-    and turns the chain's free points into `~` hints (the first point
-    stays plain); unnamed lines get a lazy `lN = ` binding. Unlocking
-    removes that line; when none is left, the hints become plain values
-    at their solved positions. Typing a value into a label sets and locks
-    it. Locks with an expression value show `{}` and stay in code.
-  - In a constrained sketch, every drag or lock rewrites all hints to the
-    solved positions (0.01 mm); the strip shows the remaining **degrees of
-    freedom** and dotted rings mark the points that are still free.
-  - **Datum planes:** xy / xz / yz buttons in the tool strip choose the
-    plane shapes go on off the model (`sketch sketchN on: xz`).
-  - Every edit is preview-rendered first and only written if it evaluates.
-  - Render payload: sketch rows carry `entities` (path, ends, point labels
-    with their literal spans and hint flag, a rectangle's `angle:`),
-    `constraints` (with the lock forms recognised), `hints` (literal,
-    written and solved value, free) and `dof`. Evaluator side:
-    `SketchUse::entities` / `constraints` / `solution`, the solver reports
-    the remaining degrees of freedom (unknowns minus the Jacobian's rank)
-    and which unknowns stay free, and `makeshift_eval::locks`.
-  - `MAKESHIFT_BENCH=selftest-lines` draws and closes a triangle, locks,
-    drags and rotates, unlocks, and draws on xz end to end.
+- **`push <faces> by: d`** (spec §7.1, §15.3): each planar face is swept
+  along its own outward normal; a positive `by:` joins the prism, a
+  negative one cuts it. The body's coplanar faces are merged afterwards,
+  so the sides grow instead of gaining a seam, and the pushed face's
+  references follow it (`b.top` after `push b.top by: 5` is the new top;
+  `.end` of the push names the moved faces). Curved faces report
+  `unsupported: push on a non-planar face`.
+- **`draft:` on `cut`** (spec §7.1): positive tapers inward as the cut goes
+  deeper. A drafted `through` cut stops 1 mm past the body's bounding box;
+  on a datum plane each direction tapers from the plane.
+- **Face profiles everywhere** (spec §7.1): `extrude <face> symmetric: true`,
+  `cut <face> depth: d | through` (against the outward normal) and
+  `revolve <face> axis: u | v | line`, with `Kernel::revolve_faces`.
+- **`hole … style: nut`** (spec §7.1): a hex nut trap at the far side (where
+  the drill leaves the body, or at `depth:`), `nut_af + fit` across flats
+  with no hidden allowance and `nut_h` deep, flats parallel to the `on:`
+  face's u axis, over the clearance hole. Its flats are in `.walls`, the
+  ledge in `.floors`.
+- **References after `mirror keep: true`** cover the original face and its
+  mirror image (§8): the mirror step's history maps each face and edge to
+  both, so `b.top` is a set of two tops afterwards.
+- **Cylinder corner anchors** (spec §7.1): `anchor: bottom_left_front` and the
+  like now place the cylinder's bounding box (across the axis in the u/v
+  of a frame with the axis as normal; world x/y for axis z). The x/y parts
+  used to be ignored.
+- **STEP export** (spec §11): `makeshift render -o part.step`, `export … file:
+  "part.step"` and the app's Export dialog (a STEP filter). Written from
+  the B-rep by `Kernel::write_step` (AP214, mm, one product per body named
+  after it), in export orientation (`rotate:` / `move:` / on the bed as
+  B-rep transforms). Byte-identical for the same input: fixed header
+  values and product names. Write failures are diagnostics on the `export`
+  line. `makeshift_eval::render::write_file` writes any format.
+- **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
+  closed entity's outline outward, or inward for a negative `by:`, with
+  round joins where the outline would open up and sharp corners where it
+  overlaps (spec decision, 2026-10-12). Works on circles, rects (rounded
+  too), slots, polygons, closed polylines and other offsets, and with a
+  list subject (`offset holes by: 1`). The subject stays in the profile, so
+  `offset r by: -2` inside `r` makes a wall; the offset is a profile and a
+  region-arithmetic operand, and `.side(o)` names its faces. Open entities
+  are an error; text, and offsets that would split an outline, are
+  `unsupported`. `construction:` is in its signature.
+- **`polyline round: r`** (spec §6.3) fillets every corner of a closed
+  polyline, or the interior corners of an open one. A segment too short
+  for its fillets is an error at `round:` that gives the largest radius
+  that fits.
+- **`s.only(a, b, …)` and `s.region_near(p)`** (spec §6.4): the profile
+  of just some entities, classified among themselves, and the single
+  material region containing `p` (or the nearest one). Both are regions:
+  extrude or cut them, or combine them with `+`, `-` and `intersect`.
+- **`symmetric(a, b, about: l)` constraints** (spec §6.5) for two points,
+  or two lines (start and end points mirrored pairwise). Constraint
+  predicates now take **labelled arguments** by their spec names
+  (`parallel(a: l1, b: l2)`), with errors for unknown, repeated or missing
+  ones.
 - **Evaluation goes on after an error** (spec §14): a failing top-level
   statement (a body, a sketch, an `assert`, a binding) no longer stops
   the program. Every independent error is reported, in source order. Names
@@ -169,77 +107,124 @@ yet, so changes are grouped by date until 0.1.0.
   (`Outcome::ref_counts`, `stability_warnings`). The app keeps one session
   for the document's own renders (`render(source, session, reset)`; drag
   candidates don't take part), so the warning shows in the editor.
-- **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
-  closed entity's outline outward, or inward for a negative `by:`, with
-  round joins where the outline would open up and sharp corners where it
-  overlaps (spec decision, 2026-10-12). Works on circles, rects (rounded
-  too), slots, polygons, closed polylines and other offsets, and with a
-  list subject (`offset holes by: 1`). The subject stays in the profile, so
-  `offset r by: -2` inside `r` makes a wall; the offset is a profile and a
-  region-arithmetic operand, and `.side(o)` names its faces. Open entities
-  are an error; text, and offsets that would split an outline, are
-  `unsupported`. `construction:` is in its signature.
-- **`polyline round: r`** (spec §6.3) fillets every corner of a closed
-  polyline, or the interior corners of an open one. A segment too short
-  for its fillets is an error at `round:` that gives the largest radius
-  that fits.
-- **`s.only(a, b, …)` and `s.region_near(p)`** (spec §6.4): the profile
-  of just some entities, classified among themselves, and the single
-  material region containing `p` (or the nearest one). Both are regions:
-  extrude or cut them, or combine them with `+`, `-` and `intersect`.
-- **`symmetric(a, b, about: l)` constraints** (spec §6.5) for two points,
-  or two lines (start and end points mirrored pairwise). Constraint
-  predicates now take **labelled arguments** by their spec names
-  (`parallel(a: l1, b: l2)`), with errors for unknown, repeated or missing
-  ones.
-- **`push <faces> by: d`** (spec §7.1, §15.3): each planar face is swept
-  along its own outward normal; a positive `by:` joins the prism, a
-  negative one cuts it. The body's coplanar faces are merged afterwards,
-  so the sides grow instead of gaining a seam, and the pushed face's
-  references follow it (`b.top` after `push b.top by: 5` is the new top;
-  `.end` of the push names the moved faces). Curved faces report
-  `unsupported: push on a non-planar face`.
-- **`draft:` on `cut`** (§7.1): positive tapers inward as the cut goes
-  deeper. A drafted `through` cut stops 1 mm past the body's bounding box;
-  on a datum plane each direction tapers from the plane.
-- **Face profiles everywhere** (§7.1): `extrude <face> symmetric: true`,
-  `cut <face> depth: d | through` (against the outward normal) and
-  `revolve <face> axis: u | v | line`, with `Kernel::revolve_faces`.
-- **`hole … style: nut`** (§7.1): a hex nut trap at the far side (where
-  the drill leaves the body, or at `depth:`), `nut_af + fit` across flats
-  with no hidden allowance and `nut_h` deep, flats parallel to the `on:`
-  face's u axis, over the clearance hole. Its flats are in `.walls`, the
-  ledge in `.floors`.
-- **References after `mirror keep: true`** cover the original face and its
-  mirror image (§8): the mirror step's history maps each face and edge to
-  both, so `b.top` is a set of two tops afterwards.
-- **Cylinder corner anchors** (§7.1): `anchor: bottom_left_front` and the
-  like now place the cylinder's bounding box (across the axis in the u/v
-  of a frame with the axis as normal; world x/y for axis z). The x/y parts
-  used to be ignored.
-- **STEP export** (§11): `makeshift render -o part.step`, `export … file:
-  "part.step"` and the app's Export dialog (a STEP filter). Written from
-  the B-rep by `Kernel::write_step` (AP214, mm, one product per body named
-  after it), in export orientation (`rotate:` / `move:` / on the bed as
-  B-rep transforms). Byte-identical for the same input: fixed header
-  values and product names. Write failures are diagnostics on the `export`
-  line. `makeshift_eval::render::write_file` writes any format.
-
-### Fixed
-- **Planar faces of `revolve`** swept by segments perpendicular to the axis
-  had no name (`rv.side(r.top)` was "never created"), and neither had the
-  floors of blind, insert and counterbore holes (`h.floors`). OCCT's
-  `MakeRevol` drops their history; the facade now finds them by geometry.
-- **`extrude … by: <negative> draft:`** flared where positive draft should
-  taper (OCCT's draft angle follows the face normal, not the direction of
-  growth).
-- **Keywords as label names:** `arc from: a through: m to: b` parses
-  (`through` is a keyword, as in `depth: through`). Any keyword followed
-  by `:` is a label, also on continuation lines and in call arguments, so
-  `fmt` sorts it and `check` and the evaluator see it. A `def` parameter
-  named after a keyword is an error, since its body could not refer to it.
-- `polyline.segments` counts the polyline's segments, not its tags.
-
+- **Drag any other face → `push`** (spec §13): a planar face that no
+  literal drives (a chamfer face, a polygon's side, a face several
+  features made) is draggable; the release appends `push <ref> by: <d>`
+  at the end of its body, with the most stable reference and a lazy
+  binding if needed (`chamfer1 = …`). Once pushed, dragging the face edits
+  that `push` (the latest one): `by:` may cross zero, and dragging it to 0
+  removes the line. Previewed like other push/pulls (prism ghost, then the
+  evaluated candidate); a value that doesn't evaluate is never committed.
+  Curved faces say why they can't be pushed. Faces driven by an
+  expression stay read-only. Payload: `meta.faces[].push`, and `FaceEdit`
+  gains `signed`, `remove` and `radial`; `FaceSource::pushable` in
+  `makeshift_eval::provenance`.
+- **Dragging a side face driven by a sketch dimension** (spec §13): the
+  side of an `extrude` or `cut` swept from a `rect` edits its `size:`
+  component and `at:` so the opposite side stays put (inserting `at:` when
+  missing; anchors, `angle:` and drafted sides are handled), a circle's
+  side edits `d:` / `r:` (a hole's wall shrinks the hole when pulled), and
+  a `line` with two literal points moves both. A sketch with constraints,
+  or an entity statement that makes several entities, falls back to
+  `push`. `Outcome::entity_dims` records what each entity statement wrote.
+- **Same feature and Shared** (design doc §3.3): the edge bar gains
+  **Same feature** (`feat.edges`); a face selection shows a small bar with
+  **Same feature** (one face → `boss.sides`, or `b.faces` for a cap or a
+  primitive's face) or **Shared** (two faces, or the faces of two
+  features → the edges between them, `edge(b.top, boss.sides)`, which then
+  get the fillet/chamfer handle). New `select_faces` command;
+  `refwriter::Expansion::Feature`, `Writer::expand_face`,
+  `Writer::shared_edges`, and `F.sides` / `F.faces` face candidates.
+- **Body gizmo** (design doc §4.3, spec §13): a selected body (double-click
+  a curved face or an edge) shows x/y/z arrows, a bed-plane square and
+  three rotation rings. Moving appends `move by: (dx, dy, dz)` at the end
+  of the body, or edits the trailing `move` (removed when it returns to
+  zero); 0.5 mm steps (Alt: 0.01 mm), and the z arrow snaps the body onto
+  the bed. A ring appends `rotate axis: z angle: 30deg`, or edits the
+  trailing rotate about the same axis; 15° steps (Alt: 0.1°), and a
+  double-click on a ring turns exactly 90°. The body's ghost follows the
+  pointer; the candidate is evaluated and the release commits the last
+  value that evaluated, as one undoable edit. `rotate` turns about the
+  world axis through the origin (§7.1), so each ring sits on that axis
+  (pending user confirmation, design doc §4.3).
+  `MAKESHIFT_BENCH=selftest-push` runs push, re-push, move and rotate end
+  to end.
+- **Lines, points, rotation and locks in the app** (design doc §5.2,
+  §5.4–§5.6, spec §13):
+  - **Line tool (L):** click point after point; each segment is written
+    as it is clicked, as a named `line` chained to the previous one
+    (`l2 = line from: l1.end to: (30, 20)`). Clicking the first point
+    closes the chain (`to: l1.start`); Esc, Enter or clicking the last
+    point again ends it. Points snap to the grid, the chain's first point
+    and the sketch's points; a rubber band shows length and angle.
+  - Sketches now draw every entity (open lines, arcs, construction
+    geometry), and a sketch of only lines is shown and pickable.
+  - With Select, clicking a line, arc or slot picks it: **point handles**
+    drag the literal or `~` hint that controls the point (following
+    `from: l1.end` to `l1`'s `to:`). A **rotation knob** turns a line about
+    its start keeping its length, a slot about its middle (rewriting both
+    end points), and a rectangle about its `at:` (writing `angle:`).
+    Detents every 15°, strong ones at right angles to the axes and to the
+    adjacent line; Alt gives 1°.
+  - A picked line shows its **length, angle and corner** (to the line
+    chained before it) with a **lock** each. Locking appends `constrain
+    l.length == v`, `horizontal(l)` / `vertical(l)` / `l.angle == v`, or
+    `perpendicular(a, b)` / `corner(a, b) == v` at the end of the sketch
+    and turns the chain's free points into `~` hints (the first point
+    stays plain); unnamed lines get a lazy `lN = ` binding. Unlocking
+    removes that line; when none is left, the hints become plain values
+    at their solved positions. Typing a value into a label sets and locks
+    it. Locks with an expression value show `{}` and stay in code.
+  - In a constrained sketch, every drag or lock rewrites all hints to the
+    solved positions (0.01 mm); the strip shows the remaining **degrees of
+    freedom** and dotted rings mark the points that are still free.
+  - **Datum planes:** xy / xz / yz buttons in the tool strip choose the
+    plane shapes go on off the model (`sketch sketchN on: xz`).
+  - Every edit is preview-rendered first and only written if it evaluates.
+  - Render payload: sketch rows carry `entities` (path, ends, point labels
+    with their literal spans and hint flag, a rectangle's `angle:`),
+    `constraints` (with the lock forms recognised), `hints` (literal,
+    written and solved value, free) and `dof`. Evaluator side:
+    `SketchUse::entities` / `constraints` / `solution`, the solver reports
+    the remaining degrees of freedom (unknowns minus the Jacobian's rank)
+    and which unknowns stay free, and `makeshift_eval::locks`.
+  - `MAKESHIFT_BENCH=selftest-lines` draws and closes a triangle, locks,
+    drags and rotates, unlocks, and draws on xz end to end.
+- **Rename in the editor** (spec §13): F2 on a name opens a field at the
+  caret; Enter renames the binding and every use of it as one undoable
+  edit. Resolution follows the scoping rules (`makeshift_syntax::names`):
+  inner scopes and loop bodies, names bound in a loop or in every branch
+  of an `if … else` and used after it, sketch entity names unqualified and
+  qualified (`profile.foot`), macro namespaces (`s.post.top`), `def`
+  parameters with their call labels, and `{expr}` interpolations. A name
+  that is a keyword or built in, already bound in that scope, or that
+  would change what another name refers to is refused with a message.
+- **Delete a feature** (spec §13): ⇧⌘⌫ in the editor deletes the statement
+  at the caret; ⌘⌫ or Delete in the viewport deletes the selected face's
+  feature, or the selected body. Its lines go (block and `##` doc comment
+  included; a block left empty takes its owner along), as one undoable
+  edit. Every use of a name it bound is then marked in the text, "`cut1`
+  was deleted", with a **delete dependants** button that removes every
+  statement that uses it, transitively (`makeshift_syntax::stmt_edit`).
+  The evaluator's "undefined name" errors offer the same fix.
+- **Parameters drawer** (design doc §7.4): the toolbar's **Parameters**
+  lists every top-level `param` with its `##` doc comment: a slider with
+  `min:` and `max:` (stepping by `step:`), a number field otherwise, a
+  picker for `options: [...]` and fastener presets, a switch for booleans.
+  Changing one rewrites only the number of the default literal, keeping its
+  unit, rounded to 0.01 mm / 0.1°; the slider previews in the viewport, and
+  a value that doesn't evaluate is never committed (the last one that did
+  is). `makeshift_syntax::params` reads params, doc comments and labels.
+- **Errors located in the model** (spec §13): when an edit breaks
+  evaluation, the dimmed last good model shows in red what the error's
+  reference resolved to (`plate.end`, `l.top.edges`), or the faces of the
+  feature it is in. Clicking the message at the end of the line selects the
+  error's span and shows just that error in the model.
+- **GUI edits format the statements they touch** (spec §13 "Minimal
+  edits"): `makeshift_fmt::format_ranges` formats only the statement heads
+  overlapping given ranges and leaves the rest of the file byte-identical;
+  the app's viewport edits go through it in the same transaction, so one
+  undo still reverts the whole gesture.
 - **Showing and hiding bodies** (design doc §4.5): the viewport shows only
   the exported bodies by default (those named by `export`, or every body
   when there is none), so cutters and helpers that are only subtracted
@@ -296,8 +281,7 @@ yet, so changes are grouped by date until 0.1.0.
   focus. It is the editor's own text history either way. Other text fields,
   such as the fillet radius input, keep their native undo.
 - **Sketch mode with an orthographic camera** (design doc §5.1):
-  double-clicking a flat face (or **Sketch** in its context bar) turns the
-  camera to face it and animates into an orthographic view (a dolly zoom,
+  double-clicking a flat face turns the camera to face it and animates into an orthographic view (a dolly zoom,
   so the face's scale doesn't jump). Shapes then go on that plane, with the
   Rectangle tool picked. ✓, Esc, or extruding/cutting the sketch animates
   back to perspective, and so does dragging anywhere off the face, which
@@ -306,8 +290,7 @@ yet, so changes are grouped by date until 0.1.0.
 - **Selection glow and sizes** (design doc §3.1): the selection gets a soft
   outline glow (three's `OutlineNode`, rendered only while something is
   selected). A selected face shows its extent in its own plane beside its
-  edges and in a new context bar (`30 mm × 20 mm`, `⌀` for a disc) with
-  **Sketch** and **Body**. A selected edge shows its length (`⌀` for a full
+  edges (`30 mm`, `20 mm`, `⌀` for a disc). A selected edge shows its length (`⌀` for a full
   circle) in the fillet/chamfer bar. Edge highlights sit just outside the
   solid so they don't z-fight.
 - **Edge selection, Rust side** (design doc §3.3–§3.4, §4.2):
@@ -403,10 +386,9 @@ yet, so changes are grouped by date until 0.1.0.
     - A cylinder's `top` / `bottom` / `side` and a sphere's surface edit
       `h:` / `d:` / `r:`.
     - Each drag is one undoable transaction.
-    - Faces driven by an expression or a name, faces made by a feature that
-      runs more than once (in a loop or a repeated macro), and every other
-      face kind are not draggable. Hovering one says why. No `push` is
-      written.
+    - Faces driven by an expression are read-only; hovering one says why.
+      Param names, sketch dimensions and `push` are covered by the
+      entries above.
   - **Selection:** clicking a face highlights its feature's statement in the
     editor.
   - **Errors:** the last good model stays, dimmed. Diagnostics are
@@ -414,14 +396,12 @@ yet, so changes are grouped by date until 0.1.0.
     warnings show too.
   - `MAKESHIFT_BENCH=selftest` drags the extrude demo's cap, checks the
     `by:` rewrite and the new geometry, then undoes it with Cmd+Z.
-- **Spec §13:** a row for dragging a blind cut's floor, which edits
-  `depth:`.
 - **Interaction concept** (`docs/design/interaction.md`): what the viewport
   does and what stays in code, selection, fillet/chamfer by edge handle,
   sketching on faces, dimension locks, angle dragging, one-number entry,
   and the desktop and iPad layouts and input mapping.
-- **Spec §13, from the interaction concept:** rows for the fillet/chamfer
-  handle and toggle, selection expansions, chained line drawing, rotating
+- **Spec §13, from the interaction concept:** rows for a blind cut's floor
+  (edits `depth:`), the fillet/chamfer handle and toggle, selection expansions, chained line drawing, rotating
   sketch lines, locking and unlocking sketch dimensions, body move and
   rotation rings, and dragging param-driven faces; editor rules for what
   the GUI may write, read-only driven values, and never committing a value
@@ -448,7 +428,6 @@ yet, so changes are grouped by date until 0.1.0.
   tessellation, not the coarser viewport mesh. The status bar reports the
   bodies, the triangle count, and whether the mesh is watertight. Desktop
   only.
-
 - **`text` sketch entity** (spec §6.3). Glyph outlines come from bundled
   fonts, Inter 4.1 Regular and Bold (SIL OFL, in
   `crates/makeshift-eval/fonts/`), shaped with rustybuzz (kerning,
@@ -469,10 +448,25 @@ yet, so changes are grouped by date until 0.1.0.
   bottom. With `lite` (the default) each cell's floor is opened up, leaving
   a `rim` under the cell walls and a `pad` around each magnet, joined by
   curves of radius `blend` rather than sharp corners: about a third less
-  material. Since `draft:` on `cut` isn't supported yet, the cell
-  receptacles are built as a helper body `cells` from drafted extrudes and
-  subtracted. That body shows in the viewport but isn't exported. The
-  default 4 × 3 plate evaluates in about 20 s.
+  material. It was written before `draft:` on `cut` existed, so the
+  cell receptacles are a helper body `cells` of drafted extrudes that is
+  subtracted; that body is hidden in the viewport by default and isn't
+  exported. The default is 2 × 2 cells (see Changed).
+
+### Fixed
+- **Planar faces of `revolve`** swept by segments perpendicular to the axis
+  had no name (`rv.side(r.top)` was "never created"), and neither had the
+  floors of blind, insert and counterbore holes (`h.floors`). OCCT's
+  `MakeRevol` drops their history; the facade now finds them by geometry.
+- **`extrude … by: <negative> draft:`** flared where positive draft should
+  taper (OCCT's draft angle follows the face normal, not the direction of
+  growth).
+- **Keywords as label names:** `arc from: a through: m to: b` parses
+  (`through` is a keyword, as in `depth: through`). Any keyword followed
+  by `:` is a label, also on continuation lines and in call arguments, so
+  `fmt` sorts it and `check` and the evaluator see it. A `def` parameter
+  named after a keyword is an error, since its body could not refer to it.
+- `polyline.segments` counts the polyline's segments, not its tags.
 
 ### Decided
 - **Default font for `text`:** Inter, bundled (spec §15.7).
@@ -500,6 +494,10 @@ yet, so changes are grouped by date until 0.1.0.
 - **Spec §3.5:** no longer cites "a block-taking `def`" as an example of a
   command with a block; §9 defines no block arguments, and the evaluator
   rejects a block after any command (wording fixed, behaviour unchanged).
+- **Spec, catching up with the code** (behaviour unchanged): keywords as
+  label names in the grammar (§2, §3.2, §3.5), a feature's `.faces` (§8),
+  `move` / `rotate` about the world origin (§7.1), and dated notes in §13
+  for push, sketch-dimension drags, moves back to zero and rename.
 - **Faster evaluation of bodies built in many steps:** the Gridfinity
   baseplate (`13`) evaluates in 1.9 s instead of 3.0 s at 2 × 2 cells, and
   in 8.6 s instead of 20.9 s at 4 × 3; the output files are byte-identical.
@@ -524,10 +522,9 @@ yet, so changes are grouped by date until 0.1.0.
   sketch is only drawn, moved and sized. Leave sketch mode (✓ or Esc) to
   extrude or cut it.
 - Double-clicking a flat face starts a sketch on it instead of selecting
-  the body; select the body with **Body** in the face's context bar (a
-  double-click on a curved face or an edge still selects it). A click on a
-  draggable face that doesn't move now selects like any other click, so
-  double-clicks work there too.
+  the body; double-clicking a curved face or an edge still selects the
+  body. A click on a draggable face that doesn't move now selects like any
+  other click, so double-clicks work there too.
 - **`examples/05_name_tag`:** `text_size` is 5 mm, down from 6 mm. With
   `size:` defined as the cap height, "MAKESHIFT" in Inter Bold at 6 mm is
   about 48 mm wide, which fails the example's own 44 mm assertion.
@@ -539,35 +536,45 @@ yet, so changes are grouped by date until 0.1.0.
 - A one-finger drag that starts on a face now orbits; only the mouse and the
   Pencil push/pull faces directly (design doc §4.1).
 
-### Removed
-- **Face context bar** (design doc §3.1): selecting a face no longer
-  shows the floating bar with its size, **Sketch**, **Body** and its name.
-  The size still shows beside the face's edges, double-click still
-  sketches on it, and double-clicking a curved face or an edge still
-  selects the body.
-
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - multi-line `text`, and fonts other than the bundled ones.
-  - `offset` of text, of region-arithmetic results, and offsets that
+  - `offset` of text or of a region-arithmetic result, and offsets that
     would split an outline or make it touch itself.
-- **Missing behaviour:**
+  - `push` on a curved face.
+- **Missing behaviour, language and evaluator:**
+  - `s.region_near(p)` keeps only the holes that lie wholly inside one of
+    the region's loops; a hole that partly overlaps the region is left out.
+  - `symmetric(a, b, about: l)` takes points and lines, not arcs or
+    circles.
+  - Coplanar faces left by 3D booleans aren't merged, except by `push`,
+    which merges every coplanar face of the body, not only the pushed
+    face's neighbours.
+  - Inside a body, evaluation still stops at the body's first error.
+  - STEP output has no XCAF metadata (colours, layers, assembly
+    structure).
+  - The print lints of spec §14 (`min_wall`, overhangs).
+- **Missing behaviour, app:**
   - The app evaluates on macOS only. iPadOS needs the OCCT 8 build, so
     `render` reports that there.
-  - Push/pull follows only literals written in the feature itself. A
-    `param`'s default isn't followed (`by: wall`), so most corpus faces
-    aren't draggable yet: in 04_enclosure only the lid's lip cap is.
+  - The line tool takes no typed length or angle while drawing, and the
+    tool strip has no Arc or Slot tool.
+  - Hints written as angles aren't settled to their solved values after a
+    drag in a constrained sketch; point and length hints are.
   - A side swept from a `line` is dragged only when both of its points
     are plain literals; chained lines (`from: a.end`), hints and
     constraints get a `push` instead. Rotated rects without `at:` too.
-  - The body gizmo has no snapping to other bodies' faces yet (only to
-    the bed), and no stronger detent at 90°.
-  - Coplanar faces left by 3D booleans aren't merged.
-  - Inside a body, evaluation still stops at the body's first error.
+  - The body gizmo snaps only to the bed, not to other bodies' faces, and
+    has no stronger detent at 90°.
+  - Not built yet (design doc §12): the long-press pick list, Copy
+    reference, the Join | Cut | New body control, the body overflow menu
+    (Duplicate, Join / Subtract / Intersect), the corner `round:` handle,
+    the iPad layout (code peek, keypad popover, gesture undo), and a
+    "discard unsaved changes?" prompt.
+- **Untested:**
   - The `shell` help line is only reached when OCCT reports a shelled face
     as removed; the open face normally survives as the rim (§8.1), so no
     test covers it.
-- **Untested:**
   - `selftest-sketch` was only run with the screen locked, where WebKit
     suspends the page's timers after a few seconds. It got as far as the
     face sketch being written and the cut previewing live; the commit on
@@ -613,11 +620,6 @@ yet, so changes are grouped by date until 0.1.0.
   handling and Pencil event plumbing are in place.
 
 ### Changed
-- Double-clicking a flat face starts a sketch on it instead of selecting
-  the body; select the body with **Body** in the face's context bar (a
-  double-click on a curved face or an edge still selects it). A click on a
-  draggable face that doesn't move now selects like any other click, so
-  double-clicks work there too.
 - **`examples/06_knob`:** the bottom chamfer now covers the whole bottom
   outline (`edge(k.bottom, k.side + g.sides)`). OCCT can't chamfer only the
   arcs between the grooves.
@@ -668,11 +670,6 @@ yet, so changes are grouped by date until 0.1.0.
   (§6.1).
 
 ### Changed
-- Double-clicking a flat face starts a sketch on it instead of selecting
-  the body; select the body with **Body** in the face's context bar (a
-  double-click on a curved face or an edge still selects it). A click on a
-  draggable face that doesn't move now selects like any other click, so
-  double-clicks work there too.
 - **§10.2 fastener presets:**
   - countersunk head diameter: M2 4.4 → 4.7, M2.5 5.5 → 5.88
   - M2.5 insert hole: 3.5 → 4.0

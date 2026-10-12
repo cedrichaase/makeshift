@@ -17,7 +17,9 @@ MAKESHIFT_TRACE=1 cargo run --release -p makeshift-eval --example one -- FILE   
 
 10 of the 12 corpus examples render to valid, watertight, single-solid
 parts. The other two (02, 05) stop at `text` with a clear
-"unsupported" diagnostic.
+"unsupported" diagnostic. (Since then `text` is implemented, so all 12
+render, and `13_gridfinity_baseplate` was added; the table below is the
+2026-10-11 state.)
 
 | Example | Status | Eval (ms, release) | Mesh + write (ms) | Checked against |
 |---|---|---:|---:|---|
@@ -71,6 +73,9 @@ only to `&mut dyn Kernel`:
 | `solver.rs` | Sketch constraints (§6.5) by re-evaluation: each scalar inside a `~hint` is an unknown, the sketch block is re-run with trial values, and `constrain` statements produce residuals. Levenberg–Marquardt from the hints (forward-difference Jacobian) gives the solution closest to the hints. Over-constrained or inconsistent systems are an error that points at the worst constraints. |
 | `render.rs` | Export plan (§11): `-o` puts everything in one file; otherwise each `export` names its file (default `<body>.3mf`), and with no `export` every body is exported. `rotate:` (x, then y, then z), `move:`, `on_bed:` (each export group rests on z = 0). 3MF writes one object per body; STL merges them. |
 | `fastener.rs`, `geom.rs`, `diag.rs` | The §10.2 table, §6.2 frames (unit-tested against the spec table), diagnostics. |
+| `text.rs`, `offset.rs` | *(added later)* `text` layout with bundled fonts (rustybuzz); the `offset` entity's outline. |
+| `provenance.rs`, `refwriter.rs`, `locks.rs` | *(added later, for the app)* the face table and push/pull drivers, the reference writer, and which `constrain` lines are GUI locks. |
+| `suggest.rs` | *(2026-10-12)* `makeshift fmt --suggest-refs`. |
 
 ### Kernel additions (`crates/makeshift-kernel`)
 
@@ -290,9 +295,9 @@ No other example changed. All still pass `fmt --check` and `check`.
 
 ## Known gaps
 
-- **`text`** (02, 05) is unsupported. `Font_BRepTextBuilder` needs a font
-  file, and §15.7 (a shipped, deterministic font) is undecided, so a system
-  font would break "same input, same output".
+- ~~**`text`** (02, 05) is unsupported.~~ Done: bundled Inter (§15.7
+  decided), shaped with rustybuzz in `text.rs`, no system fonts. Multi-line
+  text is `unsupported`.
 - Not implemented, each reported as `unsupported: …`: `offset` of text or
   of a region, and offsets that would split an outline. (`offset`,
   `polyline round:`, `sketch.only` / `.region_near` and `symmetric(...)`
@@ -309,6 +314,14 @@ No other example changed. All still pass `fmt --check` and `check`.
   mirror step's history maps each face to itself and its image (§8).
 - **Coplanar faces from 3D booleans are not merged** (`UnifySameDomain` runs
   only on 2D profiles). The topology is valid, just with more faces.
+  (2026-10-12: `push` runs it on the whole body afterwards, so it merges
+  every coplanar face of the body, not only the pushed face's
+  neighbours.)
+- **Limits (2026-10-12):** no test covers the `shell` `help:` line (§14),
+  which is only reached when OCCT reports a shelled face as removed; the
+  open face normally survives as the rim (§8.1). `s.region_near(p)` keeps only holes that lie
+  wholly inside one of the region's loops. `symmetric` takes points and
+  lines, not arcs or circles.
 - **Performance:** 06_knob takes about 1 s. Nearly all of it is one OCCT
   boolean: the 18 through-grooves against the chamfered cylinder, about
   55 ms per groove of cylinder/cylinder/cone intersection. BRepCheck after
@@ -317,7 +330,9 @@ No other example changed. All still pass `fmt --check` and `check`.
   risk. (2026-10-12: 0.76 s. BRepCheck now runs once per body, and
   parallel BOP was tried on the baseplate without gain; see "Performance:
   long bodies".)
-- The 3MF output has not been opened in a slicer yet (same as the spike).
+- The 3MF output has not been opened in a slicer yet (same as the spike),
+  and the STEP output (2026-10-12, `STEPControl_Writer`, no XCAF metadata)
+  has not been opened in another CAD program.
 - Errors (2026-10-12): a failing top-level statement no longer stops
   evaluation (`Evaluator::run` returns every error). The scopes and
   context are reset, and the names the statement would have bound

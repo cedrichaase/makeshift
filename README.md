@@ -10,10 +10,13 @@ Targets macOS, Linux and iPadOS (pen-first), and maybe other tablets and the
 web. The text format is meant to be easy for LLMs to read and write.
 
 Status: **early prototype**.
-- `makeshift render` turns all 12 corpus examples into watertight
-  3MF/STL files.
-- The macOS app evaluates as you type and supports push/pull on faces
-  driven by a literal.
+- `makeshift render` turns all 13 corpus examples into watertight
+  3MF/STL files, or STEP from the B-rep.
+- The macOS app evaluates as you type. In the viewport you can push/pull
+  faces, fillet and chamfer edges, sketch rectangles, circles and line
+  chains on faces, the bed or a datum plane (with locks), and move and
+  rotate bodies; every gesture is a text edit. The editor has rename (F2),
+  delete with "delete dependants", and a Parameters drawer.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what works and what is missing.
 
@@ -57,9 +60,9 @@ changes.
 - It opens on `04_enclosure`. Pick other examples in the toolbar, or use
   Open… / Save / Export… (⌘O, ⌘S, ⇧⌘E).
 - Edits re-render 150 ms after you stop typing.
-- Drag a face to push/pull it. The two "Demo:" examples have draggable
-  faces. Hover a face to see its reference, and why it isn't draggable if
-  it isn't.
+- Drag a flat face to push/pull it: it edits the literal or `param` that
+  drives it, or appends a `push`. Hover a face to see its reference, and
+  why it isn't draggable if it isn't (a face driven by an expression).
 - Clicking a face highlights the feature that made it.
 
 **Checks:**
@@ -110,8 +113,8 @@ cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/
 ## Next steps
 
 1. Review the spec's open questions (§15).
-2. Push/pull on more faces: follow `param` defaults, sketch dimensions,
-   then `push` (spec §13).
+2. The rest of the interaction concept: arc and slot tools, region
+   picking, the iPad layout (`docs/design/interaction.md` §12).
 3. OCCT 8 built for iOS, so the iPad app can evaluate.
 4. Linux (WebKitGTK) and real iPad/Pencil testing.
 

@@ -1022,14 +1022,15 @@ async function main(): Promise<void> {
     const corners = [box2.min, box2.max].flatMap((a) => [box2.min, box2.max].map((b) => Math.hypot(a.x, b.y)));
     const r = Math.max(...corners) * 1.12 + 2;
     const before4 = doc();
-    fire("pointerdown", P(r, 0, c2.z));
+    // from 45° (away from the x and y rings) a quarter turn on
+    fire("pointerdown", P(r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
     for (let i = 1; i <= 8; i++) {
-      const a = ((Math.PI / 2) * i) / 8;
+      const a = Math.PI / 4 + ((Math.PI / 2) * i) / 8;
       fire("pointermove", P(r * Math.cos(a), r * Math.sin(a), c2.z));
       await new Promise((res) => setTimeout(res, 80));
     }
     out.rotate_hud = document.getElementById("hud")?.textContent;
-    fire("pointerup", P(0, r, c2.z));
+    fire("pointerup", P(-r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
     await settle(() => doc() !== before4 && current?.source === doc());
     out.rotate_line = line(/rotate axis/);
     // four undos: back to the start

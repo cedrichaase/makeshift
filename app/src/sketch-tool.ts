@@ -486,7 +486,7 @@ export class SketchTool implements PointerTool {
       where = {
         kind: "face",
         reference: ref.reference,
-        binding: ref.binding ? { at: c.mapPos(ref.binding.at, 1), text: ref.binding.text } : null,
+        bindings: ref.bindings.map((b) => ({ at: c.mapPos(b.at, 1), text: b.text })),
         appendAt: c.mapPos(body.append_at, -1),
         indent: body.indent,
       };

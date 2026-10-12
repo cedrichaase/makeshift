@@ -80,7 +80,8 @@ export interface RefResult {
   /** Global face ids, for a face expansion (Same feature). Absent from older backends. */
   faces?: number[];
   stability: "generator" | "selector" | "pick";
-  binding: BindingInsert | null;
+  /** Lazy bindings to insert first, in source order (spec §13). */
+  bindings: BindingInsert[];
   message: string | null;
 }
 
@@ -99,7 +100,7 @@ export async function selectReference(
   expand: Expansion | null = null,
   face: number | null = null,
 ): Promise<RefResult> {
-  if (!inTauri) return { ok: false, reference: "", edges, stability: "pick", binding: null, message: "not running inside Tauri" };
+  if (!inTauri) return { ok: false, reference: "", edges, stability: "pick", bindings: [], message: "not running inside Tauri" };
   return invoke<RefResult>("select_reference", { source, body, edges, expand, face });
 }
 
@@ -110,7 +111,7 @@ export async function selectReference(
  * `edge(a, b)`). Verified by re-evaluation on the Rust side.
  */
 export async function selectFaces(source: string, body: string, faces: number[], expand: "feature" | "shared"): Promise<RefResult> {
-  if (!inTauri) return { ok: false, reference: "", edges: [], stability: "pick", binding: null, message: "not running inside Tauri" };
+  if (!inTauri) return { ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: "not running inside Tauri" };
   return invoke<RefResult>("select_faces", { source, body, faces, expand });
 }
 

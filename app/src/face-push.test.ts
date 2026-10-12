@@ -23,7 +23,7 @@ const plan = (src: string, f: FaceInfo, v: number, since = ChangeSet.empty(src.l
 describe("face drags (spec §13)", () => {
   it("appends a push for a face no literal drives, with its lazy binding", () => {
     const at = SRC.indexOf("chamfer");
-    const f = face({ push: { reference: "chamfer1.faces", binding: { at, text: "chamfer1 = " } } });
+    const f = face({ push: { reference: "chamfer1.faces", bindings: [{ at, text: "chamfer1 = " }] } });
     expect(dragEdit(f)).toBe(PUSH_EDIT);
     const p = plan(SRC, f, 1.5);
     expect(Array.isArray(p) && applyChanges(SRC, p)).toBe(

@@ -318,7 +318,7 @@ fn suggest_refs_adds_lazy_bindings() {
     let s = suggest_refs(&mut k, src, &opts()).unwrap();
     let r = s[0].replacement.as_ref().unwrap();
     assert_eq!(r.reference, "extrude1.end");
-    assert_eq!(r.binding.as_ref().unwrap().text, "extrude1 = ");
+    assert_eq!(r.bindings[0].text, "extrude1 = ");
     let out = apply(src, &s);
     assert!(
         out.contains("  extrude1 = extrude base by: 10\n  t = extrude1.end\n"),

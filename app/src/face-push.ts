@@ -19,18 +19,18 @@ export function dragEdit(face: FaceInfo): FaceEdit | null {
 
 const STALE = "the source changed under this face; try again after it re-renders";
 
-/** Append `push <reference> by: <v>` as the body's last statement, plus a lazy binding. */
+/** Append `push <reference> by: <v>` as the body's last statement, plus its lazy bindings. */
 export function planPushAppend(
   doc: string,
   at: number,
   indent: string,
   reference: string,
   valueMm: number,
-  binding: { at: number; text: string } | null = null,
+  bindings: { at: number; text: string }[] = [],
 ): TextChange[] {
   const lead = at > 0 && doc[at - 1] !== "\n" ? "\n" : "";
   const out: TextChange[] = [{ from: at, to: at, insert: `${lead}${indent}push ${reference} by: ${formatLiteral(valueMm, 1)}\n` }];
-  if (binding) out.push({ from: binding.at, to: binding.at, insert: binding.text });
+  for (const b of bindings) out.push({ from: b.at, to: b.at, insert: b.text });
   return out;
 }
 
@@ -66,13 +66,12 @@ export function planFaceDrag(
   }
   if (!face.push || !body) return null;
   if (valueMm === 0) return null;
-  const b = face.push.binding;
   return planPushAppend(
     state.doc.toString(),
     sinceRender.mapPos(body.append_at, -1),
     body.indent,
     face.push.reference,
     valueMm,
-    b ? { at: sinceRender.mapPos(b.at, 1), text: b.text } : null,
+    face.push.bindings.map((b) => ({ at: sinceRender.mapPos(b.at, 1), text: b.text })),
   );
 }

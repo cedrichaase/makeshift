@@ -190,7 +190,9 @@ Given a set of edges or faces, the reference writer tries, in order:
 
 The candidate is *verified* by resolving it and comparing with the
 selection before it is written. If a binding is needed to name a feature,
-the GUI adds one lazily (spec §13: `cut1 = cut …`).
+the GUI adds one lazily (spec §13: `cut1 = cut …`), and likewise for an
+unnamed sketch entity whose side the reference names (`rect1 = rect …`;
+added 2026-10-12).
 
 **"Copy reference"** in the context menu puts the chosen reference on the
 clipboard. On desktop that's how you go from a click to code you're

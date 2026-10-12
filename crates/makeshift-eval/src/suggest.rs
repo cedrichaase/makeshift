@@ -23,8 +23,8 @@ use crate::{Failure, Options, Probe, ProbeValue};
 pub struct Replacement {
     pub reference: String,
     pub stability: Stability,
-    /// A lazy binding to insert first (spec §13), e.g. `cut1 = `.
-    pub binding: Option<BindingInsert>,
+    /// Lazy bindings to insert first (spec §13), e.g. `cut1 = `.
+    pub bindings: Vec<BindingInsert>,
 }
 
 /// One pick in the source and what could replace it.
@@ -105,7 +105,7 @@ fn suggest_one(
             Replacement {
                 reference: w.reference,
                 stability: w.stability,
-                binding: w.binding,
+                bindings: w.bindings,
             }
         }
         ProbeValue::Faces(faces) => {
@@ -113,7 +113,7 @@ fn suggest_one(
             Replacement {
                 reference: w.reference,
                 stability: w.stability,
-                binding: w.binding,
+                bindings: w.bindings,
             }
         }
         ProbeValue::Other(t) => return Err(format!("the pick is {t}, not faces or edges")),
@@ -152,11 +152,14 @@ pub fn apply(src: &str, suggestions: &[RefSuggestion]) -> String {
     let mut inserts: Vec<&BindingInsert> = Vec::new();
     for s in suggestions {
         let Ok(r) = &s.replacement else { continue };
-        if let Some(b) = &r.binding {
-            let clash = inserts.iter().any(|i| (i.at == b.at) != (i.text == b.text));
-            if clash {
-                continue;
-            }
+        let clash = r
+            .bindings
+            .iter()
+            .any(|b| inserts.iter().any(|i| (i.at == b.at) != (i.text == b.text)));
+        if clash {
+            continue;
+        }
+        for b in &r.bindings {
             if !inserts.contains(&b) {
                 inserts.push(b);
             }

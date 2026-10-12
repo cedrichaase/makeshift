@@ -31,9 +31,9 @@ export function freshName(doc: string, prefix: string): string {
 export type SketchTarget =
   | {
       kind: "face";
-      /** The `sketch on:` reference and its lazy binding. */
+      /** The `sketch on:` reference and its lazy bindings. */
       reference: string;
-      binding: { at: number; text: string } | null;
+      bindings: { at: number; text: string }[];
       /** The face's body: where the block is appended (spec §13). */
       appendAt: number;
       indent: string;
@@ -58,7 +58,7 @@ export function planNewSketch(doc: string, target: SketchTarget, name: string, s
   const lead = at > 0 && doc[at - 1] !== "\n" ? "\n" : "";
   const block = `${lead}${target.indent}sketch ${name} on: ${target.reference}\n${target.indent}  ${entityText(shape)}\n`;
   const out: TextChange[] = [{ from: at, to: at, insert: block }];
-  if (target.binding) out.push({ from: target.binding.at, to: target.binding.at, insert: target.binding.text });
+  for (const b of target.bindings) out.push({ from: b.at, to: b.at, insert: b.text });
   return out;
 }
 

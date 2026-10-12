@@ -22,7 +22,9 @@
 //! A feature that is not bound can't be named in source. Its faces are
 //! still usable through a **lazy binding** (spec §13): the result then
 //! carries the text to insert before the feature's statement (`cut1 = `),
-//! and verification runs with that binding in scope.
+//! and verification runs with that binding in scope. An unnamed sketch
+//! entity gets one the same way (`rect1 = `), so the side it sweeps can be
+//! named (`l.side(rect1.left)`) instead of picked.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -60,9 +62,9 @@ impl Stability {
     }
 }
 
-/// A binding to insert so that an unbound feature can be referenced
-/// (spec §13 lazy naming): insert `text` at byte offset `at` (the start of
-/// the feature's statement).
+/// A binding to insert so that an unbound feature or sketch entity can be
+/// referenced (spec §13 lazy naming): insert `text` at byte offset `at`
+/// (the start of its statement).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BindingInsert {
     pub at: TextSize,
@@ -76,7 +78,8 @@ pub struct Written {
     /// What it resolves to: final edge indices of the body, sorted.
     pub edges: Vec<EdgeIdx>,
     pub stability: Stability,
-    pub binding: Option<BindingInsert>,
+    /// Lazy bindings to insert first, in source order.
+    pub bindings: Vec<BindingInsert>,
 }
 
 /// A selection expansion (design doc §3.3).
@@ -96,9 +99,25 @@ pub enum Expansion {
 pub struct Candidate {
     pub text: String,
     pub stability: Stability,
-    /// The timeline step that needs a lazy binding, if any.
-    pub lazy: Option<usize>,
+    /// The lazy bindings it needs, sorted (see [`Writer::bindings`]).
+    pub lazy: Vec<Lazy>,
     pub edges: Vec<EdgeIdx>,
+}
+
+/// Something a reference names that the source does not bind yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Lazy {
+    /// A timeline step: `cut1 = cut …`.
+    Feature(usize),
+    /// A sketch entity, by id: `rect1 = rect …`.
+    Entity(u32),
+}
+
+/// A lazy name for an unnamed sketch entity.
+#[derive(Clone, Debug)]
+struct EntName {
+    name: String,
+    at: TextSize,
 }
 
 /// How a feature (timeline step) can be named at the end of its body.
@@ -120,6 +139,8 @@ struct Gen {
     step: usize,
     key: String,
     text: String,
+    /// The unnamed sketch entity the text names lazily.
+    ent: Option<u32>,
 }
 
 /// What the writer knows about one body's final shape.
@@ -135,6 +156,8 @@ pub struct Writer<'o> {
     /// (step, key) → the faces it resolves to.
     gen_faces: BTreeMap<(usize, String), Vec<FaceIdx>>,
     feats: Vec<FeatName>,
+    /// Lazy names of the unnamed sketch entities the body's faces need.
+    ents: BTreeMap<u32, EntName>,
     /// Edge polylines for picks (only when asked for).
     polylines: Option<Vec<Vec<Vec3>>>,
 }
@@ -184,8 +207,12 @@ impl<'o> Writer<'o> {
             }
             face_edges.push(fe);
         }
-        let feats = feature_names(src, outcome, body);
+        let mut taken = identifiers(src);
+        let feats = feature_names(src, outcome, body, &mut taken);
         let origins = b.timeline.face_origins(k).map_err(kerr)?;
+        let ents = entity_names(src, outcome, body, &origins, &mut taken);
+        let mut names = outcome.entity_names.clone();
+        names.extend(ents.iter().map(|(id, e)| (*id, e.name.clone())));
         let mut gen_faces: BTreeMap<(usize, String), Vec<FaceIdx>> = BTreeMap::new();
         let mut face_gens = Vec::with_capacity(origins.len());
         for (f, os) in origins.iter().enumerate() {
@@ -210,35 +237,54 @@ impl<'o> Writer<'o> {
             v
         };
         let mut all_sides: BTreeMap<(usize, String), Vec<FaceIdx>> = BTreeMap::new();
-        for os in &origins {
+        for (f, os) in origins.iter().enumerate() {
             let mut gens = Vec::new();
+            let mut lazy_ents = Vec::new();
             let mut fallback = Vec::new();
             for Origin { step, key } in os {
-                match make_gen(&feats, &outcome.entity_names, *step, key) {
-                    Some(g) => gens.push(g),
-                    // a side swept from an unnamed entity (`circle at: …`
-                    // with no binding): only `F.sides` can name it
-                    None if b.meta[*step].sides.contains(key) => {
-                        if let Some(n) = feat_name(&feats, *step) {
-                            let key = SIDES_KEY.to_string();
-                            all_sides
-                                .entry((*step, key.clone()))
-                                .or_insert_with(|| sides_of(*step));
-                            fallback.push(Gen {
-                                rank: 1,
-                                step: *step,
-                                key,
-                                text: format!("{n}.sides"),
-                            });
-                        }
+                let named = match make_gen(&feats, &names, &ents, *step, key) {
+                    Some(g) if g.ent.is_some() => {
+                        lazy_ents.push(g);
+                        false
                     }
-                    None => {}
+                    Some(g) => {
+                        gens.push(g);
+                        true
+                    }
+                    None => false,
+                };
+                // a side swept from an unnamed entity (`circle at: …`
+                // with no binding): `F.sides` names it with all the others
+                if !named
+                    && b.meta[*step].sides.contains(key)
+                    && let Some(n) = feat_name(&feats, *step)
+                {
+                    let key = SIDES_KEY.to_string();
+                    let sides = all_sides
+                        .entry((*step, key.clone()))
+                        .or_insert_with(|| sides_of(*step));
+                    let g = Gen {
+                        rank: 1,
+                        step: *step,
+                        key,
+                        text: format!("{n}.sides"),
+                        ent: None,
+                    };
+                    // the only side: as good as a name, and needs no binding
+                    if sides[..] == [f as FaceIdx] {
+                        gens.push(g);
+                    } else {
+                        fallback.push(g);
+                    }
                 }
             }
-            // bound names before lazy ones, then caps first, then by step
+            // bound names before lazy ones, then caps first, then by step;
+            // a lazily named entity before `F.sides`, which names more
             let lazy = |g: &Gen| matches!(feats[g.step], FeatName::Lazy { .. });
             gens.sort_by_key(|g| (lazy(g), g.clone()));
+            lazy_ents.sort_by_key(|g| (lazy(g), g.clone()));
             fallback.sort_by_key(|g| (lazy(g), g.clone()));
+            gens.extend(lazy_ents);
             gens.extend(fallback);
             face_gens.push(gens);
         }
@@ -261,6 +307,7 @@ impl<'o> Writer<'o> {
             face_gens,
             gen_faces,
             feats,
+            ents,
             polylines,
         })
     }
@@ -337,19 +384,46 @@ impl<'o> Writer<'o> {
         }
     }
 
-    fn lazy_of(&self, step: usize) -> Option<usize> {
-        matches!(self.feats[step], FeatName::Lazy { .. }).then_some(step)
+    /// The lazy binding a step needs, if any.
+    fn step_lazy(&self, step: usize) -> Vec<Lazy> {
+        match self.feats[step] {
+            FeatName::Lazy { .. } => vec![Lazy::Feature(step)],
+            _ => Vec::new(),
+        }
     }
 
-    /// The binding a lazily named step needs.
-    pub fn binding(&self, step: usize) -> Option<BindingInsert> {
-        match &self.feats[step] {
-            FeatName::Lazy { name, at } => Some(BindingInsert {
-                at: *at,
-                text: format!("{name} = "),
-            }),
-            _ => None,
-        }
+    /// The lazy bindings a generator name needs: its feature's and its
+    /// entity's.
+    fn gen_lazy(&self, g: &Gen) -> Vec<Lazy> {
+        let mut out = self.step_lazy(g.step);
+        out.extend(g.ent.map(Lazy::Entity));
+        out
+    }
+
+    /// The bindings to insert for `lazy`, in source order.
+    pub fn bindings(&self, lazy: &[Lazy]) -> Vec<BindingInsert> {
+        let mut out: Vec<BindingInsert> = lazy
+            .iter()
+            .filter_map(|l| {
+                let (name, at) = match l {
+                    Lazy::Feature(step) => match &self.feats[*step] {
+                        FeatName::Lazy { name, at } => (name, *at),
+                        _ => return None,
+                    },
+                    Lazy::Entity(id) => {
+                        let e = self.ents.get(id)?;
+                        (&e.name, e.at)
+                    }
+                };
+                Some(BindingInsert {
+                    at,
+                    text: format!("{name} = "),
+                })
+            })
+            .collect();
+        out.sort_by_key(|b| b.at);
+        out.dedup();
+        out
     }
 
     /// The edges an expansion of `edge` selects.
@@ -433,7 +507,7 @@ impl<'o> Writer<'o> {
     /// Checked natively: the generator name resolves to faces that are all
     /// planar and coplanar with `f` (the evaluator's own test). `None` if
     /// only a pick would name it.
-    pub fn sketch_plane_reference(&self, f: FaceIdx) -> Option<(String, Option<BindingInsert>)> {
+    pub fn sketch_plane_reference(&self, f: FaceIdx) -> Option<(String, Vec<BindingInsert>)> {
         if !self.planar_checked(f) {
             return None;
         }
@@ -455,7 +529,7 @@ impl<'o> Writer<'o> {
                 let f0 = &self.faces[first as usize];
                 faces.contains(&f) && faces.iter().all(|&x| coplanar(f0, x))
             })
-            .map(|g| (g.text.clone(), self.binding(g.step)))
+            .map(|g| (g.text.clone(), self.bindings(&self.gen_lazy(g))))
     }
 
     /// The best generator name of a face.
@@ -469,7 +543,7 @@ impl<'o> Writer<'o> {
     pub fn single_edge_reference(&self, e: EdgeIdx) -> Option<String> {
         self.edge_between(&[e])
             .into_iter()
-            .find(|c| c.lazy.is_none())
+            .find(|c| c.lazy.is_empty())
             .map(|c| c.text)
     }
 
@@ -542,7 +616,7 @@ impl<'o> Writer<'o> {
         let mut ys: Vec<&Gen> = others.to_vec();
         ys.sort();
         ys.dedup();
-        let mut variants: Vec<(String, Vec<FaceIdx>, Vec<usize>)> = Vec::new();
+        let mut variants: Vec<(String, Vec<FaceIdx>, Vec<Lazy>)> = Vec::new();
         let steps: BTreeSet<usize> = ys.iter().map(|g| g.step).collect();
         if ys.len() > 1 && steps.len() == 1 {
             let step = ys[0].step;
@@ -554,7 +628,7 @@ impl<'o> Writer<'o> {
                     .iter()
                     .flat_map(|k| self.faces_of_key(step, k).iter().copied())
                     .collect();
-                variants.push((format!("{f}.sides"), faces, vec![step]));
+                variants.push((format!("{f}.sides"), faces, self.step_lazy(step)));
             }
         }
         let faces: Vec<FaceIdx> = ys.iter().flat_map(|g| self.faces_of(g).to_vec()).collect();
@@ -563,21 +637,14 @@ impl<'o> Writer<'o> {
             .map(|g| g.text.as_str())
             .collect::<Vec<_>>()
             .join(" + ");
-        variants.push((text, faces, ys.iter().map(|g| g.step).collect()));
+        let ylazy = ys.iter().flat_map(|g| self.gen_lazy(g)).collect();
+        variants.push((text, faces, ylazy));
         let mut out = Vec::new();
-        for (ytext, yfaces, ysteps) in variants {
-            let lazy: BTreeSet<usize> = ysteps
-                .into_iter()
-                .chain([x.step])
-                .filter_map(|s| self.lazy_of(s))
-                .collect();
-            if lazy.len() > 1 {
-                continue;
-            }
+        for (ytext, yfaces, ylazy) in variants {
             out.push(Candidate {
                 text: format!("edge({}, {ytext})", x.text),
                 stability: Stability::Generator,
-                lazy: lazy.into_iter().next(),
+                lazy: merge([ylazy, self.gen_lazy(x)]),
                 edges: self.shared(self.faces_of(x), &yfaces),
             });
         }
@@ -607,7 +674,7 @@ impl<'o> Writer<'o> {
                     loops.push(Candidate {
                         text: format!("{}.edges", g.text),
                         stability: Stability::Selector,
-                        lazy: self.lazy_of(g.step),
+                        lazy: self.gen_lazy(g),
                         edges,
                     });
                 }
@@ -644,14 +711,14 @@ impl<'o> Writer<'o> {
                 parallels.push(Candidate {
                     text: format!("{name}.edges.parallel({a})"),
                     stability: Stability::Selector,
-                    lazy: self.lazy_of(step),
+                    lazy: self.step_lazy(step),
                     edges,
                 });
             }
             parallels.push(Candidate {
                 text: format!("{name}.edges"),
                 stability: Stability::Selector,
-                lazy: self.lazy_of(step),
+                lazy: self.step_lazy(step),
                 edges: all,
             });
         }
@@ -662,7 +729,7 @@ impl<'o> Writer<'o> {
             parallels.push(Candidate {
                 text: format!("{}.edges.parallel({a})", self.body_name()),
                 stability: Stability::Selector,
-                lazy: None,
+                lazy: Vec::new(),
                 edges,
             });
         }
@@ -711,21 +778,15 @@ impl<'o> Writer<'o> {
                         options.push(Candidate {
                             text: format!("{}.edges", g.text),
                             stability: Stability::Selector,
-                            lazy: self.lazy_of(g.step),
+                            lazy: self.gen_lazy(g),
                             edges,
                         });
                     }
                 }
             }
-            let lazy_now: BTreeSet<usize> = terms.iter().filter_map(|t| t.lazy).collect();
             let best = options
                 .into_iter()
                 .filter(|c| c.edges.iter().all(|e| target.contains(e)))
-                .filter(|c| {
-                    let mut l = lazy_now.clone();
-                    l.extend(c.lazy);
-                    l.len() <= 1
-                })
                 .map(|c| {
                     let n = c.edges.iter().filter(|e| remaining.contains(e)).count();
                     (n, c)
@@ -734,6 +795,7 @@ impl<'o> Writer<'o> {
                 .max_by(|(na, a), (nb, b)| {
                     na.cmp(nb)
                         .then(b.stability.cmp(&a.stability))
+                        .then(b.lazy.len().cmp(&a.lazy.len()))
                         .then(b.text.len().cmp(&a.text.len()))
                         .then(b.text.cmp(&a.text))
                 });
@@ -760,7 +822,7 @@ impl<'o> Writer<'o> {
                 .collect::<Vec<_>>()
                 .join(" + "),
             stability,
-            lazy: terms.iter().find_map(|t| t.lazy),
+            lazy: merge(terms.iter().map(|t| t.lazy.clone())),
             edges: set.to_vec(),
         }]
     }
@@ -807,7 +869,7 @@ impl<'o> Writer<'o> {
         vec![Candidate {
             text: terms.join(" + "),
             stability: Stability::Pick,
-            lazy: None,
+            lazy: Vec::new(),
             edges: set.to_vec(),
         }]
     }
@@ -860,6 +922,7 @@ fn fmt2(x: f64) -> String {
 fn make_gen(
     feats: &[FeatName],
     entities: &HashMap<u32, String>,
+    lazy: &BTreeMap<u32, EntName>,
     step: usize,
     key: &str,
 ) -> Option<Gen> {
@@ -883,13 +946,120 @@ fn make_gen(
         step,
         key: key.to_string(),
         text,
+        ent: entity_of(key).filter(|id| lazy.contains_key(id)),
     })
+}
+
+/// The sketch entity a sweep key comes from (`{entity id}.{part}`,
+/// sketch.rs).
+fn entity_of(key: &str) -> Option<u32> {
+    key.split_once('.')?.0.parse().ok()
+}
+
+/// The union of lazy binding lists, sorted.
+fn merge(lists: impl IntoIterator<Item = Vec<Lazy>>) -> Vec<Lazy> {
+    let mut out: Vec<Lazy> = lists.into_iter().flatten().collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Lazy names for the unnamed sketch entities whose sweeps name faces of
+/// the body (`origins`), named after their kind (`rect1`, `circle2`) and
+/// avoiding `taken`. Only an entity made by a bare entity command directly
+/// in a sketch block that is at top level or directly in the body's block,
+/// and that made one entity once (no broadcast `at:`, no loop), can be
+/// named: its name is then visible at the end of the body (§6.1).
+fn entity_names(
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    origins: &[Vec<Origin>],
+    taken: &mut BTreeSet<String>,
+) -> BTreeMap<u32, EntName> {
+    let wanted: BTreeSet<u32> = origins
+        .iter()
+        .flatten()
+        .filter_map(|o| entity_of(&o.key))
+        .filter(|id| !outcome.entity_names.contains_key(id))
+        .collect();
+    if wanted.is_empty() {
+        return BTreeMap::new();
+    }
+    let name = &outcome.bodies[body].name;
+    let parse = makeshift_syntax::parse(src);
+    let mut sketches = Vec::new();
+    for s in parse.tree().stmts() {
+        match s {
+            Stmt::Sketch(sk) => sketches.push(sk),
+            Stmt::Body(bs) if bs.name().is_some_and(|n| n.text() == name) => {
+                if let Some(block) = bs.block() {
+                    sketches.extend(block.stmts().filter_map(|st| match st {
+                        Stmt::Sketch(sk) => Some(sk),
+                        _ => None,
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    // command range → its kind
+    let mut bare: HashMap<TextRange, String> = HashMap::new();
+    for sk in sketches {
+        let Some(block) = sk.block() else { continue };
+        for st in block.stmts() {
+            if let Stmt::Command(c) = st
+                && let Some(head) = c.head()
+            {
+                bare.insert(trim(c.syntax()), head.text().to_string());
+            }
+        }
+    }
+    let mut made: HashMap<TextRange, usize> = HashMap::new();
+    for r in outcome.entity_stmts.values() {
+        *made.entry(*r).or_default() += 1;
+    }
+    let mut counters: HashMap<String, u32> = HashMap::new();
+    let mut out = BTreeMap::new();
+    for id in wanted {
+        let Some(range) = outcome.entity_stmts.get(&id) else {
+            continue;
+        };
+        let Some(kind) = bare.get(range) else {
+            continue;
+        };
+        if made.get(range).copied() != Some(1) {
+            continue;
+        }
+        let c = counters.entry(kind.clone()).or_insert(0);
+        let name = loop {
+            *c += 1;
+            let n = format!("{kind}{c}");
+            if !taken.contains(&n) {
+                break n;
+            }
+        };
+        taken.insert(name.clone());
+        out.insert(
+            id,
+            EntName {
+                name,
+                at: range.start(),
+            },
+        );
+    }
+    out
 }
 
 /// How each step of the body can be named at the body's end: bound by a
 /// statement directly in the body block, lazily bindable (a bare command
 /// directly in the block, run once), or not at all.
-fn feature_names(src: &str, outcome: &Outcome, body: usize) -> Vec<FeatName> {
+fn feature_names(
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    taken: &mut BTreeSet<String>,
+) -> Vec<FeatName> {
     let b = &outcome.bodies[body];
     let parse = makeshift_syntax::parse(src);
     // (statement range, command range, binding name)
@@ -916,7 +1086,6 @@ fn feature_names(src: &str, outcome: &Outcome, body: usize) -> Vec<FeatName> {
     for m in outcome.bodies.iter().flat_map(|b| &b.meta) {
         *uses.entry(m.range).or_default() += 1;
     }
-    let mut taken = identifiers(src);
     let mut counters: HashMap<&str, u32> = HashMap::new();
     b.meta
         .iter()
@@ -978,36 +1147,14 @@ pub fn write_reference(
     if cands.is_empty() {
         return Err("no reference resolves to exactly these edges".into());
     }
-    let mut bindings: Vec<(usize, String)> = cands
-        .iter()
-        .filter_map(|c| c.lazy)
-        .filter_map(|s| w.feat_text(s).map(|n| (s, n.to_string())))
-        .collect();
-    bindings.sort();
-    bindings.dedup();
-    let probe = Probe {
-        body: w.body_name().to_string(),
-        bindings,
-        exprs: cands.iter().map(|c| c.text.clone()).collect(),
-    };
-    let (_, results) = crate::evaluate_probe(
-        k,
-        src,
-        &Options {
-            overrides: Vec::new(),
-        },
-        probe,
-    )
-    .map_err(|f| format!("the source no longer evaluates: {f}"))?;
-    for (c, r) in cands.iter().zip(&results) {
-        if r.as_ref() == Ok(&ProbeValue::Edges(set.clone())) {
-            return Ok(Written {
-                reference: c.text.clone(),
-                edges: set,
-                stability: c.stability,
-                binding: c.lazy.and_then(|s| w.binding(s)),
-            });
-        }
+    let want = ProbeValue::Edges(set.clone());
+    if let Some(c) = verify(k, src, &w, &cands, &want)? {
+        return Ok(Written {
+            reference: c.text.clone(),
+            edges: set,
+            stability: c.stability,
+            bindings: w.bindings(&c.lazy),
+        });
     }
     Err("no candidate reference resolved to exactly these edges".into())
 }
@@ -1019,7 +1166,8 @@ pub struct WrittenFaces {
     /// What it resolves to: final face indices of the body, sorted.
     pub faces: Vec<FaceIdx>,
     pub stability: Stability,
-    pub binding: Option<BindingInsert>,
+    /// Lazy bindings to insert first, in source order.
+    pub bindings: Vec<BindingInsert>,
 }
 
 impl Writer<'_> {
@@ -1046,7 +1194,7 @@ impl Writer<'_> {
                 out.push(Candidate {
                     text: g.text.clone(),
                     stability: Stability::Generator,
-                    lazy: self.lazy_of(g.step),
+                    lazy: self.gen_lazy(g),
                     edges: Vec::new(),
                 });
             }
@@ -1061,7 +1209,7 @@ impl Writer<'_> {
                 out.push(Candidate {
                     text: format!("{name}.sides"),
                     stability: Stability::Generator,
-                    lazy: self.lazy_of(step),
+                    lazy: self.step_lazy(step),
                     edges: Vec::new(),
                 });
             }
@@ -1069,7 +1217,7 @@ impl Writer<'_> {
                 out.push(Candidate {
                     text: format!("{name}.faces"),
                     stability: Stability::Generator,
-                    lazy: self.lazy_of(step),
+                    lazy: self.step_lazy(step),
                     edges: Vec::new(),
                 });
             }
@@ -1106,7 +1254,7 @@ impl Writer<'_> {
                 out.push(Candidate {
                     text: format!("{}.faces.where(normal: {d}).max({d})", self.body_name()),
                     stability: Stability::Selector,
-                    lazy: None,
+                    lazy: Vec::new(),
                     edges: Vec::new(),
                 });
             }
@@ -1221,13 +1369,45 @@ pub fn write_face_reference(
     if cands.is_empty() {
         return Err("no generator name or selector names exactly this face".into());
     }
-    let mut bindings: Vec<(usize, String)> = cands
+    let want = ProbeValue::Faces(set.clone());
+    if let Some(c) = verify(k, src, &w, &cands, &want)? {
+        return Ok(WrittenFaces {
+            reference: c.text.clone(),
+            faces: set,
+            stability: c.stability,
+            bindings: w.bindings(&c.lazy),
+        });
+    }
+    Err("no candidate reference resolved to exactly this face".into())
+}
+
+/// The first of `cands` that resolves to `want` at the end of the writer's
+/// body, by evaluating them all at once. Lazy feature bindings are probe
+/// bindings; lazy entity bindings are inserted into a copy of the source
+/// (a name changes no geometry, and every step keeps its index).
+fn verify<'c>(
+    k: &mut dyn Kernel,
+    src: &str,
+    w: &Writer,
+    cands: &'c [Candidate],
+    want: &ProbeValue,
+) -> Result<Option<&'c Candidate>, String> {
+    let all: Vec<Lazy> = merge(cands.iter().map(|c| c.lazy.clone()));
+    let bindings: Vec<(usize, String)> = all
         .iter()
-        .filter_map(|c| c.lazy)
-        .filter_map(|s| w.feat_text(s).map(|n| (s, n.to_string())))
+        .filter_map(|l| match l {
+            Lazy::Feature(s) => w.feat_text(*s).map(|n| (*s, n.to_string())),
+            Lazy::Entity(_) => None,
+        })
         .collect();
-    bindings.sort();
-    bindings.dedup();
+    let ents: Vec<Lazy> = all
+        .into_iter()
+        .filter(|l| matches!(l, Lazy::Entity(_)))
+        .collect();
+    let mut probed = src.to_string();
+    for b in w.bindings(&ents).iter().rev() {
+        probed.insert_str(b.at.into(), &b.text);
+    }
     let probe = Probe {
         body: w.body_name().to_string(),
         bindings,
@@ -1235,22 +1415,16 @@ pub fn write_face_reference(
     };
     let (_, results) = crate::evaluate_probe(
         k,
-        src,
+        &probed,
         &Options {
             overrides: Vec::new(),
         },
         probe,
     )
     .map_err(|f| format!("the source no longer evaluates: {f}"))?;
-    for (c, r) in cands.iter().zip(&results) {
-        if r.as_ref() == Ok(&ProbeValue::Faces(set.clone())) {
-            return Ok(WrittenFaces {
-                reference: c.text.clone(),
-                faces: set,
-                stability: c.stability,
-                binding: c.lazy.and_then(|s| w.binding(s)),
-            });
-        }
-    }
-    Err("no candidate reference resolved to exactly this face".into())
+    Ok(cands
+        .iter()
+        .zip(&results)
+        .find(|(_, r)| r.as_ref() == Ok(want))
+        .map(|(c, _)| c))
 }

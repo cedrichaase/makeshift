@@ -85,7 +85,7 @@ describe("fillet / chamfer text", () => {
   });
   it("appends at the end of the body, with a lazy binding", () => {
     const d = "body t\n  extrude s by: 5\n";
-    const plan = planAppend(d, d.length, "  ", "fillet", "edge(e1.end, e1.side(r.left))", 2, { at: 9, text: "e1 = " });
+    const plan = planAppend(d, d.length, "  ", "fillet", "edge(e1.end, e1.side(r.left))", 2, [{ at: 9, text: "e1 = " }]);
     expect(applyChanges(d, plan)).toBe("body t\n  e1 = extrude s by: 5\n  fillet edge(e1.end, e1.side(r.left)) r: 2\n");
     // no trailing newline
     const nt = "body t\n  x = box";

@@ -25,7 +25,7 @@ describe("sketch text", () => {
     const d = "body b\n  box size: (40, 30, 10)\n";
     const plan = planNewSketch(
       d,
-      { kind: "face", reference: "box1.top", binding: { at: 9, text: "box1 = " }, appendAt: d.length, indent: "  " },
+      { kind: "face", reference: "box1.top", bindings: [{ at: 9, text: "box1 = " }], appendAt: d.length, indent: "  " },
       "sketch1",
       { kind: "circle", center: [0, 0], d: 6 },
     );

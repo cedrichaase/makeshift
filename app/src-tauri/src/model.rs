@@ -169,7 +169,7 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Optio
                 row.plane = Some(plane_frame(&Frame::on_face(info.normal, info.centroid)));
                 row.sketch_on = writer
                     .sketch_plane_reference(f as FaceIdx)
-                    .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+                    .map(|(reference, b)| FaceRef { reference, bindings: bindings(&pos, b) });
             }
             // §13 "drag any other face": `push <ref> by: <d>`
             if row.edit.is_none() && src.is_some_and(|s| s.pushable) {
@@ -177,7 +177,7 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Optio
                     row.note = Some("a curved face can't be pushed (`push` takes planar faces)".into());
                 } else {
                     row.push = push_reference(&writer, f as FaceIdx)
-                        .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+                        .map(|(reference, b)| FaceRef { reference, bindings: bindings(&pos, b) });
                     if row.push.is_none() {
                         row.note = Some("no stable reference names this face, so it can't be pushed".into());
                     }
@@ -517,9 +517,9 @@ fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f6
 /// body writes (spec §8, §13): a name for exactly this face, else one for a
 /// coplanar set containing it (a face split in two pushes as one). Checked
 /// natively; the drag's candidate render checks the rest.
-fn push_reference(w: &Writer, f: FaceIdx) -> Option<(String, Option<refwriter::BindingInsert>)> {
+fn push_reference(w: &Writer, f: FaceIdx) -> Option<(String, Vec<refwriter::BindingInsert>)> {
     match w.face_candidates(&[f]).into_iter().next() {
-        Some(c) => Some((c.text, c.lazy.and_then(|s| w.binding(s)))),
+        Some(c) => Some((c.text, w.bindings(&c.lazy))),
         None => w.sketch_plane_reference(f),
     }
 }
@@ -528,8 +528,8 @@ fn plane_frame(f: &Frame) -> PlaneFrame {
     PlaneFrame { origin: f.origin, u: f.u, v: f.v, n: f.n }
 }
 
-fn binding(pos: &Utf16, b: refwriter::BindingInsert) -> BindingInsert {
-    BindingInsert { at: pos.at(b.at.into()), text: b.text }
+fn bindings(pos: &Utf16, bs: Vec<refwriter::BindingInsert>) -> Vec<BindingInsert> {
+    bs.into_iter().map(|b| BindingInsert { at: pos.at(b.at.into()), text: b.text }).collect()
 }
 
 /// How often each name is used as a bare name in the source (for the
@@ -632,7 +632,7 @@ fn try_select_reference(
         edges: w.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
         faces: Vec::new(),
         stability: w.stability.as_str().into(),
-        binding: w.binding.map(|b| binding(&pos, b)),
+        bindings: bindings(&pos, w.bindings),
         message: None,
     })
 }
@@ -682,7 +682,7 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
                 edges: Vec::new(),
                 faces: r.faces.iter().map(|&f| base + f).collect(),
                 stability: r.stability.as_str().into(),
-                binding: r.binding.map(|b| binding(&pos, b)),
+                bindings: bindings(&pos, r.bindings),
                 message: None,
             })
         }
@@ -696,7 +696,7 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
                 edges: r.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
                 faces: Vec::new(),
                 stability: r.stability.as_str().into(),
-                binding: r.binding.map(|b| binding(&pos, b)),
+                bindings: bindings(&pos, r.bindings),
                 message: None,
             })
         }
@@ -911,7 +911,7 @@ mod tests {
         assert!(ch.edit.is_none());
         let p = ch.push.as_ref().expect("a planar chamfer face is pushable");
         assert_eq!(p.reference, "chamfer1.faces");
-        assert_eq!(p.binding.as_ref().map(|b| b.text.as_str()), Some("chamfer1 = "));
+        assert_eq!(p.bindings.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["chamfer1 = "]);
         // box faces keep their literal and have no push
         assert!(face(&meta, "b.top").push.is_none());
         // a pushed face then edits its push, which may cross zero
@@ -1247,7 +1247,7 @@ mod tests {
         let p = top.plane.unwrap();
         assert!(close3(p.n, [0.0, 0.0, 1.0]) && close3(p.v, [0.0, 1.0, 0.0]) && close3(p.u, [1.0, 0.0, 0.0]));
         assert!(close3(p.origin, [0.0, 0.0, 20.0]), "{:?}", p.origin);
-        assert_eq!(top.sketch_on, Some(FaceRef { reference: "b.top".into(), binding: None }));
+        assert_eq!(top.sketch_on, Some(FaceRef { reference: "b.top".into(), bindings: vec![] }));
         // the front face, seen from the front (spec §6.2)
         let front = face(&meta, "b.front");
         let p = front.plane.unwrap();
@@ -1269,7 +1269,7 @@ mod tests {
         let cap = meta.faces.iter().find(|f| f.name.ends_with(".end")).unwrap();
         let r = cap.sketch_on.as_ref().unwrap();
         assert_eq!(r.reference, "extrude1.end");
-        let b = r.binding.as_ref().unwrap();
+        let [b] = &r.bindings[..] else { panic!("{:?}", r.bindings) };
         assert_eq!(b.text, "extrude1 = ");
         let u: Vec<u16> = src.encode_utf16().collect();
         assert_eq!(String::from_utf16(&u[b.at as usize..]).unwrap(), "extrude p by: 5\n");
@@ -1436,7 +1436,7 @@ mod tests {
         let r = select(BOX, &[e], None, None);
         assert_eq!((r.reference.as_str(), r.stability.as_str()), ("edge(b.top, b.front)", "generator"));
         assert_eq!(r.edges, [e]);
-        assert_eq!(r.binding, None);
+        assert_eq!(r.bindings, []);
         // Loop from the top face: the top's four edges
         let top = meta.faces.iter().find(|f| f.name == "b.top").unwrap().id;
         let r = select(BOX, &[e], Some("loop"), Some(top));
@@ -1468,9 +1468,37 @@ mod tests {
         assert_eq!(entry.reference, None);
         let r = select(src, &[entry.id], None, None);
         assert_eq!(r.reference, "edge(b.top, cut1.side(c))");
-        let b = r.binding.unwrap();
+        let [b] = &r.bindings[..] else { panic!("{:?}", r.bindings) };
         assert_eq!(b.text, "cut1 = ");
         let u: Vec<u16> = src.encode_utf16().collect();
         assert_eq!(String::from_utf16(&u[b.at as usize..]).unwrap(), "cut s depth: 5\n");
+    }
+
+    #[test]
+    fn select_reference_names_an_unnamed_entity() {
+        let src = "# ä😀\nbody t\n  sketch s on: xy\n    rect at: (0, 0) size: (40, 30)\n  extrude s by: 12\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        // the top edge at x = -20
+        let e = meta
+            .edges
+            .iter()
+            .find(|e| {
+                let names: Vec<&str> = e.faces.iter().map(|&f| meta.faces[f as usize].name.as_str()).collect();
+                names.iter().any(|n| n.ends_with(".end")) && names.iter().any(|n| n.contains(".left"))
+            })
+            .unwrap_or_else(|| panic!("{:?}", meta.faces.iter().map(|f| &f.name).collect::<Vec<_>>()));
+        let r = select(src, &[e.id], None, None);
+        assert_eq!(r.reference, "edge(extrude1.end, extrude1.side(rect1.left))", "{:?}", r.message);
+        assert_eq!(r.stability, "generator");
+        let u: Vec<u16> = src.encode_utf16().collect();
+        let at: Vec<(String, &str)> = r
+            .bindings
+            .iter()
+            .map(|b| (String::from_utf16(&u[b.at as usize..]).unwrap(), b.text.as_str()))
+            .collect();
+        assert_eq!(at.len(), 2);
+        assert!(at[0].0.starts_with("rect at:") && at[0].1 == "rect1 = ", "{at:?}");
+        assert!(at[1].0.starts_with("extrude s") && at[1].1 == "extrude1 = ", "{at:?}");
     }
 }

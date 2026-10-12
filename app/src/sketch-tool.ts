@@ -95,7 +95,7 @@ export interface SketchToolDeps {
   container: HTMLElement;
   doc(): string;
   rendered(): Rendered | null;
-  apply(changes: TextChange[]): void;
+  apply(changes: TextChange[]): void | Promise<void>;
   preview(source: string): Promise<PreviewResult>;
   restore(): void;
   status(text: string, error?: boolean): void;
@@ -574,7 +574,7 @@ export class SketchTool implements PointerTool {
       ch.lastLine = seg.name;
       this.active = plan.active;
       this.pickAt = null;
-      this.d.apply(plan.changes);
+      await this.d.apply(plan.changes);
     });
   }
 

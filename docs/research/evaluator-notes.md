@@ -189,7 +189,49 @@ At 4 × 3: 20.9 s → 8.6 s. 06_knob: 0.76 s.
   `subtract cells` is about 0.4 s at 2 × 2. Going further needs fewer,
   larger booleans, or reusing results across evaluations (e.g. memoised
   kernel ops in the app, so editing `baseplate` doesn't rebuild `cells`).
-  The brief for that follow-up is `eval-performance-handoff.md`.
+  The brief for that follow-up is `eval-performance-handoff.md`; the reuse
+  part is done (below).
+
+### Performance: reuse across renders (added 2026-10-12)
+
+The app evaluates on one `MemoKernel<OcctKernel>` for its whole lifetime
+(ADR 0002, `crates/makeshift-kernel/src/memo.rs`). Kernel ops are cached
+by op, argument bits, input entries, check setting and occurrence count;
+`is_valid`, `mesh_with` and `edge_polylines` are cached per shape. A
+completed render evicts what it didn't use. Release build, example 13,
+evaluation + viewport mesh (`cargo test --release -p makeshift-eval --test
+memo -- --ignored --nocapture`):
+
+| | 2 × 2 | 4 × 3 | ops (4 × 3) |
+|---|---|---|---|
+| fresh | 2122 ms | 8865 ms | 230 misses |
+| unchanged | 1 ms | 5 ms | 230 hits |
+| `baseplate` fillet r: 4 → 3 | 353 ms | 910 ms | 2 misses |
+| `magnet_d` 6.5 → 6.4 (every cell) | 2042 ms | 8938 ms | 216 misses |
+
+In the debug desktop app (`MAKESHIFT_TRACE=1
+MAKESHIFT_BENCH=selftest-cancel npm run tauri dev`, 4 × 3), typing 1.4 s
+into the first render cancelled it after 68 ops. The next render reused
+those 68, a last-body edit took 1.3 s in the backend, and an unchanged
+re-render 0.27 s, most of it building the face tables, not the kernel.
+
+- **Pristine shapes.** BRepMesh writes triangulations onto shared
+  TShapes. If cached shapes kept them, a shape built from meshed inputs
+  could mesh differently. The app's kernel uses
+  `OcctKernel::set_keep_meshes(false)`, which cleans a shape before and
+  after meshing (`BRepTools::Clean`). The CLI keeps the old behaviour, and
+  its output is byte-identical to before (2 × 2, 4 × 3, STEP).
+- **Checks:** the tests in `crates/makeshift-eval/tests/memo.rs` cover an
+  unchanged re-evaluation doing no kernel work, a last-body edit
+  re-running only the fillet and the subtraction, and 3MF and STEP bytes
+  after reuse matching a fresh kernel. They also cover viewport meshes
+  not depending on the cache and a cancelled evaluation caching only
+  finished ops.
+- **Memory:** the 4 × 3 benchmark peaks at 223 MB RSS, against 171 MB
+  for one fresh CLI render.
+- **What is left:** a cold render, or an edit before the cells, still
+  costs a full evaluation. Building each `receptacle` call as its own
+  solid would help there, but it is a language question (spec §7–§8).
 
 **Cancellation.** `makeshift_kernel::Cancel` is a shared flag. The
 evaluator stops at the next statement, and the booleans, fillets,

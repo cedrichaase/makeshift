@@ -968,6 +968,41 @@ async function main(): Promise<void> {
     out.text_unchanged = editor.view.state.doc.toString() === text;
     log(`SELFTEST-VISIBILITY ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-cancel") {
+    // Typing during a long render (example 13 at 4×3): the running render
+    // is cancelled (with MAKESHIFT_TRACE=1 the backend prints `[cache]
+    // cancelled`), the edited text renders next, and later edits to the
+    // last body reuse the cells (ADR 0002).
+    const settle = async (pred: () => boolean, ms: number) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const out: Record<string, unknown> = {};
+    const big = EXAMPLES["13_gridfinity_baseplate"]
+      .replace("units_x = 2", "units_x = 4")
+      .replace("units_y = 2", "units_y = 3");
+    const edit = (from: string, to: string) => {
+      const text = editor.view.state.doc.toString();
+      const at = text.indexOf(from);
+      editor.view.dispatch({ changes: { from: at, to: at + from.length, insert: to } });
+      return editor.view.state.doc.toString();
+    };
+    const timed = async (from: string, to: string) => {
+      const t0 = Date.now();
+      const text = edit(from, to);
+      const ok = await settle(() => current?.source === text, 180_000);
+      return ok ? Date.now() - t0 : -1;
+    };
+    loadDocument("13_gridfinity_baseplate", "", big);
+    // Well into the 4×3 render (a debug app may start it a second late).
+    await new Promise((r) => setTimeout(r, 3000));
+    out.typed_during_render_ms = await timed("parallel(z) r: 4", "parallel(z) r: 3");
+    out.last_body_edit_ms = await timed("parallel(z) r: 3", "parallel(z) r: 2.5");
+    out.unchanged_ms = await timed("parallel(z) r: 2.5", "parallel(z) r: 2.5 ");
+    out.status = $("status-render").textContent;
+    log(`SELFTEST-CANCEL ${JSON.stringify(out)}`);
+    await quit();
   } else if (bench === "selftest-push") {
     // `push` and body moves (spec §13) through the real UI and evaluator: a
     // chamfer face (no literal of its own) dragged out appends `push`, a

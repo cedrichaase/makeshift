@@ -303,6 +303,7 @@ fn run(
     probe: Option<Probe>,
 ) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
     let start = Instant::now();
+    k.begin_evaluation();
     let parse = makeshift_syntax::parse(src);
     if !parse.errors().is_empty() {
         return Err(Failure {

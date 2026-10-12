@@ -4,8 +4,14 @@
 //!
 //! Bodies are shown where the model puts them, not in export orientation:
 //! push/pull happens in model space.
+//!
+//! The app evaluates on one [`Engine`] that lives as long as the app, on a
+//! thread of its own ([`on_engine`]), so a re-render reuses the kernel work
+//! an edit didn't touch (ADR 0002).
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::{OnceLock, mpsc};
 use std::time::Instant;
 
 use makeshift_eval::geom::Frame;
@@ -13,7 +19,7 @@ use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
 use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
 use makeshift_eval::{Diagnostic, Level, Options, Outcome, Session, evaluate};
-use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
+use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, MemoKernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
 
@@ -28,6 +34,49 @@ use makeshift_eval::sketch::Props;
 /// for the printer, not the screen.
 pub const LINEAR_MM: f64 = 0.05;
 pub const ANGULAR_RAD: f64 = 0.25;
+
+/// The kernel the app evaluates on: OCCT behind a cache that reuses op
+/// results across evaluations (ADR 0002). Meshing leaves no triangulations
+/// on cached shapes, so they stay exactly as their op made them.
+pub type Engine = MemoKernel<OcctKernel>;
+
+pub fn new_engine() -> Engine {
+    let mut k = OcctKernel::new();
+    k.set_keep_meshes(false);
+    MemoKernel::new(k)
+}
+
+type Job = Box<dyn FnOnce(&mut Engine) + Send>;
+
+/// Runs `f` on the app's [`Engine`] and waits for it. OCCT shapes are not
+/// `Send`, so the engine lives on one thread (`makeshift-eval`) and work is
+/// sent to it, one job at a time. If a job panics, the engine is replaced
+/// by a fresh one (its cache may be inconsistent) and the error comes back
+/// here.
+pub fn on_engine<R: Send + 'static>(f: impl FnOnce(&mut Engine) -> R + Send + 'static) -> Result<R, String> {
+    static WORKER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("makeshift-eval".into())
+            .spawn(move || {
+                let mut k = new_engine();
+                for job in rx {
+                    if std::panic::catch_unwind(AssertUnwindSafe(|| job(&mut k))).is_err() {
+                        k = new_engine();
+                    }
+                }
+            })
+            .expect("spawn the evaluation thread");
+        tx
+    });
+    let (rtx, rrx) = mpsc::sync_channel(1);
+    tx.send(Box::new(move |k: &mut Engine| {
+        let _ = rtx.send(f(k));
+    }))
+    .map_err(|_| "the evaluation thread is gone".to_string())?;
+    rrx.recv().map_err(|_| "evaluation failed unexpectedly (panic)".to_string())
+}
 
 /// Evaluate `source` and build the viewport mesh. On failure the mesh is
 /// empty, `meta.ok` is false and `meta.diagnostics` says why.
@@ -44,35 +93,47 @@ pub fn render(source: &str) -> (Mesh, Meta) {
 /// Candidate renders (drag previews) pass `None`, so they neither warn nor
 /// move the baseline.
 pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
+    render_with(&mut new_engine(), source, cancel, session)
+}
+
+/// [`render_cancellable`] on `k`, reusing what earlier renders on it left
+/// in its cache. A render that evaluates to the end evicts the cached
+/// results that no evaluation used since the previous one; a cancelled or
+/// failed one keeps them all (typing passes through broken text).
+pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
     let t0 = Instant::now();
     let pos = Utf16::new(source);
     let mut meta = Meta { source_kind: "eval".into(), ..Default::default() };
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
-    let mut k = OcctKernel::new();
-    k.set_cancel(cancel.clone());
+    k.inner_mut().set_cancel(cancel.clone());
     let opts = Options { overrides: Vec::new() };
     let outcome = match session {
-        Some(s) => s.evaluate(&mut k, source, &opts),
-        None => evaluate(&mut k, source, &opts),
+        Some(s) => s.evaluate(k, source, &opts),
+        None => evaluate(k, source, &opts),
     };
+    meta.eval_us = t0.elapsed().as_micros() as u64;
     if cancel.is_cancelled() {
+        meta.render_us = meta.eval_us;
+        trace_cache(k, "cancelled", &meta);
         return stale();
     }
-    meta.eval_us = t0.elapsed().as_micros() as u64;
     let outcome = match outcome {
         Ok(o) => o,
         Err(f) => {
             meta.diagnostics = f.diagnostics.iter().map(|d| diag(&pos, d)).collect();
             meta.render_us = t0.elapsed().as_micros() as u64;
+            trace_cache(k, "failed", &meta);
             return (Mesh::default(), meta);
         }
     };
+    // every shape of `outcome` was used by this evaluation, so it survives
+    k.finish();
     meta.diagnostics = outcome.warnings.iter().map(|d| diag(&pos, d)).collect();
     let mut mesh = Mesh::default();
     let parse = makeshift_syntax::parse(source);
     let root = parse.tree();
     let uses = name_uses(&root);
-    let ids = GlobalIds::new(&k, &outcome);
+    let ids = GlobalIds::new(&*k, &outcome);
     for (bi, body) in outcome.bodies.iter().enumerate() {
         let Some(shape) = body.shape else { continue };
         if cancel.is_cancelled() {
@@ -80,10 +141,10 @@ pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Se
         }
         let built = k
             .mesh_with(shape, LINEAR_MM, ANGULAR_RAD)
-            .and_then(|m| Ok((m, k.faces(shape)?, face_sources(&k, &outcome, bi)?)))
+            .and_then(|m| Ok((m, k.faces(shape)?, face_sources(&*k, &outcome, bi)?)))
             .and_then(|b| Ok((b, k.edge_polylines(shape, LINEAR_MM, ANGULAR_RAD)?, k.edges(shape)?)))
             .map_err(|e| e.message)
-            .and_then(|b| Ok((b, Writer::new(&k, source, &outcome, bi, false)?, ids.as_ref().map_err(String::clone)?)));
+            .and_then(|b| Ok((b, Writer::new(&*k, source, &outcome, bi, false)?, ids.as_ref().map_err(String::clone)?)));
         let (((km, infos, sources), polylines, edge_infos), writer, ids) = match built {
             Ok(b) => b,
             Err(e) => {
@@ -162,10 +223,27 @@ pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Se
             .collect();
     }
     meta.bodies = body_rows(source, &root, &pos, &outcome);
-    meta.sketches = sketch_rows(&mut k, source, &root, &pos, &outcome);
+    meta.sketches = sketch_rows(k, source, &root, &pos, &outcome);
     meta.ok = true;
     meta.render_us = t0.elapsed().as_micros() as u64;
+    trace_cache(k, "render", &meta);
     (mesh, meta)
+}
+
+/// With `MAKESHIFT_TRACE`: the engine's cache counters since the last line.
+fn trace_cache(k: &mut Engine, what: &str, meta: &Meta) {
+    if std::env::var_os("MAKESHIFT_TRACE").is_some() {
+        let st = k.take_stats();
+        eprintln!(
+            "[cache] {what}: {} hits, {} misses, {} evicted, {} cached; eval {} ms, total {} ms",
+            st.hits,
+            st.misses,
+            st.evicted,
+            k.len(),
+            meta.eval_us / 1000,
+            meta.render_us / 1000
+        );
+    }
 }
 
 /// The global face and edge ids of a render: faces and edges are numbered
@@ -471,13 +549,28 @@ pub fn name_uses(root: &ast::SourceFile) -> HashMap<String, u32> {
 /// The `select_reference` command (design doc §3.4): `edges` and `face`
 /// are global ids of a render of exactly `source`.
 pub fn select_reference(source: &str, body: &str, edges: &[u32], expand: Option<&str>, face: Option<u32>) -> RefResult {
-    match try_select_reference(source, body, edges, expand, face) {
+    select_reference_with(&mut new_engine(), source, body, edges, expand, face)
+}
+
+/// [`select_reference`] on `k`. `source` is usually the text just rendered
+/// on it, so its evaluations are answered from the cache.
+pub fn select_reference_with(
+    k: &mut Engine,
+    source: &str,
+    body: &str,
+    edges: &[u32],
+    expand: Option<&str>,
+    face: Option<u32>,
+) -> RefResult {
+    k.inner_mut().set_cancel(Cancel::new());
+    match try_select_reference(k, source, body, edges, expand, face) {
         Ok(r) => r,
         Err(message) => RefResult { message: Some(message), ..Default::default() },
     }
 }
 
 fn try_select_reference(
+    k: &mut Engine,
     source: &str,
     body: &str,
     edges: &[u32],
@@ -485,10 +578,9 @@ fn try_select_reference(
     face: Option<u32>,
 ) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let mut k = OcctKernel::new();
-    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() })
+    let outcome = evaluate(k, source, &Options { overrides: Vec::new() })
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
-    let ids = GlobalIds::new(&k, &outcome)?;
+    let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
     let mut local = Vec::new();
     for &g in edges {
@@ -530,10 +622,10 @@ fn try_select_reference(
         let [e] = local[..] else {
             return Err("an expansion starts from exactly one edge".into());
         };
-        let w = Writer::new(&k, source, &outcome, bi, false)?;
+        let w = Writer::new(&*k, source, &outcome, bi, false)?;
         local = w.expand(e, how)?;
     }
-    let w = write_reference(&mut k, source, &outcome, bi, &local, prefer)?;
+    let w = write_reference(k, source, &outcome, bi, &local, prefer)?;
     Ok(RefResult {
         ok: true,
         reference: w.reference,
@@ -550,18 +642,24 @@ fn try_select_reference(
 /// faces of its feature (`boss.sides`, `b.faces`); `"shared"`: two faces, or
 /// the faces of two features → the edges between them (`edge(a, b)`).
 pub fn select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
-    match try_select_faces(source, body, faces, expand) {
+    select_faces_with(&mut new_engine(), source, body, faces, expand)
+}
+
+/// [`select_faces`] on `k`, answered from its cache like
+/// [`select_reference_with`].
+pub fn select_faces_with(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
+    k.inner_mut().set_cancel(Cancel::new());
+    match try_select_faces(k, source, body, faces, expand) {
         Ok(r) => r,
         Err(message) => RefResult { message: Some(message), ..Default::default() },
     }
 }
 
-fn try_select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
+fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let mut k = OcctKernel::new();
-    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() })
+    let outcome = evaluate(k, source, &Options { overrides: Vec::new() })
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
-    let ids = GlobalIds::new(&k, &outcome)?;
+    let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
     let base = ids.face_base[bi];
     let n = outcome.bodies[bi].shape.map_or(Ok(0), |s| k.faces(s).map(|f| f.len())).map_err(|e| e.message)? as u32;
@@ -569,7 +667,7 @@ fn try_select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> Re
         .iter()
         .map(|&g| if g >= base && g < base + n { Ok(g - base) } else { Err(format!("face {g} is not in body `{body}`")) })
         .collect::<Result<_, _>>()?;
-    let w = Writer::new(&k, source, &outcome, bi, false)?;
+    let w = Writer::new(&*k, source, &outcome, bi, false)?;
     match expand {
         "feature" => {
             let [f] = local[..] else {
@@ -577,7 +675,7 @@ fn try_select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> Re
             };
             let set = w.expand_face(f)?;
             drop(w);
-            let r = refwriter::write_face_reference(&mut k, source, &outcome, bi, &set)?;
+            let r = refwriter::write_face_reference(k, source, &outcome, bi, &set)?;
             Ok(RefResult {
                 ok: true,
                 reference: r.reference,
@@ -591,7 +689,7 @@ fn try_select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> Re
         "shared" => {
             let edges = w.shared_edges(&local)?;
             drop(w);
-            let r = write_reference(&mut k, source, &outcome, bi, &edges, None)?;
+            let r = write_reference(k, source, &outcome, bi, &edges, None)?;
             Ok(RefResult {
                 ok: true,
                 reference: r.reference,
@@ -973,6 +1071,40 @@ mod tests {
         let (m, meta) = render_cancellable(BOX, &cancel, None);
         assert!(meta.stale && !meta.ok);
         assert_eq!(m.triangle_count(), 0);
+    }
+
+    /// The payload without its timings, which differ between runs.
+    fn payload(mut m: (Mesh, Meta)) -> Vec<u8> {
+        m.1.eval_us = 0;
+        m.1.render_us = 0;
+        m.0.encode(&m.1)
+    }
+
+    #[test]
+    fn a_rerender_reuses_the_engine_and_matches_a_fresh_one() {
+        let src = corpus("13_gridfinity_baseplate.shift");
+        let edited = src.replace("parallel(z) r: 4", "parallel(z) r: 3");
+        let mut k = new_engine();
+        let none = Cancel::new();
+        render_with(&mut k, &src, &none, None);
+        render_with(&mut k, &edited, &none, None);
+        k.take_stats();
+        let again = render_with(&mut k, &src, &none, None);
+        let st = k.take_stats();
+        // the old fillet and subtraction were evicted by the edited render
+        assert_eq!(st.misses, 2, "{st:?}");
+        assert!(payload(again) == payload(render(&src)), "reused render differs from a fresh one");
+    }
+
+    #[test]
+    fn select_reference_after_a_render_is_answered_from_the_cache() {
+        let mut k = new_engine();
+        let (_, meta) = render_with(&mut k, BOX, &Cancel::new(), None);
+        let e = edge_by_ref(&meta, "edge(b.top, b.front)").id;
+        k.take_stats();
+        let r = select_reference_with(&mut k, BOX, "t", &[e], None, None);
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(k.take_stats().misses, 0);
     }
 
     #[test]

@@ -210,7 +210,10 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   13's `cells` hidden by default, shown by its gutter eye, ghosted under
   the caret, menu presets), `selftest-editor` (F2 rename and a refused
   one, a GUI edit formatted in one undo step, the Parameters slider, ⇧⌘⌫
-  delete with the error shown in red and "delete dependants"), and
+  delete with the error shown in red and "delete dependants"),
+  `selftest-cancel` (example 13 at 4 × 3: types during the first render,
+  then edits the last body; add `MAKESHIFT_TRACE=1` to see each render's
+  cache counters, cancelled ones included), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

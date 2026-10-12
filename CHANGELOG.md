@@ -476,6 +476,18 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **The app reuses unchanged work between renders** (ADR 0002). It keeps
+  one kernel for its lifetime and caches every kernel op, plus validity
+  checks and viewport meshes, so a re-render only redoes what the edit
+  changed. On the 4 × 3 Gridfinity baseplate (`13`), editing the
+  baseplate's fillet re-renders in 0.9 s instead of 8.9 s, and an
+  unchanged re-render takes 5 ms. Picking an edge for a reference is
+  answered from the cache instead of a full evaluation. A cancelled
+  render keeps the ops it finished. File → Export and `makeshift render`
+  still evaluate from scratch, and their output is byte-identical to
+  before. `MAKESHIFT_TRACE=1` prints the cache counters per render, and
+  the `MAKESHIFT_BENCH=selftest-cancel` mode checks cancellation and
+  reuse in the running app.
 - **`.near(p)` uses the nearest point** of each face or edge, not its
   centroid (spec §8). Ties within 1e-6 mm go to the closer centroid, then
   the lower index; `edge_near` breaks ties the same way.

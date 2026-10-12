@@ -267,7 +267,13 @@ pub(crate) mod bridge {
         fn solid_count(s: &Shape) -> u32;
         fn volume(s: &Shape) -> f64;
         fn is_valid(s: &Shape) -> bool;
-        fn tessellate(s: &Shape, lin_defl: f64, ang_defl: f64, out: &mut MeshOut) -> Result<()>;
+        fn tessellate(
+            s: &Shape,
+            lin_defl: f64,
+            ang_defl: f64,
+            keep: bool,
+            out: &mut MeshOut,
+        ) -> Result<()>;
         fn edge_polylines(
             s: &Shape,
             lin_defl: f64,

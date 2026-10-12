@@ -88,7 +88,9 @@ fn renders() -> std::sync::MutexGuard<'static, Renders> {
 
 /// Evaluate the source and return the binary mesh payload.
 ///
-/// The work runs on a blocking worker thread, never on the main (UI) thread.
+/// The work runs on a blocking worker thread, never on the main (UI) thread;
+/// the evaluation itself runs on the persistent engine's own thread
+/// (`model::on_engine`), which reuses what earlier renders computed.
 ///
 /// `session: true` marks a render of the document itself (not a drag
 /// candidate): it is compared with the previous one for the spec §8.1
@@ -144,17 +146,21 @@ static SESSION: Mutex<makeshift_eval::Session> = Mutex::new(makeshift_eval::Sess
 /// loaded); `None` for a candidate render.
 #[cfg(not(target_os = "ios"))]
 pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec<u8> {
-    let (mesh, meta) = match session {
-        Some(reset) => {
-            let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-            if reset {
-                s.reset();
+    let (source, cancel) = (source.to_owned(), cancel.clone());
+    model::on_engine(move |k| {
+        let (mesh, meta) = match session {
+            Some(reset) => {
+                let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+                if reset {
+                    s.reset();
+                }
+                model::render_with(k, &source, &cancel, Some(&mut s))
             }
-            model::render_cancellable(source, cancel, Some(&mut s))
-        }
-        None => model::render_cancellable(source, cancel, None),
-    };
-    mesh.encode(&meta)
+            None => model::render_with(k, &source, &cancel, None),
+        };
+        mesh.encode(&meta)
+    })
+    .unwrap_or_else(|e| failed_bytes(&e))
 }
 
 #[cfg(target_os = "ios")]
@@ -212,7 +218,10 @@ fn select_reference_now(
     expand: Option<&str>,
     face: Option<u32>,
 ) -> mesh::RefResult {
-    model::select_reference(source, body, edges, expand, face)
+    let (source, body, edges) = (source.to_owned(), body.to_owned(), edges.to_vec());
+    let expand = expand.map(str::to_owned);
+    model::on_engine(move |k| model::select_reference_with(k, &source, &body, &edges, expand.as_deref(), face))
+        .unwrap_or_else(|e| mesh::RefResult { message: Some(e), ..Default::default() })
 }
 
 #[cfg(target_os = "ios")]
@@ -247,7 +256,9 @@ async fn select_faces(source: String, body: String, faces: Vec<u32>, expand: Str
 
 #[cfg(not(target_os = "ios"))]
 fn select_faces_now(source: &str, body: &str, faces: &[u32], expand: &str) -> mesh::RefResult {
-    model::select_faces(source, body, faces, expand)
+    let (source, body, faces, expand) = (source.to_owned(), body.to_owned(), faces.to_vec(), expand.to_owned());
+    model::on_engine(move |k| model::select_faces_with(k, &source, &body, &faces, &expand))
+        .unwrap_or_else(|e| mesh::RefResult { message: Some(e), ..Default::default() })
 }
 
 #[cfg(target_os = "ios")]

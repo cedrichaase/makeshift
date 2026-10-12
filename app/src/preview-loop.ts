@@ -2,8 +2,12 @@
 // (design doc principle 6). One candidate render in flight at a time; the
 // newest wanted value goes next. Results are remembered per value.
 
+import type { SketchRow } from "./mesh";
+
 export interface PreviewResult {
   ok: boolean;
+  /** The candidate's sketches, when it evaluated (constrained sketches: solved hints). */
+  sketches?: SketchRow[];
   /** Superseded by a newer render: says nothing about the value. */
   stale?: boolean;
   message?: string;

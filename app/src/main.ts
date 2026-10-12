@@ -20,6 +20,7 @@ import { createEditor, installGlobalHistoryKeys, type TextChange } from "./edito
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
 import { SketchTool } from "./sketch-tool";
+import { selftestLines } from "./selftest-lines";
 import type { PreviewResult } from "./preview-loop";
 import { attachPointerLog } from "./pointer-log";
 import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
@@ -277,7 +278,7 @@ async function main(): Promise<void> {
   const preview = async (source: string): Promise<PreviewResult> => {
     const { data, ...res } = await renderCandidate(source);
     if (data) viewport.setMesh(data, { fit: false, preview: true });
-    return res;
+    return { ...res, sketches: data?.meta.sketches };
   };
   const toolDeps = {
     viewport,
@@ -734,6 +735,20 @@ async function main(): Promise<void> {
     out.handle_in_sketch_mode = !document.querySelector<HTMLElement>(".extrude-handle")!.hidden;
     sketchTool.exitSketch();
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-lines") {
+    exampleSwitched = true;
+    await selftestLines(
+      {
+        viewport,
+        sketchTool,
+        doc: () => editor.view.state.doc.toString(),
+        setText: (t) => editor.setText(t),
+        current: () => current,
+        log,
+      },
+      EXAMPLES[FILLET_DEMO],
+    );
     await quit();
   } else if (bench === "selftest-visibility") {
     // Body visibility (design doc §4.5) on example 13, whose `cells` body is

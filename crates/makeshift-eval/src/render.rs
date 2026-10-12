@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use makeshift_kernel::export::{write_3mf_objects, write_stl};
-use makeshift_kernel::{Kernel, Mesh};
+use makeshift_kernel::{Kernel, Mesh, ShapeId, Transform};
 use makeshift_syntax::TextRange;
 
 use crate::Outcome;
@@ -190,8 +190,131 @@ pub fn meshes(
     Ok(out)
 }
 
+/// Whether `path` names a STEP file (`.step` / `.stp`), which is written
+/// from the B-rep, not from meshes.
+pub fn is_step(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"))
+}
+
+/// The file's bodies as one STEP file (§11): each body's B-rep, rotated and
+/// moved by its export orientation and resting on the bed, as one product
+/// named after the body. Deterministic.
+pub fn step(
+    k: &mut dyn Kernel,
+    outcome: &Outcome,
+    file: &PlannedFile,
+) -> Result<Vec<u8>, Diagnostic> {
+    let r = file.range.unwrap_or(TextRange::empty(0.into()));
+    let fail = |what: &str, e: makeshift_kernel::KernelError| {
+        Diagnostic::error(format!("STEP export failed: {what}: {}", e.message), r)
+    };
+    let mut parts: Vec<(String, ShapeId)> = Vec::new();
+    for g in &file.groups {
+        let mut group: Vec<(String, ShapeId)> = Vec::new();
+        for &b in &g.bodies {
+            let body = &outcome.bodies[b];
+            let Some(mut s) = body.shape else {
+                return Err(Diagnostic::error(
+                    format!("cannot export `{}`: the body has no material", body.name),
+                    r,
+                ));
+            };
+            // the same orientation as the meshes: x, then y, then z, then move
+            for (i, &a) in g.rotate.iter().enumerate() {
+                if a != 0.0 {
+                    let mut axis = [0.0; 3];
+                    axis[i] = 1.0;
+                    let t = Transform::Rotate {
+                        origin: [0.0; 3],
+                        axis,
+                        angle: a,
+                    };
+                    s = k.transform(s, t).map_err(|e| fail(&body.name, e))?.shape;
+                }
+            }
+            if g.move_by != [0.0; 3] {
+                s = k
+                    .transform(s, Transform::Translate(g.move_by))
+                    .map_err(|e| fail(&body.name, e))?
+                    .shape;
+            }
+            group.push((body.name.clone(), s));
+        }
+        if g.on_bed {
+            let mut zmin = f64::INFINITY;
+            for (n, s) in &group {
+                zmin = zmin.min(k.bbox(*s).map_err(|e| fail(n, e))?.0[2]);
+            }
+            if zmin.is_finite() && zmin != 0.0 {
+                for (n, s) in group.iter_mut() {
+                    *s = k
+                        .transform(*s, Transform::Translate([0.0, 0.0, -zmin]))
+                        .map_err(|e| fail(n, e))?
+                        .shape;
+                }
+            }
+        }
+        parts.extend(group);
+    }
+    k.write_step(&parts).map_err(|e| fail("writing", e))
+}
+
+/// What [`write_file`] wrote.
+#[derive(Clone, Debug)]
+pub struct Written {
+    /// The exported bodies, in file order.
+    pub bodies: Vec<String>,
+    /// Triangles and watertightness of mesh formats; `None` for STEP.
+    pub mesh: Option<(usize, bool)>,
+}
+
+/// Writes one planned file by its extension: `.3mf`, `.stl` (tessellated
+/// at `q`) or `.step` (B-rep). Errors point at the `export` statement.
+pub fn write_file(
+    k: &mut dyn Kernel,
+    outcome: &Outcome,
+    file: &PlannedFile,
+    q: MeshQuality,
+) -> Result<Written, Diagnostic> {
+    let r = file.range.unwrap_or(TextRange::empty(0.into()));
+    let names = || {
+        file.groups
+            .iter()
+            .flat_map(|g| g.bodies.iter().map(|&b| outcome.bodies[b].name.clone()))
+            .collect::<Vec<_>>()
+    };
+    if is_step(&file.path) {
+        let buf = step(k, outcome, file)?;
+        write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
+        return Ok(Written {
+            bodies: names(),
+            mesh: None,
+        });
+    }
+    let objects = meshes(k, outcome, file, q)?;
+    write(&file.path, &objects).map_err(|e| Diagnostic::error(e, r))?;
+    Ok(Written {
+        bodies: names(),
+        mesh: Some((
+            objects.iter().map(|(_, m)| m.triangles.len()).sum(),
+            objects.iter().all(|(_, m)| m.report().watertight()),
+        )),
+    })
+}
+
+fn write_bytes(path: &Path, buf: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, buf).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Writes meshes by the file's extension: `.3mf` (one object per body) or
-/// `.stl` (all bodies merged).
+/// `.stl` (all bodies merged). STEP goes through [`write_file`].
 pub fn write(path: &Path, objects: &[(String, Mesh)]) -> Result<(), String> {
     let ext = path
         .extension()
@@ -216,17 +339,16 @@ pub fn write(path: &Path, objects: &[(String, Mesh)]) -> Result<(), String> {
             let name: Vec<&str> = objects.iter().map(|(n, _)| n.as_str()).collect();
             write_stl(&all, &name.join("+"), &mut buf).map_err(|e| e.to_string())?;
         }
-        "step" | "stp" => return Err("unsupported: STEP export is not implemented yet".into()),
+        "step" | "stp" => {
+            return Err(
+                "STEP is written from the B-rep, not from meshes (use `write_file`)".into(),
+            );
+        }
         other => {
             return Err(format!(
-                "unknown export format `.{other}` (use .3mf or .stl)"
+                "unknown export format `.{other}` (use .3mf, .stl or .step)"
             ));
         }
     }
-    if let Some(dir) = path.parent()
-        && !dir.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    std::fs::write(path, buf).map_err(|e| format!("{}: {e}", path.display()))
+    write_bytes(path, &buf)
 }

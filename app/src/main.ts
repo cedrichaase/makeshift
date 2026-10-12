@@ -145,7 +145,8 @@ async function main(): Promise<void> {
     const tracker = editor.track();
     const t0 = performance.now();
     try {
-      const data = await renderMesh(source);
+      // The document's own render: part of the editing session (spec §8.1).
+      const data = await renderMesh(source, { session: true, reset: exampleSwitched });
       const ms = performance.now() - t0;
       if (mine < applied || data.meta.stale) {
         // A newer render already landed, or the backend skipped this one
@@ -492,8 +493,8 @@ async function main(): Promise<void> {
           return;
         }
         setStatus(
-          `exported ${f.path} (${f.bodies.join(", ")}; ${f.triangles.toLocaleString()} tris` +
-            `${f.watertight ? "" : ", NOT watertight"})`,
+          `exported ${f.path} (${f.bodies.join(", ")}; ` +
+            (f.triangles === null ? "B-rep)" : `${f.triangles.toLocaleString()} tris${f.watertight ? "" : ", NOT watertight"})`),
           !f.watertight,
         );
       }

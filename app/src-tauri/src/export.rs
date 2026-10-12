@@ -1,5 +1,5 @@
-//! File → Export…: the editor's text, evaluated and written to one `.3mf`
-//! or `.stl` file chosen in a native save dialog.
+//! File → Export…: the editor's text, evaluated and written to one `.3mf`,
+//! `.stl` or `.step` file chosen in a native save dialog.
 //!
 //! This is `makeshift render -o FILE`: the same plan, export orientation
 //! (`rotate:` / `move:`, resting on the bed) and print tessellation as the
@@ -14,7 +14,8 @@ pub struct Exported {
     pub name: String,
     /// The exported bodies, in file order.
     pub bodies: Vec<String>,
-    pub triangles: usize,
+    /// Triangles written; `None` for STEP, which is written from the B-rep.
+    pub triangles: Option<usize>,
     pub watertight: bool,
 }
 
@@ -52,6 +53,7 @@ fn pick_export_path(app: &tauri::AppHandle, suggested: &str) -> Result<Option<Pa
         .set_title("Export the model")
         .add_filter("3MF", &["3mf"])
         .add_filter("STL", &["stl"])
+        .add_filter("STEP", &["step", "stp"])
         .set_file_name(format!("{stem}.3mf"));
     if let Some(dir) = crate::files::current_path().as_deref().and_then(Path::parent) {
         dialog = dialog.set_directory(dir);
@@ -72,7 +74,7 @@ fn pick_export_path(_app: &tauri::AppHandle, _suggested: &str) -> Result<Option<
 }
 
 /// Evaluate `source` and write every exported body into `path` (`.3mf`: one
-/// object per body; `.stl`: merged).
+/// object per body; `.stl`: merged; `.step`: one product per body).
 #[cfg(not(target_os = "ios"))]
 pub fn export_to(source: &str, path: &Path) -> Result<Exported, String> {
     use makeshift_eval::render::{self, MeshQuality};
@@ -87,17 +89,16 @@ pub fn export_to(source: &str, path: &Path) -> Result<Exported, String> {
     })?;
     // `-o` semantics: one planned file, so the source path is never used.
     let plan = render::plan(&outcome, Path::new(""), Some(path), None).map_err(|d| d.message)?;
-    let mut objects = Vec::new();
-    for f in &plan {
-        objects.extend(render::meshes(&k, &outcome, f, MeshQuality::default()).map_err(|d| d.message)?);
-    }
-    render::write(path, &objects)?;
+    let [f] = plan.as_slice() else {
+        return Err("export planned more than one file".into());
+    };
+    let w = render::write_file(&mut k, &outcome, f, MeshQuality::default()).map_err(|d| d.message)?;
     Ok(Exported {
         path: path.display().to_string(),
         name: crate::files::name_of(path),
-        bodies: objects.iter().map(|(n, _)| n.clone()).collect(),
-        triangles: objects.iter().map(|(_, m)| m.triangles.len()).sum(),
-        watertight: objects.iter().all(|(_, m)| m.report().watertight()),
+        bodies: w.bodies,
+        triangles: w.mesh.map(|(t, _)| t),
+        watertight: w.mesh.is_none_or(|(_, w)| w),
     })
 }
 
@@ -125,13 +126,26 @@ mod tests {
         assert_eq!(three.bodies, ["a", "b"]);
         assert_eq!(three.name, "two.3mf");
         assert!(three.watertight);
-        assert_eq!(three.triangles, 24);
+        assert_eq!(three.triangles, Some(24));
         let zip = std::fs::read(dir.join("two.3mf")).unwrap();
         assert!(zip.starts_with(b"PK"));
         let stl = export_to(TWO, &dir.join("two.stl")).unwrap();
-        assert_eq!(stl.triangles, 24);
+        assert_eq!(stl.triangles, Some(24));
         // binary STL: 80-byte header, u32 count, 50 bytes per triangle
         assert_eq!(std::fs::metadata(dir.join("two.stl")).unwrap().len(), 84 + 50 * 24);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn exports_step() {
+        let dir = scratch("step");
+        let e = export_to(TWO, &dir.join("two.step")).unwrap();
+        assert_eq!(e.bodies, ["a", "b"]);
+        assert_eq!(e.triangles, None);
+        let text = std::fs::read_to_string(dir.join("two.step")).unwrap();
+        assert!(text.starts_with("ISO-10303-21;") && text.contains("PRODUCT('b','b'"));
+        export_to(TWO, &dir.join("again.step")).unwrap();
+        assert_eq!(text, std::fs::read_to_string(dir.join("again.step")).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -151,7 +165,7 @@ mod tests {
         let p = dir.join("bad.3mf");
         let e = export_to("makeshift 0.1\n\nbody a\n  box size: (10, 10)\n", &p).unwrap_err();
         assert!(e.starts_with("the model has errors: "), "{e}");
-        assert!(export_to(TWO, &dir.join("x.step")).unwrap_err().starts_with("unsupported: STEP"));
+        assert!(export_to(TWO, &dir.join("x.obj")).unwrap_err().starts_with("unknown export format"));
         assert!(!p.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

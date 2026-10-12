@@ -251,6 +251,17 @@ impl Timeline {
         self.push_named(k, feature, op, line, r.shape, Some(body), named)
     }
 
+    /// Whether a `mirror` step lies after `origin`, up to `at`. Its history
+    /// maps faces to their mirror images too (spec §8), whose normals are
+    /// reflected, so the normal guard does not apply across it.
+    fn mirrored(&self, origin: usize, at: usize) -> bool {
+        self.steps
+            .iter()
+            .take(at + 1)
+            .skip(origin + 1)
+            .any(|s| s.op == "mirror")
+    }
+
     fn feature_step(&self, name: &str) -> Option<usize> {
         // the latest binding wins
         self.steps
@@ -309,13 +320,15 @@ impl Timeline {
                 });
             }
         }
+        let mirrored = self.mirrored(origin, at);
         let infos = k.faces(self.steps[at].shape)?;
         let mut suspicious = BTreeSet::new();
         for (i, faces) in &lineages {
             let sig = &start_sigs[*i];
             for &f in faces {
                 let fi = &infos[f as usize];
-                let normal_ok = sig.surface != SurfaceKind::Plane
+                let normal_ok = mirrored
+                    || sig.surface != SurfaceKind::Plane
                     || crate::mesh::dot(fi.normal, sig.normal) > 1.0 - 1e-6;
                 if fi.surface != sig.surface || !normal_ok {
                     suspicious.insert(f);
@@ -443,13 +456,15 @@ impl Timeline {
                 return Err(KeyError::Consumed { step: si });
             }
         }
+        let mirrored = self.mirrored(origin, at);
         let infos = k.faces(self.steps[at].shape)?;
         let mut suspicious = BTreeSet::new();
         for (i, faces) in lineages.iter().enumerate() {
             let sig = &start_sigs[i];
             for &f in faces {
                 let fi = &infos[f as usize];
-                let normal_ok = sig.surface != SurfaceKind::Plane
+                let normal_ok = mirrored
+                    || sig.surface != SurfaceKind::Plane
                     || crate::mesh::dot(fi.normal, sig.normal) > 1.0 - 1e-6;
                 if fi.surface != sig.surface || !normal_ok {
                     suspicious.insert(f);

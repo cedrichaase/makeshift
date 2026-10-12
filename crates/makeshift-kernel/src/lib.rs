@@ -396,6 +396,10 @@ pub trait Kernel {
     /// given linear (mm) and angular (radians) deflection. Degenerated edges
     /// give an empty polyline. Deterministic (single-threaded).
     fn edge_polylines(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Vec<Vec<Vec3>>>;
+    /// Exact shortest distance from `p` to each of `faces`, in order (for
+    /// picks and `.near`, spec §8). It never tessellates, so the shape's
+    /// triangulation (and so export output) is left alone.
+    fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>>;
     fn solid_count(&self, s: ShapeId) -> KResult<u32>;
     fn volume(&self, s: ShapeId) -> KResult<f64>;
     fn is_valid(&self, s: ShapeId) -> KResult<bool>;
@@ -417,4 +421,21 @@ pub trait Kernel {
     fn mesh(&self, s: ShapeId, tolerance: f64) -> KResult<Mesh>;
     /// Drop a shape handle.
     fn release(&mut self, s: ShapeId);
+
+    /// Revolve copies of planar faces of `s` about the axis through
+    /// `axis_origin` along `axis_dir` (model space) by `angle` radians. The
+    /// result is a new tool shape, not fused. Named faces: `start`/`end`
+    /// (partial revolves only) and `edge<i>` per boundary edge `i` of `s`.
+    fn revolve_faces(
+        &mut self,
+        s: ShapeId,
+        faces: &[FaceIdx],
+        axis_origin: Vec3,
+        axis_dir: Vec3,
+        angle: f64,
+    ) -> KResult<OpResult>;
+    /// A STEP file (AP214, millimetres) with one product per `(name,
+    /// shape)`, as bytes. The same shapes give byte-identical output: the
+    /// header carries fixed values instead of a time stamp or user name.
+    fn write_step(&self, parts: &[(String, ShapeId)]) -> KResult<Vec<u8>>;
 }

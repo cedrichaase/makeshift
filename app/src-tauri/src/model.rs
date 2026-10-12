@@ -12,7 +12,7 @@ use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
 use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
-use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
+use makeshift_eval::{Diagnostic, Level, Options, Outcome, Session, evaluate};
 use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
@@ -32,19 +32,29 @@ pub const ANGULAR_RAD: f64 = 0.25;
 /// Evaluate `source` and build the viewport mesh. On failure the mesh is
 /// empty, `meta.ok` is false and `meta.diagnostics` says why.
 pub fn render(source: &str) -> (Mesh, Meta) {
-    render_cancellable(source, &Cancel::new())
+    render_cancellable(source, &Cancel::new(), None)
 }
 
 /// [`render`] that stops early once `cancel` is cancelled; the result is
 /// then empty and `meta.stale`.
-pub fn render_cancellable(source: &str, cancel: &Cancel) -> (Mesh, Meta) {
+///
+/// With a `session`, this is one evaluation of the editing session of the
+/// document: references whose face or edge count changed since the
+/// session's previous successful evaluation get a warning (spec §8.1).
+/// Candidate renders (drag previews) pass `None`, so they neither warn nor
+/// move the baseline.
+pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
     let t0 = Instant::now();
     let pos = Utf16::new(source);
     let mut meta = Meta { source_kind: "eval".into(), ..Default::default() };
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     let mut k = OcctKernel::new();
     k.set_cancel(cancel.clone());
-    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() });
+    let opts = Options { overrides: Vec::new() };
+    let outcome = match session {
+        Some(s) => s.evaluate(&mut k, source, &opts),
+        None => evaluate(&mut k, source, &opts),
+    };
     if cancel.is_cancelled() {
         return stale();
     }
@@ -819,9 +829,25 @@ mod tests {
     fn cancelled_render_is_stale() {
         let cancel = Cancel::new();
         cancel.cancel();
-        let (m, meta) = render_cancellable(BOX, &cancel);
+        let (m, meta) = render_cancellable(BOX, &cancel, None);
         assert!(meta.stale && !meta.ok);
         assert_eq!(m.triangle_count(), 0);
+    }
+
+    #[test]
+    fn session_renders_warn_when_a_reference_count_changes() {
+        let before = format!("{BOX}  t = b.top\n");
+        let after = format!("{BOX}  sketch s on: b.top\n    rect size: (4, 40)\n  cut s depth: 5\n  t = b.top\n");
+        let mut session = Session::new();
+        let cancel = Cancel::new();
+        let warned = |meta: &Meta| meta.diagnostics.iter().any(|d| d.message.contains("now resolves to 2 faces"));
+        let (_, meta) = render_cancellable(&before, &cancel, Some(&mut session));
+        assert!(meta.ok && !warned(&meta), "{:?}", meta.diagnostics);
+        // a candidate render neither warns nor moves the baseline
+        let (_, meta) = render_cancellable(&after, &cancel, None);
+        assert!(meta.ok && !warned(&meta));
+        let (_, meta) = render_cancellable(&after, &cancel, Some(&mut session));
+        assert!(meta.ok && warned(&meta), "{:?}", meta.diagnostics);
     }
 
     fn edge_by_ref<'a>(meta: &'a Meta, r: &str) -> &'a EdgeRow {

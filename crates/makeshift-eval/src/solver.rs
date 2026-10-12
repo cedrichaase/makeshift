@@ -12,9 +12,9 @@ use makeshift_syntax::ast::{self, AstNode, Expr};
 use makeshift_syntax::{SyntaxKind, TextRange};
 
 use crate::diag::{Diagnostic, EResult, err};
+use crate::eval::Lit;
 use crate::eval::{Ctx, Evaluator, Scope, SketchBuilder, erange};
 use crate::geom::Frame;
-use crate::eval::Lit;
 use crate::sketch::{NumLit, Props};
 use crate::value::{Dim, Num, Value};
 
@@ -113,7 +113,11 @@ fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 pub(crate) fn freedom(jac: &[Vec<f64>], n: usize) -> (usize, Vec<bool>) {
     let mut a: Vec<Vec<f64>> = jac.to_vec();
     let m = a.len();
-    let scale = a.iter().flatten().fold(0.0f64, |acc, v| acc.max(v.abs())).max(1e-300);
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0f64, |acc, v| acc.max(v.abs()))
+        .max(1e-300);
     let tol = 1e-6 * scale;
     let mut cols: Vec<usize> = (0..n).collect();
     let mut rank = 0;
@@ -175,11 +179,21 @@ impl Evaluator<'_> {
             return Ok(v);
         }
         let lits: Vec<Option<NumLit>> = match Lit::of(operand) {
-            Some(Lit::Num { range, value, unit_mm, .. }) => vec![Some((range, value, unit_mm))],
+            Some(Lit::Num {
+                range,
+                value,
+                unit_mm,
+                ..
+            }) => vec![Some((range, value, unit_mm))],
             Some(Lit::Tuple(parts)) => parts
                 .into_iter()
                 .map(|p| match p {
-                    Some(Lit::Num { range, value, unit_mm, .. }) => Some((range, value, unit_mm)),
+                    Some(Lit::Num {
+                        range,
+                        value,
+                        unit_mm,
+                        ..
+                    }) => Some((range, value, unit_mm)),
                     _ => None,
                 })
                 .collect(),
@@ -190,7 +204,7 @@ impl Evaluator<'_> {
         if let Some(s) = self.solve.as_mut() {
             let n = s.hints.len() - first;
             for i in 0..n {
-                s.lits.push(if lits.len() == n { lits[i].clone() } else { None });
+                s.lits.push(if lits.len() == n { lits[i] } else { None });
             }
         }
         Ok(out)

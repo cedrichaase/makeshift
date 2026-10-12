@@ -274,5 +274,20 @@ pub(crate) mod bridge {
             ang_defl: f64,
             out: &mut EdgePolylines,
         ) -> Result<()>;
+
+        /// Revolve copies of planar faces of `s` about the axis through
+        /// `axis_origin` along `axis_dir` (model space).
+        fn revolve_faces(
+            s: &Shape,
+            faces: &[u32],
+            axis_origin: V3,
+            axis_dir: V3,
+            angle: f64,
+            named: &mut Vec<NamedFaces>,
+        ) -> Result<UniquePtr<Shape>>;
+        /// A STEP AP214 file (mm) with one product per shape, as bytes.
+        /// Deterministic: the header has fixed values.
+        fn write_step(list: &ShapeList, names: &[String]) -> Result<Vec<u8>>;
+        fn face_distances(s: &Shape, faces: &[u32], p: V3) -> Result<Vec<f64>>;
     }
 }

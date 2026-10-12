@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use makeshift_kernel::naming::compose;
 use makeshift_kernel::{
-    BoolOp, KernelError, OpResult, OperandHistory, Plane, Region, RegionLoop, RegionOp, Seg,
-    ShapeId, Transform, Vec2, Vec3,
+    BoolOp, Fate, KernelError, OpResult, OperandHistory, Plane, Region, RegionLoop, RegionOp, Seg,
+    ShapeId, SurfaceKind, Transform, Vec2, Vec3,
 };
 use makeshift_syntax::TextRange;
 
@@ -389,10 +389,7 @@ impl Evaluator<'_> {
             "mirror" => self.mirror(body, args),
             "move" | "rotate" => self.move_rotate(body, args),
             "join" | "subtract" | "intersect" => self.body_bool(body, args),
-            "push" => err(
-                "unsupported: `push` (direct face edits, spec §15.3) is not implemented yet",
-                args.head_range,
-            ),
+            "push" => self.push(body, args),
             other => err(format!("unknown feature `{other}`"), args.head_range),
         }
     }
@@ -426,14 +423,26 @@ impl Evaluator<'_> {
                 self.k.extrude_region(&f.plane(), &region, d, draft)
             }
             Prof::Faces(fs) => {
-                if sym {
-                    return err(
-                        "unsupported: `symmetric:` when extruding a face",
-                        args.range,
-                    );
-                }
                 let shape = self.bodies[fs.body].timeline.steps[fs.step].shape;
-                self.k.extrude_faces(shape, &fs.faces, by, draft)
+                let t = self.k.extrude_faces(shape, &fs.faces, by, draft);
+                if sym {
+                    // like a sketch: the same prism, moved back by half
+                    // its height so the face is its middle
+                    let n = self.face_normal(&fs, sr)?;
+                    t.and_then(|t| {
+                        let moved = self
+                            .k
+                            .transform(t.shape, Transform::Translate(geom::scale(n, -by / 2.0)))?;
+                        let h = &moved.history.operands[0];
+                        Ok(OpResult {
+                            shape: moved.shape,
+                            history: Default::default(),
+                            named: map_named(&t.named, h),
+                        })
+                    })
+                } else {
+                    t
+                }
             }
         }
         .map_err(|e| self.kfail(args, &main, e))?;
@@ -458,55 +467,113 @@ impl Evaluator<'_> {
         let (sv, sr) = self.subject(args)?;
         let prof = self.profile(sv, sr)?;
         let (dv, dr) = self.need(args, "depth")?;
-        if self.opt_angle(args, "draft")?.is_some_and(|d| d != 0.0) {
-            return err(
-                "unsupported: `draft:` on `cut` is not implemented yet",
-                args.get("draft").expect("draft").1,
-            );
-        }
-        let Prof::Region {
-            region,
-            frame,
-            on_face,
-        } = prof
-        else {
-            return err(
-                "unsupported: cutting with a face as the profile; sketch on the face instead",
-                sr,
-            );
-        };
-        let main = ["depth"];
-        let tool = match dv {
-            Value::Through => {
-                let l = self.through_len(body, frame.origin);
-                if on_face {
-                    self.k.extrude_region(&frame.plane(), &region, -l, 0.0)
-                } else {
-                    // on a datum plane, `through` cuts both ways (§7.1)
-                    self.k
-                        .extrude_region(&frame.offset(-l).plane(), &region, 2.0 * l, 0.0)
-                }
-            }
+        let draft = self.opt_angle(args, "draft")?.unwrap_or(0.0);
+        let depth = match dv {
+            Value::Through => None,
             v => {
                 let d = self.to_length(v, dr)?;
                 if d <= 0.0 {
                     return err("`cut depth:` must be positive", dr);
                 }
-                self.k.extrude_region(&frame.plane(), &region, -d, 0.0)
+                Some(d)
+            }
+        };
+        let main = ["depth"];
+        let mut tools = Vec::new();
+        match prof {
+            Prof::Region {
+                region,
+                frame,
+                on_face,
+            } => {
+                let into = geom::scale(frame.n, -1.0);
+                let plane = frame.plane();
+                match depth {
+                    Some(d) => tools.push(self.k.extrude_region(&plane, &region, -d, draft)),
+                    // without draft, `through` overshoots generously; with
+                    // draft the taper must not run out, so it stops just
+                    // past the body
+                    None if on_face && draft == 0.0 => {
+                        let l = self.through_len(body, frame.origin);
+                        tools.push(self.k.extrude_region(&plane, &region, -l, 0.0));
+                    }
+                    None if on_face => {
+                        let l = self.reach(body, frame.origin, into);
+                        tools.push(self.k.extrude_region(&plane, &region, -l, draft));
+                    }
+                    // on a datum plane, `through` cuts both ways (§7.1)
+                    None if draft == 0.0 => {
+                        let l = self.through_len(body, frame.origin);
+                        tools.push(self.k.extrude_region(
+                            &frame.offset(-l).plane(),
+                            &region,
+                            2.0 * l,
+                            0.0,
+                        ));
+                    }
+                    // ... and with draft each direction tapers from the plane
+                    None => {
+                        let down = self.reach(body, frame.origin, into);
+                        let up = self.reach(body, frame.origin, frame.n);
+                        tools.push(self.k.extrude_region(&plane, &region, -down, draft));
+                        tools.push(self.k.extrude_region(&plane, &region, up, draft));
+                    }
+                }
+            }
+            Prof::Faces(fs) => {
+                // a face profile cuts against its outward normal
+                let n = self.face_normal(&fs, sr)?;
+                let shape = self.bodies[fs.body].timeline.steps[fs.step].shape;
+                let centroid = self.face_infos(&fs)?[fs.faces[0] as usize].centroid;
+                let l = match depth {
+                    Some(d) => d,
+                    None => self.reach(body, centroid, geom::scale(n, -1.0)),
+                };
+                tools.push(self.k.extrude_faces(shape, &fs.faces, -l, draft));
             }
         }
-        .map_err(|e| self.kfail(args, &main, e))?;
-        let sides = Self::sides_of(&tool.named);
         let mut c = self.composite(body);
-        c.tool(self, BoolOp::Cut, tool)
-            .map_err(|e| self.kfail(args, &main, e))?;
+        let mut sides = Vec::new();
+        for tool in tools {
+            let tool = tool.map_err(|e| self.kfail(args, &main, e))?;
+            for s in Self::sides_of(&tool.named) {
+                if !sides.contains(&s) {
+                    sides.push(s);
+                }
+            }
+            c.tool(self, BoolOp::Cut, tool)
+                .map_err(|e| self.kfail(args, &main, e))?;
+        }
         self.commit(body, c, "cut", args, sides)
+    }
+
+    /// How far the current body reaches from `from` along the unit
+    /// direction `dir` (bounding box), plus 1 mm: the length of a `through`
+    /// cut that must not overshoot much (a drafted one narrows as it goes).
+    fn reach(&self, body: usize, from: Vec3, dir: Vec3) -> f64 {
+        let Some(s) = self.bodies[body].timeline.current() else {
+            return 1.0;
+        };
+        let Ok((lo, hi)) = self.k.bbox(s) else {
+            return 1.0;
+        };
+        let mut m: f64 = 0.0;
+        for i in 0..8 {
+            let c = [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ];
+            m = m.max(geom::dot(geom::sub(c, from), dir));
+        }
+        m + 1.0
     }
 
     fn revolve(&mut self, body: usize, args: &Args) -> EResult<Value> {
         let (sv, sr) = self.subject(args)?;
-        let Prof::Region { region, frame, .. } = self.profile(sv, sr)? else {
-            return err("unsupported: revolving a face; revolve a sketch", sr);
+        let (region, frame) = match self.profile(sv, sr)? {
+            Prof::Region { region, frame, .. } => (region, frame),
+            Prof::Faces(fs) => return self.revolve_faces(body, args, fs, sr),
         };
         let (av, ar) = self.need(args, "axis")?;
         let (o, d): (Vec2, Vec2) = match av {
@@ -537,6 +604,57 @@ impl Evaluator<'_> {
         let tool = self
             .k
             .revolve_region(&frame.plane(), &region, o, d, angle)
+            .map_err(|e| self.kfail(args, &["axis"], e))?;
+        let sides = Self::sides_of(&tool.named);
+        let mut c = self.composite(body);
+        c.tool(self, BoolOp::Fuse, tool)
+            .map_err(|e| self.kfail(args, &["axis"], e))?;
+        self.commit(body, c, "revolve", args, sides)
+    }
+
+    /// `revolve <face>`: the axis is `u` / `v` of the face's sketch frame
+    /// (§6.2), through its origin, or a sketch line.
+    fn revolve_faces(
+        &mut self,
+        body: usize,
+        args: &Args,
+        fs: FaceSet,
+        sr: TextRange,
+    ) -> EResult<Value> {
+        let (frame, _) = self.plane_of(&Value::Faces(Rc::new(fs.clone())), sr, "revolve")?;
+        let (av, ar) = self.need(args, "axis")?;
+        let (o, d): (Vec3, Vec3) = match av {
+            Value::Symbol(s) if &**s == "u" => (frame.origin, frame.u),
+            Value::Symbol(s) if &**s == "v" => (frame.origin, frame.v),
+            Value::Entity(e) => match e.props {
+                Props::Line { a, b } => {
+                    let (a, b) = (e.frame.to3d(a), e.frame.to3d(b));
+                    (a, geom::sub(b, a))
+                }
+                _ => {
+                    return err(
+                        format!("`revolve axis:` takes a line, found a {}", e.kind),
+                        ar,
+                    );
+                }
+            },
+            o => {
+                return err(
+                    format!(
+                        "`revolve axis:` takes `u`, `v` or a sketch line, found {}",
+                        o.type_name()
+                    ),
+                    ar,
+                );
+            }
+        };
+        let angle = self
+            .opt_angle(args, "angle")?
+            .unwrap_or(std::f64::consts::TAU);
+        let shape = self.bodies[fs.body].timeline.steps[fs.step].shape;
+        let tool = self
+            .k
+            .revolve_faces(shape, &fs.faces, o, d, angle)
             .map_err(|e| self.kfail(args, &["axis"], e))?;
         let sides = Self::sides_of(&tool.named);
         let mut c = self.composite(body);
@@ -597,9 +715,23 @@ impl Evaluator<'_> {
                     Some((v, r)) => self.to_dir(v, r)?,
                     None => [0.0, 0.0, 1.0],
                 };
-                // the anchor is taken along the axis: bottom, center or top
+                // The anchor is taken on the cylinder's bounding box in its
+                // own frame: bottom/top along the axis, left/right and
+                // front/back along u and v of a sketch frame with the axis
+                // as its normal (§6.2), which are world x and y for the
+                // default axis z.
                 let t = (anchor[2] + 1.0) / 2.0;
-                let base = geom::sub(at, geom::scale(axis, h * t));
+                let across = Frame::on_face(axis, at);
+                let base = geom::sub(
+                    at,
+                    geom::add(
+                        geom::scale(axis, h * t),
+                        geom::add(
+                            geom::scale(across.u, anchor[0] * r),
+                            geom::scale(across.v, anchor[1] * r),
+                        ),
+                    ),
+                );
                 ("cylinder", self.k.cylinder(base, axis, r, h))
             }
             _ => {
@@ -805,12 +937,7 @@ impl Evaluator<'_> {
             "tap" => need_f("tap")?.tap,
             "insert" => need_f("insert")?.insert_d,
             "counterbore" | "countersink" => plain_d.unwrap_or(need_f(&style)?.clearance),
-            _ => {
-                return err(
-                    "unsupported: `style: nut` (nut traps) is not implemented yet",
-                    args.get("style").expect("style").1,
-                );
-            }
+            _ => need_f("nut")?.clearance,
         };
         let r0 = (d + fit) / 2.0;
         let main = ["style", "at"];
@@ -875,11 +1002,14 @@ impl Evaluator<'_> {
                     std::f64::consts::TAU,
                 )
                 .map_err(|e| self.kfail(args, &main, e))?;
+            if style == "nut" {
+                tool = self.nut_trap(body, args, tool, origin, &frame, r0, fit, depth)?;
+            }
             let mut named: Named = Vec::new();
             for (k, f) in tool.named.drain(..) {
                 let role = match k.as_str() {
-                    "wall" | "cb_wall" | "csk" => "walls",
-                    "floor" | "cb_floor" => "floors",
+                    "wall" | "cb_wall" | "csk" | "nut_wall" => "walls",
+                    "floor" | "cb_floor" | "nut_floor" => "floors",
                     _ => continue,
                 };
                 merge_named(&mut named, vec![(role.into(), f)]);
@@ -916,6 +1046,207 @@ impl Evaluator<'_> {
         self.commit(body, c, "hole", args, vec![])
     }
 
+    /// `hole … style: nut`: a hex pocket, `nut_af + fit` across flats and
+    /// `nut_h` deep, at the far side of the hole (where the drill leaves
+    /// the body, or at `depth:`), fused onto the clearance hole `tool`.
+    /// Two flats are parallel to the `on:` face's u axis.
+    #[allow(clippy::too_many_arguments)]
+    fn nut_trap(
+        &mut self,
+        body: usize,
+        args: &Args,
+        tool: OpResult,
+        origin: Vec3,
+        frame: &Frame,
+        r0: f64,
+        fit: f64,
+        depth: Option<f64>,
+    ) -> EResult<OpResult> {
+        let main = ["style"];
+        let Some(Value::Fastener(f)) = args.subject.as_ref().map(|(v, _)| v) else {
+            unreachable!("checked by the caller")
+        };
+        let drill = geom::scale(frame.n, -1.0);
+        let far = match depth {
+            Some(d) => d,
+            None => {
+                // where the drill leaves the material: the far end of the
+                // body's part inside the clearance hole
+                let cur = self.bodies[body].timeline.current().expect("material");
+                let l = self.through_len(body, origin);
+                let probe = self
+                    .k
+                    .cylinder(origin, drill, r0, l)
+                    .and_then(|c| self.k.boolean(BoolOp::Common, cur, c.shape))
+                    .and_then(|c| self.k.edges(c.shape))
+                    .map_err(|e| self.kfail(args, &main, e))?;
+                probe
+                    .iter()
+                    .flat_map(|e| [e.p0, e.p1, e.mid])
+                    .map(|p| geom::dot(geom::sub(p, origin), drill))
+                    .fold(0.0, f64::max)
+            }
+        };
+        if far <= f.nut_h + 1e-9 {
+            return err(
+                format!(
+                    "the hole is not deeper than its nut trap ({}mm)",
+                    crate::value::fmt_num(f.nut_h)
+                ),
+                args.range,
+            );
+        }
+        // across flats → circumradius; vertices on ±u, so flats ∥ u
+        let rc = (f.nut_af + fit) / 3f64.sqrt();
+        let pts: Vec<Vec2> = (0..6)
+            .map(|k| {
+                let a = std::f64::consts::FRAC_PI_3 * k as f64;
+                [rc * a.cos(), rc * a.sin()]
+            })
+            .collect();
+        let segs: Vec<Seg> = (0..6)
+            .map(|i| Seg::Line {
+                a: pts[i],
+                b: pts[(i + 1) % 6],
+                tag: "nut_wall".into(),
+            })
+            .collect();
+        let region = Region {
+            loops: vec![RegionLoop::Path(segs)],
+            program: vec![RegionOp::Loop(0)],
+        };
+        // from the far side back towards the `on:` face
+        let plane = Plane {
+            origin: geom::add(origin, geom::scale(drill, far)),
+            normal: frame.n,
+            u_axis: frame.u,
+        };
+        let mut hex = self
+            .k
+            .extrude_region(&plane, &region, f.nut_h, 0.0)
+            .map_err(|e| self.kfail(args, &main, e))?;
+        hex.named = hex
+            .named
+            .drain(..)
+            .filter_map(|(k, f)| match k.as_str() {
+                "end" => Some(("nut_floor".to_string(), f)),
+                "nut_wall" => Some((k, f)),
+                _ => None,
+            })
+            .collect();
+        let r = self
+            .k
+            .boolean(BoolOp::Fuse, tool.shape, hex.shape)
+            .map_err(|e| self.kfail(args, &main, e))?;
+        let (h0, h1) = (&r.history.operands[0], &r.history.operands[1]);
+        let mut named = map_named(&tool.named, h0);
+        merge_named(&mut named, map_named(&hex.named, h1));
+        Ok(OpResult {
+            shape: r.shape,
+            history: Default::default(),
+            named,
+        })
+    }
+
+    /// `push <faces> by: d` (§7.1, §15.3): each planar face is swept along
+    /// its outward normal; a positive `by:` joins the prism, a negative one
+    /// cuts it. Coplanar faces are merged afterwards so the neighbouring
+    /// faces grow or shrink, and each pushed face continues as its moved
+    /// cap (so `b.top` still means the top after `push b.top by: 5`).
+    fn push(&mut self, body: usize, args: &Args) -> EResult<Value> {
+        let Some(shape) = self.bodies[body].timeline.current() else {
+            return err("`push` before any material", args.head_range);
+        };
+        let (sv, sr) = self.subject(args)?;
+        let Value::Faces(fs) = sv else {
+            return err(format!("`push` takes faces, found {}", sv.type_name()), sr);
+        };
+        let fs = self.faces_now(fs, sr)?;
+        if fs.body != body {
+            return err("these faces belong to another body", sr);
+        }
+        if fs.faces.is_empty() {
+            return Err(Box::new(
+                Diagnostic::error(format!("`{}` resolves to no faces", fs.desc), sr)
+                    .with_label("nothing to push"),
+            ));
+        }
+        let (bv, br) = self.need(args, "by")?;
+        let by = self.to_length(bv, br)?;
+        if by.abs() < 1e-9 {
+            return err("`push by:` must not be zero", br);
+        }
+        let infos = self.face_infos(&fs)?;
+        // one prism per normal direction, each along its own normal
+        let mut groups: Vec<(Vec3, Vec<u32>)> = Vec::new();
+        for &f in &fs.faces {
+            let fi = &infos[f as usize];
+            if fi.surface != SurfaceKind::Plane {
+                return Err(Box::new(
+                    Diagnostic::error("unsupported: push on a non-planar face", sr)
+                        .with_label(format!("`{}` includes a curved face", fs.desc)),
+                ));
+            }
+            match groups
+                .iter_mut()
+                .find(|(n, _)| geom::dot(*n, fi.normal) > 1.0 - 1e-9)
+            {
+                Some((_, g)) => g.push(f),
+                None => groups.push((fi.normal, vec![f])),
+            }
+        }
+        let main = ["by"];
+        let op = if by > 0.0 { BoolOp::Fuse } else { BoolOp::Cut };
+        let mut tools = Vec::new();
+        for (_, g) in &groups {
+            let t = self
+                .k
+                .extrude_faces(shape, g, by, 0.0)
+                .map_err(|e| self.kfail(args, &main, e))?;
+            tools.push(t);
+        }
+        let mut c = self.composite(body);
+        for (gi, mut t) in tools.into_iter().enumerate() {
+            let cap = t.named("end").unwrap_or(&[]).to_vec();
+            t.named = vec![(format!("cap{gi}"), cap)];
+            c.tool(self, op, t)
+                .map_err(|e| self.kfail(args, &main, e))?;
+        }
+        let merged = self
+            .k
+            .unify(c.shape.expect("shape"))
+            .map_err(|e| self.kfail(args, &main, e))?;
+        c.unary(merged);
+        let mut ends: Vec<u32> = Vec::new();
+        let caps: Vec<Vec<u32>> = (0..groups.len())
+            .map(|gi| {
+                let key = format!("cap{gi}");
+                c.named
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, f)| f.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        if let Some(h) = c.hist.as_mut() {
+            for ((_, g), cap) in groups.iter().zip(&caps) {
+                if cap.is_empty() {
+                    continue; // pushed out of existence: the reference ends here
+                }
+                for &f in g {
+                    h.faces[f as usize].fate = Fate::Modified(cap.clone());
+                }
+            }
+        }
+        for cap in caps {
+            ends.extend(cap);
+        }
+        ends.sort_unstable();
+        ends.dedup();
+        c.named = vec![("end".into(), ends)];
+        self.commit(body, c, "push", args, vec![])
+    }
+
     fn mirror(&mut self, body: usize, args: &Args) -> EResult<Value> {
         let Some(shape) = self.bodies[body].timeline.current() else {
             return err("`mirror` before any material", args.head_range);
@@ -933,13 +1264,35 @@ impl Evaluator<'_> {
             .map_err(|e| self.kfail(args, &["plane"], e))?;
         let mut c = self.composite(body);
         if keep {
-            let tool = OpResult {
-                shape: res.shape,
-                history: Default::default(),
-                named: vec![],
-            };
-            c.tool(self, BoolOp::Fuse, tool)
+            let r = self
+                .k
+                .boolean(BoolOp::Fuse, shape, res.shape)
                 .map_err(|e| self.kfail(args, &["plane"], e))?;
+            // Every face and edge continues as itself and its mirror image
+            // (§8), so references made before the mirror cover both.
+            let mut ops = r.history.operands.into_iter();
+            let mut h0 = ops.next().expect("operand 0");
+            let h1 = ops.next().expect("operand 1");
+            let img = &res.history.operands[0];
+            let both = |own: &mut [makeshift_kernel::SubShapeHistory],
+                        image: &[makeshift_kernel::SubShapeHistory],
+                        fused: &[makeshift_kernel::SubShapeHistory]| {
+                for (i, h) in own.iter_mut().enumerate() {
+                    let mut d: Vec<u32> = h.descendants().to_vec();
+                    for &j in image[i].descendants() {
+                        d.extend_from_slice(fused[j as usize].descendants());
+                    }
+                    d.sort_unstable();
+                    d.dedup();
+                    if !d.is_empty() {
+                        h.fate = Fate::Modified(d);
+                    }
+                }
+            };
+            both(&mut h0.faces, &img.faces, &h1.faces);
+            both(&mut h0.edges, &img.edges, &h1.edges);
+            c.chain(h0);
+            c.shape = Some(r.shape);
         } else {
             c.unary(res);
         }

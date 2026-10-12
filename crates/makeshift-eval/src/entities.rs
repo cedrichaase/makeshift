@@ -5,10 +5,10 @@ use makeshift_kernel::Vec2;
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, Lit};
 use crate::sketch::{self, Entity, NumLit, PointCtl, PointLit, RotLit, SizeLit};
-use makeshift_syntax::SyntaxKind;
-use makeshift_syntax::ast::Expr;
 use crate::text;
 use crate::value::Value;
+use makeshift_syntax::SyntaxKind;
+use makeshift_syntax::ast::Expr;
 
 /// Compass anchor → position of `at:` within the bounds, each in −1..1.
 pub(crate) fn anchor2(s: &str) -> Option<Vec2> {
@@ -129,14 +129,24 @@ fn point_ctls(args: &Args) -> Vec<PointCtl> {
             let lit = match inner.as_ref().and_then(Lit::of) {
                 Some(Lit::Tuple(v)) if v.len() == 2 => {
                     let n = |x: &Option<Lit>| match x {
-                        Some(Lit::Num { range, value, unit_mm, .. }) => Some((*range, *value, *unit_mm)),
+                        Some(Lit::Num {
+                            range,
+                            value,
+                            unit_mm,
+                            ..
+                        }) => Some((*range, *value, *unit_mm)),
                         _ => None,
                     };
                     n(&v[0]).zip(n(&v[1]))
                 }
                 _ => None,
             };
-            PointCtl { label: l.name.clone(), range: l.range, lit, hint }
+            PointCtl {
+                label: l.name.clone(),
+                range: l.range,
+                lit,
+                hint,
+            }
         })
         .collect()
 }
@@ -157,7 +167,11 @@ fn rotation(args: &Args, pivot: Vec2) -> Result<RotLit, String> {
                 .ok_or_else(|| "`angle:` is computed: rotate it in code".to_string())?,
         ),
     };
-    Ok(RotLit { angle, insert_at, pivot })
+    Ok(RotLit {
+        angle,
+        insert_at,
+        pivot,
+    })
 }
 
 impl Evaluator<'_> {

@@ -81,19 +81,35 @@ fn entities_carry_their_point_labels_and_names() {
     let src = "sketch s on: xz\n  l1 = line from: (0, 0) to: (30, 0)\n  l2 = line from: l1.end to: (30, 2cm)\n  l3 = line from: l2.end to: l1.start\n  r = rect at: (50, 0) size: (10, 4) angle: 30deg\n  rect at: (80, 0) size: (4, 4)\n";
     let (_, o) = eval(src);
     let s = &o.sketches[0];
-    let names: Vec<_> = s.entities.iter().map(|e| (e.name.as_deref(), e.kind)).collect();
+    let names: Vec<_> = s
+        .entities
+        .iter()
+        .map(|e| (e.name.as_deref(), e.kind))
+        .collect();
     assert_eq!(
         names,
-        [(Some("l1"), "line"), (Some("l2"), "line"), (Some("l3"), "line"), (Some("r"), "rect"), (None, "rect")]
+        [
+            (Some("l1"), "line"),
+            (Some("l2"), "line"),
+            (Some("l3"), "line"),
+            (Some("r"), "rect"),
+            (None, "rect")
+        ]
     );
     let l2 = &s.entities[1];
     assert_eq!(l2.path, vec![[30.0, 0.0], [30.0, 20.0]]);
     assert!(!l2.closed);
     assert_eq!(l2.points.len(), 2);
-    assert_eq!((l2.points[0].label.as_str(), &src[l2.points[0].range]), ("from", "l1.end"));
+    assert_eq!(
+        (l2.points[0].label.as_str(), &src[l2.points[0].range]),
+        ("from", "l1.end")
+    );
     assert!(l2.points[0].lit.is_none());
-    let (x, y) = l2.points[1].lit.clone().unwrap();
-    assert_eq!((&src[x.0], x.1, &src[y.0], y.1, y.2), ("30", 30.0, "2", 20.0, 10.0));
+    let (x, y) = l2.points[1].lit.unwrap();
+    assert_eq!(
+        (&src[x.0], x.1, &src[y.0], y.1, y.2),
+        ("30", 30.0, "2", 20.0, 10.0)
+    );
     assert!(!l2.points[1].hint);
     // a closed chain is a profile
     assert!(s.profile.is_ok());
@@ -119,15 +135,33 @@ fn constrained_sketches_report_hints_solved_values_and_freedom() {
     let u: Vec<_> = sol
         .unknowns
         .iter()
-        .map(|u| (&src[u.lit.clone().unwrap().0], u.hint, (u.value * 1e6).round() / 1e6, u.free))
+        .map(|u| {
+            (
+                &src[u.lit.unwrap().0],
+                u.hint,
+                (u.value * 1e6).round() / 1e6,
+                u.free,
+            )
+        })
         .collect();
-    assert_eq!(u, [("29", 29.0, 30.0, false), ("1", 1.0, 0.0, false), ("15", 15.0, 15.0, true), ("20", 20.0, 20.0, true)]);
+    assert_eq!(
+        u,
+        [
+            ("29", 29.0, 30.0, false),
+            ("1", 1.0, 0.0, false),
+            ("15", 15.0, 15.0, true),
+            ("20", 20.0, 20.0, true)
+        ]
+    );
     assert_eq!(s.constraints.len(), 2);
     assert!(s.entities[0].points[1].hint);
     // the entities carry the solved geometry
     assert!((s.entities[0].path[1][0] - 30.0).abs() < 1e-6);
     // fully constrained: no freedom left
-    let full = src.replace("horizontal(l1)\n", "horizontal(l1)\n  constrain l2.length == 25\n  constrain l3.length == 25\n");
+    let full = src.replace(
+        "horizontal(l1)\n",
+        "horizontal(l1)\n  constrain l2.length == 25\n  constrain l3.length == 25\n",
+    );
     let (_, o) = eval(&full);
     let sol = o.sketches[0].solution.as_ref().unwrap();
     assert_eq!(sol.dof, 0);

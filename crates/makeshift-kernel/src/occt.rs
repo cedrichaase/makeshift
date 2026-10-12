@@ -698,6 +698,11 @@ impl Kernel for OcctKernel {
             .collect())
     }
 
+    fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>> {
+        ffi::face_distances(self.get(s, "face_distances")?, faces, v3(p))
+            .map_err(err("face_distances"))
+    }
+
     fn solid_count(&self, s: ShapeId) -> KResult<u32> {
         Ok(ffi::solid_count(self.get(s, "solid_count")?))
     }
@@ -735,5 +740,40 @@ impl Kernel for OcctKernel {
         }
         self.face_cache.borrow_mut().remove(&s.0);
         self.edge_cache.borrow_mut().remove(&s.0);
+    }
+
+    fn revolve_faces(
+        &mut self,
+        s: ShapeId,
+        faces: &[FaceIdx],
+        axis_origin: Vec3,
+        axis_dir: Vec3,
+        angle: f64,
+    ) -> KResult<OpResult> {
+        let mut n = Vec::new();
+        let out = ffi::revolve_faces(
+            self.get(s, "revolve")?,
+            faces,
+            v3(axis_origin),
+            v3(axis_dir),
+            angle,
+            &mut n,
+        )
+        .map_err(err("revolve"))?;
+        self.check("revolve", &out)?;
+        Ok(OpResult {
+            shape: self.insert(out),
+            history: History::default(),
+            named: named(n),
+        })
+    }
+
+    fn write_step(&self, parts: &[(String, ShapeId)]) -> KResult<Vec<u8>> {
+        let mut list = ffi::new_shape_list();
+        for (_, p) in parts {
+            ffi::shape_list_push(list.pin_mut(), self.get(*p, "step")?);
+        }
+        let names: Vec<String> = parts.iter().map(|(n, _)| n.clone()).collect();
+        ffi::write_step(&list, &names).map_err(err("step"))
     }
 }

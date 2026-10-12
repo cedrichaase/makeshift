@@ -251,17 +251,20 @@ No other example changed. All still pass `fmt --check` and `check`.
 - **`text`** (02, 05) is unsupported. `Font_BRepTextBuilder` needs a font
   file, and §15.7 (a shipped, deterministic font) is undecided, so a system
   font would break "same input, same output".
-- Not implemented, each reported as `unsupported: …`: `push`, `style: nut`,
-  `draft:` on `cut`, `symmetric:` on face extrudes, cutting with a face as
-  the profile, STEP export. (`offset`, `polyline round:`, `sketch.only` /
-  `.region_near` and `symmetric(...)` constraints were added on
-  2026-10-12; `offset` of text or of a region, and offsets that would split
-  an outline, are still `unsupported`.)
-- **The §8.1 stability warning** (a reference's cardinality changes between
-  two evaluations) needs state that outlives one evaluation, so it belongs
-  to the editor loop. It is not done.
-- **Mirrored copies have no generator names.** Only the original's faces
-  keep theirs after `mirror`.
+- Not implemented, each reported as `unsupported: …`: `offset` of text or
+  of a region, and offsets that would split an outline. (`offset`,
+  `polyline round:`, `sketch.only` / `.region_near` and `symmetric(...)`
+  constraints, then `push`, `style: nut`, `draft:` on `cut`, face profiles
+  and STEP export were added on 2026-10-12.)
+- **The §8.1 stability warning** (2026-10-12: done). Every reference
+  records its face or edge count at its point of use under a key made of
+  the enclosing top-level and body statements (binding name, or kind and
+  ordinal), the reference text and its occurrence (`Outcome::ref_counts`).
+  `Session` compares consecutive evaluations; the app keeps one for the
+  document's renders. Only keys present in both are compared, and a
+  changed reference that contains another changed one is not reported.
+- ~~Mirrored copies have no generator names.~~ Since 2026-10-12 the
+  mirror step's history maps each face to itself and its image (§8).
 - **Coplanar faces from 3D booleans are not merged** (`UnifySameDomain` runs
   only on 2D profiles). The topology is valid, just with more faces.
 - **Performance:** 06_knob takes about 1 s. Nearly all of it is one OCCT
@@ -273,9 +276,14 @@ No other example changed. All still pass `fmt --check` and `check`.
   parallel BOP was tried on the baseplate without gain; see "Performance:
   long bodies".)
 - The 3MF output has not been opened in a slicer yet (same as the spike).
-- Errors stop evaluation at the first one. There is no recovery, so a
-  "last good model" for the viewport (§13) needs the caller to keep the
-  previous `Outcome`.
+- Errors (2026-10-12): a failing top-level statement no longer stops
+  evaluation (`Evaluator::run` returns every error). The scopes and
+  context are reset, and the names the statement would have bound
+  (its own, plus names bound in a sketch, loop or `if` block) are
+  *poisoned*: using one raises a marked error that is dropped, so one
+  cause gives one error. Inside a body the first error still ends the
+  body. A failed evaluation still returns no `Outcome`, so a "last good
+  model" for the viewport (§13) needs the caller to keep the previous one.
 
 ## Tests
 

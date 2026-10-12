@@ -908,6 +908,22 @@ mod tests {
         assert_eq!(m.triangle_count(), 0);
     }
 
+    #[test]
+    fn session_renders_warn_when_a_reference_count_changes() {
+        let before = format!("{BOX}  t = b.top\n");
+        let after = format!("{BOX}  sketch s on: b.top\n    rect size: (4, 40)\n  cut s depth: 5\n  t = b.top\n");
+        let mut session = Session::new();
+        let cancel = Cancel::new();
+        let warned = |meta: &Meta| meta.diagnostics.iter().any(|d| d.message.contains("now resolves to 2 faces"));
+        let (_, meta) = render_cancellable(&before, &cancel, Some(&mut session));
+        assert!(meta.ok && !warned(&meta), "{:?}", meta.diagnostics);
+        // a candidate render neither warns nor moves the baseline
+        let (_, meta) = render_cancellable(&after, &cancel, None);
+        assert!(meta.ok && !warned(&meta));
+        let (_, meta) = render_cancellable(&after, &cancel, Some(&mut session));
+        assert!(meta.ok && warned(&meta), "{:?}", meta.diagnostics);
+    }
+
     fn edge_by_ref<'a>(meta: &'a Meta, r: &str) -> &'a EdgeRow {
         meta.edges
             .iter()

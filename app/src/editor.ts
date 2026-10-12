@@ -8,6 +8,7 @@ import {
   Decoration,
   EditorView,
   GutterMarker,
+  type KeyBinding,
   WidgetType,
   drawSelection,
   gutter,
@@ -200,26 +201,116 @@ const eyes = StateField.define<RangeSet<GutterMarker>>({
 const flash = decoField();
 const featureMark = decoField();
 const diagMarks = decoField();
+/** Uses of deleted names (spec §13 "Delete a feature"), in live-document offsets. */
+const nameMarks = decoField();
+
+/** A one-click fix offered on a diagnostic. */
+export interface DiagFix {
+  kind: "delete-dependants";
+  /** The name whose binding is gone. */
+  name: string;
+  label: string;
+}
+
+/** A diagnostic as the editor shows it: optionally with a quick fix. */
+export type EditorDiag = Diag & { fix?: DiagFix };
+
+/** What clicking a diagnostic's message or its fix does. */
+interface DiagHandlers {
+  click(d: EditorDiag): void;
+  fix(f: DiagFix): void;
+}
+
+/**
+ * The quick fix for an evaluator diagnostic, if any: an undefined name gets
+ * "delete dependants" (spec §13). Pure, for testing.
+ */
+export function quickFixFor(d: Diag): DiagFix | undefined {
+  const m = /^undefined name `([A-Za-z_][A-Za-z0-9_]*)`/.exec(d.message);
+  return m ? { kind: "delete-dependants", name: m[1], label: "delete dependants" } : undefined;
+}
 
 /** The diagnostic's message after the end of its line (spec §13: errors located in the text). */
 class DiagWidget extends WidgetType {
-  constructor(readonly d: Diag) {
+  constructor(
+    readonly d: EditorDiag,
+    readonly on: DiagHandlers | null,
+  ) {
     super();
   }
   eq(o: DiagWidget): boolean {
-    return o.d.message === this.d.message && o.d.severity === this.d.severity;
+    return (
+      o.d.message === this.d.message &&
+      o.d.severity === this.d.severity &&
+      o.d.from === this.d.from &&
+      o.d.fix?.name === this.d.fix?.name
+    );
   }
   toDOM(): HTMLElement {
     const el = document.createElement("span");
     el.className = `cm-diag-message cm-diag-${this.d.severity}`;
-    el.textContent = this.d.label ? `${this.d.message} (${this.d.label})` : this.d.message;
-    if (this.d.help) el.title = `help: ${this.d.help}`;
+    const msg = document.createElement("span");
+    msg.className = "cm-diag-text";
+    msg.textContent = this.d.label ? `${this.d.message} (${this.d.label})` : this.d.message;
+    msg.title = (this.d.help ? `help: ${this.d.help}\n` : "") + "click to show it in the model";
+    el.append(msg);
+    const on = this.on;
+    if (on) {
+      msg.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        on.click(this.d);
+      });
+    }
+    const fix = this.d.fix;
+    if (fix && on) {
+      const b = document.createElement("button");
+      b.className = "cm-diag-fix";
+      b.textContent = fix.label;
+      b.title = `remove every statement that uses \`${fix.name}\`, and what depends on those`;
+      b.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        on.fix(fix);
+      });
+      el.append(b);
+    }
     return el;
   }
 }
 
+/** The ranges of the new document a change set wrote, for range formatting. Pure, for testing. */
+export function touchedRanges(changes: ChangeSet): [number, number][] {
+  const out: [number, number][] = [];
+  changes.iterChangedRanges((_fa, _ta, fromB, toB) => out.push([fromB, toB]));
+  return out;
+}
+
+/**
+ * A GUI edit followed by the formatter's changes to the statements it
+ * touched (`extra`, in offsets of the edited document), as one change set:
+ * one transaction, one undo step. Pure, for testing.
+ */
+export function withFormatting(changes: ChangeSet, extra: TextChange[] | null): ChangeSet {
+  return extra?.length ? changes.compose(ChangeSet.of(extra, changes.newLength)) : changes;
+}
+
+/** Options of {@link createEditor}. */
+export interface EditorOptions {
+  /** Extra key bindings, ahead of the defaults (F2 rename, delete statement). */
+  keys?: KeyBinding[];
+  /**
+   * Format the statements of `doc` touching `ranges` (spec §13 "Minimal
+   * edits"): the changes, in `doc` offsets, or null to leave it as it is.
+   */
+  formatTouched?: (doc: string, ranges: [number, number][]) => Promise<TextChange[] | null>;
+  /** A diagnostic's message was clicked. */
+  onDiagnosticClick?: (d: EditorDiag) => void;
+  /** A diagnostic's quick fix was clicked. */
+  onFix?: (f: DiagFix) => void;
+}
+
 /** Decorations for diagnostics already mapped onto `state`'s document. Pure, for testing. */
-export function diagnosticDecorations(state: EditorState, diags: Diag[]): DecorationSet {
+export function diagnosticDecorations(state: EditorState, diags: EditorDiag[], on: DiagHandlers | null = null): DecorationSet {
   const ranges = [];
   const len = state.doc.length;
   for (const d of diags) {
@@ -231,7 +322,7 @@ export function diagnosticDecorations(state: EditorState, diags: Diag[]): Decora
     }
     const line = state.doc.lineAt(from);
     ranges.push(Decoration.line({ class: `cm-diag-line-${d.severity}` }).range(line.from));
-    ranges.push(Decoration.widget({ widget: new DiagWidget(d), side: 1 }).range(line.to));
+    ranges.push(Decoration.widget({ widget: new DiagWidget(d, on), side: 1 }).range(line.to));
   }
   return Decoration.set(ranges, true);
 }
@@ -249,10 +340,19 @@ export interface ShiftEditor {
   applyFaceEdit(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
   /** The document as `applyFaceEdit` would leave it, without changing it; null if the span is stale. */
   faceEditSource(edit: FaceEdit, valueMm: number, tracker: ChangeTracker): string | null;
-  /** Apply changes (live document offsets) as one undoable viewport edit, flashed. */
-  applyChanges(changes: TextChange[]): void;
+  /**
+   * Apply changes (live document offsets) as one undoable viewport edit,
+   * flashed. The statements they touch are formatted in the same
+   * transaction (spec §13), so the edit lands once the formatter has
+   * answered; the promise resolves then.
+   */
+  applyChanges(changes: TextChange[]): Promise<void>;
+  /** Apply changes as one undoable edit, unformatted (rename, delete). */
+  applyRaw(changes: TextChange[], userEvent: string): void;
   /** Show diagnostics from the rendered revision (`tracker`) in the text. */
-  setDiagnostics(diags: Diag[], tracker: ChangeTracker): void;
+  setDiagnostics(diags: EditorDiag[], tracker: ChangeTracker): void;
+  /** Show diagnostics already in live-document offsets (uses of deleted names). */
+  setNameDiagnostics(diags: EditorDiag[]): void;
   /**
    * Highlight a feature's statement (a selected face's source), or clear it.
    * Without a tracker the span is already in live-document offsets.
@@ -269,8 +369,13 @@ export function createEditor(
   onDocChanged: (text: string, fromViewport: boolean) => void,
   onCaret: (pos: number | null) => void = () => {},
   onToggleBody: (name: string) => void = () => {},
+  opts: EditorOptions = {},
 ): ShiftEditor {
   const trackers = new Set<ChangeTracker>();
+  const handlers: DiagHandlers = {
+    click: (d) => opts.onDiagnosticClick?.(d),
+    fix: (f) => opts.onFix?.(f),
+  };
 
   const extensions: Extension[] = [
     eyes,
@@ -288,6 +393,7 @@ export function createEditor(
     flash.field,
     featureMark.field,
     diagMarks.field,
+    nameMarks.field,
     // Code, not prose: no iOS autocorrect, auto-capitalisation or smart quotes.
     EditorView.contentAttributes.of({
       autocorrect: "off",
@@ -295,7 +401,7 @@ export function createEditor(
       spellcheck: "false",
       inputmode: "text",
     }),
-    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    keymap.of([...(opts.keys ?? []), ...defaultKeymap, ...historyKeymap, indentWithTab]),
     EditorView.updateListener.of((u) => {
       if (u.selectionSet || u.focusChanged) onCaret(u.view.hasFocus ? u.state.selection.main.head : null);
       if (!u.docChanged) return;
@@ -322,6 +428,20 @@ export function createEditor(
         ".cm-diag-message": { marginLeft: "1.5em", fontStyle: "italic", textDecoration: "none" },
         ".cm-diag-message.cm-diag-error": { color: "#ff8080", textDecoration: "none" },
         ".cm-diag-message.cm-diag-warning": { color: "#e5c07b", textDecoration: "none" },
+        ".cm-diag-text": { cursor: "pointer" },
+        ".cm-diag-text:hover": { textDecoration: "underline" },
+        ".cm-diag-fix": {
+          marginLeft: "0.8em",
+          font: "inherit",
+          fontStyle: "normal",
+          fontSize: "11px",
+          padding: "0 6px",
+          color: "#d7dae0",
+          background: "#3a2326",
+          border: "1px solid #ff6b6b",
+          borderRadius: "3px",
+          cursor: "pointer",
+        },
       },
       { dark: true },
     ),
@@ -351,32 +471,65 @@ export function createEditor(
       if (typeof plan === "string") return null;
       return view.state.update({ changes: plan ?? [] }).state.doc.toString();
     },
-    applyChanges(plan) {
+    async applyChanges(plan) {
       if (!plan.length) return;
       const changes = view.state.changes(plan);
-      const marks = plan
-        .map((c) => ({ from: changes.mapPos(c.from, -1), to: changes.mapPos(c.to, 1) }))
-        .filter((r) => r.to > r.from)
-        .map((r) => Decoration.mark({ class: "cm-viewport-edit" }).range(r.from, r.to));
+      const dispatch = (all: ChangeSet) => {
+        const marks = plan
+          .map((c) => ({ from: all.mapPos(c.from, -1), to: all.mapPos(c.to, 1) }))
+          .filter((r) => r.to > r.from)
+          .map((r) => Decoration.mark({ class: "cm-viewport-edit" }).range(r.from, r.to));
+        view.dispatch({
+          // One transaction: one undo step, however many numbers it rewrites
+          // and however the formatter re-lays out the touched statements.
+          changes: all,
+          // `input.viewport` keeps it a normal, undoable text edit while still
+          // letting listeners tell GUI edits from typing.
+          userEvent: "input.viewport",
+          effects: [
+            flash.set.of(Decoration.set(marks, true)),
+            EditorView.scrollIntoView(Math.min(all.mapPos(plan[0].from), all.newLength), { y: "nearest" }),
+          ],
+        });
+        setTimeout(() => view.dispatch({ effects: flash.set.of(Decoration.none) }), 900);
+      };
+      const fmt = opts.formatTouched;
+      if (!fmt) return dispatch(changes);
+      // Format the touched statements (spec §13 "Minimal edits") before
+      // dispatching, so edit and formatting are one transaction.
+      const after = changes.apply(view.state.doc).toString();
+      const meanwhile = this.track();
+      let extra: TextChange[] | null = null;
+      try {
+        extra = await fmt(after, touchedRanges(changes));
+      } catch {
+        extra = null;
+      }
+      this.untrack(meanwhile);
+      if (!meanwhile.changes.empty) {
+        // Typed into meanwhile: apply the edit itself on top, unformatted.
+        return dispatch(changes.map(meanwhile.changes));
+      }
+      dispatch(withFormatting(changes, extra));
+    },
+    applyRaw(plan, userEvent) {
+      if (!plan.length) return;
+      const changes = view.state.changes(plan);
       view.dispatch({
-        // One transaction: one undo step, however many numbers it rewrites.
         changes,
-        // `input.viewport` keeps it a normal, undoable text edit while still
-        // letting listeners tell GUI edits from typing.
-        userEvent: "input.viewport",
-        effects: [
-          flash.set.of(Decoration.set(marks, true)),
-          EditorView.scrollIntoView(changes.mapPos(plan[0].from), { y: "nearest" }),
-        ],
+        userEvent,
+        effects: EditorView.scrollIntoView(Math.min(changes.mapPos(plan[0].from), changes.newLength), { y: "nearest" }),
       });
-      setTimeout(() => view.dispatch({ effects: flash.set.of(Decoration.none) }), 900);
     },
     setDiagnostics(diags, tracker) {
       const mapped = diags.flatMap((d) => {
         const s = mapSpan(d, tracker.changes);
         return s ? [{ ...d, ...s }] : [];
       });
-      view.dispatch({ effects: diagMarks.set.of(diagnosticDecorations(view.state, mapped)) });
+      view.dispatch({ effects: diagMarks.set.of(diagnosticDecorations(view.state, mapped, handlers)) });
+    },
+    setNameDiagnostics(diags) {
+      view.dispatch({ effects: nameMarks.set.of(diagnosticDecorations(view.state, diags, handlers)) });
     },
     highlightFeature(span, tracker) {
       const s = span ? (tracker ? mapSpan(span, tracker.changes) : span) : null;

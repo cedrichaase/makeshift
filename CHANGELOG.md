@@ -7,6 +7,127 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Drag any other face → `push`** (spec §13): a planar face that no
+  literal drives (a chamfer face, a polygon's side, a face several
+  features made) is draggable; the release appends `push <ref> by: <d>`
+  at the end of its body, with the most stable reference and a lazy
+  binding if needed (`chamfer1 = …`). Once pushed, dragging the face edits
+  that `push` (the latest one): `by:` may cross zero, and dragging it to 0
+  removes the line. Previewed like other push/pulls (prism ghost, then the
+  evaluated candidate); a value that doesn't evaluate is never committed.
+  Curved faces say why they can't be pushed. Faces driven by an
+  expression stay read-only. Payload: `meta.faces[].push`, and `FaceEdit`
+  gains `signed`, `remove` and `radial`; `FaceSource::pushable` in
+  `makeshift_eval::provenance`.
+- **Dragging a side face driven by a sketch dimension** (spec §13): the
+  side of an `extrude` or `cut` swept from a `rect` edits its `size:`
+  component and `at:` so the opposite side stays put (inserting `at:` when
+  missing; anchors, `angle:` and drafted sides are handled), a circle's
+  side edits `d:` / `r:` (a hole's wall shrinks the hole when pulled), and
+  a `line` with two literal points moves both. A sketch with constraints,
+  or an entity statement that makes several entities, falls back to
+  `push`. `Outcome::entity_dims` records what each entity statement wrote.
+- **Same feature and Shared** (design doc §3.3): the edge bar gains
+  **Same feature** (`feat.edges`); a face selection shows a small bar with
+  **Same feature** (one face → `boss.sides`, or `b.faces` for a cap or a
+  primitive's face) or **Shared** (two faces, or the faces of two
+  features → the edges between them, `edge(b.top, boss.sides)`, which then
+  get the fillet/chamfer handle). New `select_faces` command;
+  `refwriter::Expansion::Feature`, `Writer::expand_face`,
+  `Writer::shared_edges`, and `F.sides` / `F.faces` face candidates.
+- **Body gizmo** (design doc §4.3, spec §13): a selected body (double-click
+  a curved face or an edge) shows x/y/z arrows, a bed-plane square and
+  three rotation rings. Moving appends `move by: (dx, dy, dz)` at the end
+  of the body, or edits the trailing `move` (removed when it returns to
+  zero); 0.5 mm steps (Alt: 0.01 mm), and the z arrow snaps the body onto
+  the bed. A ring appends `rotate axis: z angle: 30deg`, or edits the
+  trailing rotate about the same axis; 15° steps (Alt: 0.1°), and a
+  double-click on a ring turns exactly 90°. The body's ghost follows the
+  pointer; the candidate is evaluated and the release commits the last
+  value that evaluated, as one undoable edit. `rotate` turns about the
+  world axis through the origin (§7.1), so each ring sits on that axis.
+  `MAKESHIFT_BENCH=selftest-push` runs push, re-push, move and rotate end
+  to end.
+- **Rename in the editor** (spec §13): F2 on a name opens a field at the
+  caret; Enter renames the binding and every use of it as one undoable
+  edit. Resolution follows the scoping rules (`makeshift_syntax::names`):
+  inner scopes and loop bodies, names bound in a loop or in every branch
+  of an `if … else` and used after it, sketch entity names unqualified and
+  qualified (`profile.foot`), macro namespaces (`s.post.top`), `def`
+  parameters with their call labels, and `{expr}` interpolations. A name
+  that is a keyword or built in, already bound in that scope, or that
+  would change what another name refers to is refused with a message.
+- **Delete a feature** (spec §13): ⇧⌘⌫ in the editor deletes the statement
+  at the caret; ⌘⌫ or Delete in the viewport deletes the selected face's
+  feature, or the selected body. Its lines go (block and `##` doc comment
+  included; a block left empty takes its owner along), as one undoable
+  edit. Every use of a name it bound is then marked in the text, "`cut1`
+  was deleted", with a **delete dependants** button that removes every
+  statement that uses it, transitively (`makeshift_syntax::stmt_edit`).
+  The evaluator's "undefined name" errors offer the same fix.
+- **Parameters drawer** (design doc §7.4): the toolbar's **Parameters**
+  lists every top-level `param` with its `##` doc comment: a slider with
+  `min:` and `max:` (stepping by `step:`), a number field otherwise, a
+  picker for `options: [...]` and fastener presets, a switch for booleans.
+  Changing one rewrites only the number of the default literal, keeping its
+  unit, rounded to 0.01 mm / 0.1°; the slider previews in the viewport, and
+  a value that doesn't evaluate is never committed (the last one that did
+  is). `makeshift_syntax::params` reads params, doc comments and labels.
+- **Errors located in the model** (spec §13): when an edit breaks
+  evaluation, the dimmed last good model shows in red what the error's
+  reference resolved to (`plate.end`, `l.top.edges`), or the faces of the
+  feature it is in. Clicking the message at the end of the line selects the
+  error's span and shows just that error in the model.
+- **GUI edits format the statements they touch** (spec §13 "Minimal
+  edits"): `makeshift_fmt::format_ranges` formats only the statement heads
+  overlapping given ranges and leaves the rest of the file byte-identical;
+  the app's viewport edits go through it in the same transaction, so one
+  undo still reverts the whole gesture.
+- **Evaluation goes on after an error** (spec §14): a failing top-level
+  statement (a body, a sketch, an `assert`, a binding) no longer stops
+  the program. Every independent error is reported, in source order. Names
+  the failed statement would have bound are poisoned: using them fails
+  quietly instead of repeating the error. Inside a body the first error
+  still ends the body.
+- **`body.face_near(p)`** (spec §8): picks the face nearest to `p`, by the
+  exact distance to the face (`Kernel::face_distances`, OCCT
+  `BRepExtrema_DistShapeShape`, which leaves triangulations alone), with
+  the same "fragile" warning as `edge_near`.
+- **`.bounds` on planar faces** (spec §4): in the face's sketch frame
+  (§6.2), so `.w` / `.h` run along u / v and `.min` / `.max` are vec2.
+  Works on coplanar face sets; curved faces are an error.
+- **`param` `options:` and `step:`** (spec §5) are enforced for the default
+  and for `-D` overrides. `step:` counts whole steps from `min:` (from 0
+  without it), to within 1e-6 of a step. Other labels on `param` warn, with
+  "did you mean".
+- **`==` / `!=` on tuples, points, lists and directions** (spec §4):
+  component-wise and exact; directions compare normalised
+  (`(0, 0, 2) == z`). They used to be always false.
+- **Shadowing lint** (spec §5): a binding in an inner scope (a body, a
+  sketch, a loop, an `if`, a macro body) that hides an outer name or a
+  built-in (`x`, `z`, `m3`, `floor`, …) warns. `def` parameters don't, and
+  top-level names (07's `param floor`) aren't inner scopes. Repeated
+  warnings (a loop, a solver re-run) are reported once.
+- **`help:` lines for reference errors** (spec §14): a face a `shell`
+  removed suggests the shell's `.inner` faces (`walls.inner.min(z)`); one a
+  `cut`, `hole`, `fillet` … removed suggests that feature's own faces
+  (`cut1.end`, `cut1.sides`, or a binding to add); a misspelt generated
+  name gets "did you mean" (`blk.tpo` → `.top`). The CLI prints them.
+- **`makeshift fmt --suggest-refs [--write]`** (spec §8): for every
+  `face_near` / `edge_near` pick, the most stable reference that names the
+  same faces or edges where the pick is used (resolved in the source cut
+  off before the pick's statement, so a fillet that consumes the picked
+  edge doesn't matter), with any lazy binding it needs. `--write` applies
+  them and formats. `makeshift_eval::suggest`,
+  `refwriter::write_face_reference`. Plain `fmt` still doesn't evaluate.
+- **Reference stability warning** (spec §8.1): `makeshift_eval::Session`
+  compares each evaluation with the previous one and warns at references
+  whose face or edge count changed. References are keyed by their text,
+  occurrence and enclosing statements (binding name, or kind and ordinal),
+  so edits elsewhere don't disturb the comparison
+  (`Outcome::ref_counts`, `stability_warnings`). The app keeps one session
+  for the document's own renders (`render(source, session, reset)`; drag
+  candidates don't take part), so the warning shows in the editor.
 - **`offset` sketch entity** (spec §6.3): `offset r by: 2mm` moves a
   closed entity's outline outward, or inward for a negative `by:`, with
   round joins where the outline would open up and sharp corners where it
@@ -220,7 +341,6 @@ yet, so changes are grouped by date until 0.1.0.
   - `MAKESHIFT_BENCH=selftest-sketch` cuts a rectangle into a face and
     extrudes a circle from the bed.
   - `body.edge_near(p)` picks (spec §8), with a "fragile" warning.
-    `face_near` reports `unsupported`.
 - **The app renders with the real evaluator** (macOS). `render` runs
   `makeshift-eval` on OCCT instead of the stub. All bodies are shown in
   model space, and the example picker loads the corpus.
@@ -321,6 +441,12 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **`.near(p)` uses the nearest point** of each face or edge, not its
+  centroid (spec §8). Ties within 1e-6 mm go to the closer centroid, then
+  the lower index; `edge_near` breaks ties the same way.
+- **Spec §3.5:** no longer cites "a block-taking `def`" as an example of a
+  command with a block; §9 defines no block arguments, and the evaluator
+  rejects a block after any command (wording fixed, behaviour unchanged).
 - **Faster evaluation of bodies built in many steps:** the Gridfinity
   baseplate (`13`) evaluates in 1.9 s instead of 3.0 s at 2 × 2 cells, and
   in 8.6 s instead of 20.9 s at 4 × 3; the output files are byte-identical.
@@ -378,11 +504,16 @@ yet, so changes are grouped by date until 0.1.0.
   - Push/pull follows only literals written in the feature itself. A
     `param`'s default isn't followed (`by: wall`), so most corpus faces
     aren't draggable yet: in 04_enclosure only the lid's lip cap is.
-  - Dragging a sketch-dimension side face, and `push` for every other face.
-  - The warning when a reference's face count changes between evaluations
-    (§8.1) needs an editor session that persists state.
+  - A side swept from a `line` is dragged only when both of its points
+    are plain literals; chained lines (`from: a.end`), hints and
+    constraints get a `push` instead. Rotated rects without `at:` too.
+  - The body gizmo has no snapping to other bodies' faces yet (only to
+    the bed), and no stronger detent at 90°.
   - Coplanar faces left by 3D booleans aren't merged.
-  - Evaluation stops at the first error.
+  - Inside a body, evaluation still stops at the body's first error.
+  - The `shell` help line is only reached when OCCT reports a shelled face
+    as removed; the open face normally survives as the rim (§8.1), so no
+    test covers it.
 - **Untested:**
   - `selftest-sketch` was only run with the screen locked, where WebKit
     suspends the page's timers after a few seconds. It got as far as the

@@ -1090,7 +1090,9 @@ impl Writer<'_> {
         {
             // the highest faces along `d` among those facing `d`, ties kept
             let facing: Vec<FaceIdx> = (0..self.faces.len() as FaceIdx)
-                .filter(|&f| self.planar(f) && dot(self.faces[f as usize].normal, a) > PARALLEL_TOL.cos())
+                .filter(|&f| {
+                    self.planar(f) && dot(self.faces[f as usize].normal, a) > PARALLEL_TOL.cos()
+                })
                 .collect();
             let best = facing
                 .iter()

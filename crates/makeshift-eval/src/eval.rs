@@ -293,10 +293,7 @@ fn stmt_key(s: &Stmt, ordinals: &mut HashMap<String, usize>) -> String {
         Stmt::Param(p) => ("param".to_string(), name(p.name())),
         Stmt::Sketch(k) => ("sketch".to_string(), name(k.name())),
         Stmt::Body(b) => ("body".to_string(), name(b.name())),
-        Stmt::Command(c) => (
-            name(c.head()).unwrap_or_else(|| "command".into()),
-            None,
-        ),
+        Stmt::Command(c) => (name(c.head()).unwrap_or_else(|| "command".into()), None),
         Stmt::For(_) => ("for".to_string(), None),
         Stmt::If(_) => ("if".to_string(), None),
         Stmt::Constrain(_) => ("constrain".to_string(), None),
@@ -954,13 +951,10 @@ impl<'a> Evaluator<'a> {
                     erange(&e),
                 )
                 .with_secondary(at, note.to_string())
-                .with_help(format!("the default and every -D {n}=… must satisfy it"))
+                .with_help(format!("the default and every -D {n}=… must satisfy it")),
             )
         };
-        let min = labels
-            .iter()
-            .find(|l| l.0 == "min")
-            .map(|l| l.1.clone());
+        let min = labels.iter().find(|l| l.0 == "min").map(|l| l.1.clone());
         for (ln, lv, lr, at) in &labels {
             match (ln.as_str(), &v, lv) {
                 ("min" | "max", Value::Num(a), Value::Num(b)) => {
@@ -1232,7 +1226,9 @@ impl<'a> Evaluator<'a> {
         if let Some(b) = self.current_body() {
             let _ = b;
         }
-        let constrained = sk.block().is_some_and(|b| crate::solver::has_constraints(&b));
+        let constrained = sk
+            .block()
+            .is_some_and(|b| crate::solver::has_constraints(&b));
         let (scope, sb) = match sk.block() {
             Some(b) if crate::solver::has_constraints(&b) => {
                 if self.solve.is_some() {
@@ -1854,11 +1850,9 @@ impl<'a> Evaluator<'a> {
         let seen = self.ref_seen.entry(base.clone()).or_insert(0);
         let key = format!("{base} | #{seen}");
         *seen += 1;
-        self.ref_counts.entry(key).or_insert(crate::RefCount {
-            kind,
-            count,
-            range,
-        });
+        self.ref_counts
+            .entry(key)
+            .or_insert(crate::RefCount { kind, count, range });
     }
 
     fn expr_value(&mut self, e: &Expr) -> EResult<Value> {
@@ -2369,11 +2363,12 @@ impl<'a> Evaluator<'a> {
                 };
                 p == q
             }
-            (Value::Dir(_), Value::Dir(_) | Value::Tuple(_))
-            | (Value::Tuple(_), Value::Dir(_)) => match (as_dir(a), as_dir(b)) {
-                (Some(p), Some(q)) => p == q,
-                _ => false,
-            },
+            (Value::Dir(_), Value::Dir(_) | Value::Tuple(_)) | (Value::Tuple(_), Value::Dir(_)) => {
+                match (as_dir(a), as_dir(b)) {
+                    (Some(p), Some(q)) => p == q,
+                    _ => false,
+                }
+            }
             (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => {
                 if x.len() != y.len() {
                     return Ok(false);
@@ -2804,5 +2799,23 @@ impl Args {
             }
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod builtin_name_tests {
+    /// The editor's rename (`makeshift_syntax::names`) keeps its own list
+    /// of built-in names; it must know every one the evaluator has.
+    #[test]
+    fn syntax_knows_every_builtin() {
+        use makeshift_syntax::names::is_builtin_name;
+        let mut names: Vec<&str> = super::SYMBOLS.to_vec();
+        names.extend(super::FUNCTIONS);
+        names.extend(crate::solver::PREDICATES.iter().map(|(n, _)| *n));
+        names.extend(crate::fastener::FASTENERS.iter().map(|f| f.name));
+        names.extend(["x", "y", "z", "xy", "xz", "yz", "center", "top_left", "bottom_front_right"]);
+        for n in names {
+            assert!(is_builtin_name(n), "makeshift_syntax::names does not know `{n}`");
+        }
     }
 }

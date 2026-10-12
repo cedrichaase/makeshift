@@ -16,7 +16,21 @@ import {
   saveFile,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
-import { createEditor, installGlobalHistoryKeys, type TextChange } from "./editor";
+import { undo } from "@codemirror/commands";
+import { createEditor, installGlobalHistoryKeys, mapSpan, quickFixFor, type EditorDiag, type TextChange } from "./editor";
+import {
+  deleteDependants,
+  deleteStatement,
+  formatTouched,
+  paramList,
+  renameSymbol,
+  renameTarget,
+  unresolvedUses,
+} from "./edit-services";
+import { startRename } from "./rename";
+import { DeleteFlow } from "./delete-feature";
+import { Customizer } from "./customizer";
+import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
 import { BodyGizmo } from "./body-gizmo";
@@ -161,20 +175,35 @@ async function main(): Promise<void> {
       }
       applied = mine;
       const meta = data.meta;
-      // Diagnostics refer to the source as rendered; map them onto the live text.
-      editor.setDiagnostics(meta.diagnostics, tracker);
+      // Diagnostics refer to the source as rendered; map them onto the live
+      // text. An undefined name gets the "delete dependants" fix (spec §13),
+      // unless the uses of a deleted name are already marked.
+      const diags: EditorDiag[] = meta.diagnostics.flatMap((d) => {
+        const fix = quickFixFor(d);
+        if (fix && deleteFlow.marks(fix.name)) return [];
+        return [fix ? { ...d, fix } : d];
+      });
+      editor.setDiagnostics(diags, tracker);
       const errors = meta.diagnostics.filter((d) => d.severity === "error");
       if (!meta.ok) {
         // Errors do not blank the viewport (spec §13): keep the last good
-        // mesh, dimmed. Its spans stay mapped through its own tracker.
+        // mesh, dimmed, with the error located in it. Its spans stay mapped
+        // through its own tracker.
+        liveErrors = errors.flatMap((d) => {
+          const s = mapSpan(d, tracker.changes);
+          return s ? [{ ...d, ...s }] : [];
+        });
         editor.untrack(tracker);
         viewport.setDimmed(true);
         viewport.resetDragPreview();
+        const located = showErrorsInModel();
         const first = errors[0];
         const line = first ? editor.view.state.doc.lineAt(Math.min(first.from, editor.view.state.doc.length)).number : 0;
-        setStatus(first ? `line ${line}: ${first.message}` : "evaluation failed", true);
+        const where = located.faces.length + located.edges.length ? " (shown in red in the model)" : "";
+        setStatus(first ? `line ${line}: ${first.message}${where}` : "evaluation failed", true);
         return;
       }
+      liveErrors = [];
       const fit = firstMesh || exampleSwitched;
       exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
@@ -222,6 +251,48 @@ async function main(): Promise<void> {
     cancelRender();
     clearTimeout(timer);
     timer = setTimeout(doRender, immediate ? 0 : DEBOUNCE_MS);
+    // text-only services: the params drawer and uses of deleted names
+    clearTimeout(textTimer);
+    textTimer = setTimeout(() => {
+      void customizer.refresh();
+      void deleteFlow.refresh();
+    }, DEBOUNCE_MS);
+  };
+  let textTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // --- errors located in the model (spec §13) ---------------------------------
+  // The errors of the newest render, in live-document offsets.
+  let liveErrors: EditorDiag[] = [];
+  /** Where an error is in the last good model (live offsets). */
+  const locate = (d: { from: number; to: number }): Located => {
+    if (!current) return { faces: [], edges: [], via: null };
+    const t = current.tracker.changes;
+    return locateDiagnostic(d, current.data.meta.refs ?? [], current.data.meta.faces, (s) => mapSpan(s, t));
+  };
+  const showErrorsInModel = (): Located => {
+    const all = mergeLocated(liveErrors.map(locate));
+    viewport.showError(all.faces, all.edges);
+    return all;
+  };
+  /** Clicking a diagnostic: select it in the text and show only it in the model. */
+  const focusDiagnostic = (d: EditorDiag) => {
+    const len = editor.view.state.doc.length;
+    const from = Math.min(d.from, len);
+    editor.view.dispatch({
+      selection: { anchor: from, head: Math.min(Math.max(d.to, from), len) },
+      scrollIntoView: true,
+    });
+    editor.view.focus();
+    const where = locate(d);
+    viewport.showError(where.faces, where.edges);
+    const line = editor.view.state.doc.lineAt(from).number;
+    const shown =
+      where.via === "reference"
+        ? " · what it referred to is shown in red"
+        : where.via === "feature"
+          ? " · its feature is shown in red"
+          : " · not in the last good model";
+    setStatus(`line ${line}: ${d.message}${shown}`, d.severity === "error");
   };
 
   // --- editor ----------------------------------------------------------------
@@ -262,7 +333,55 @@ async function main(): Promise<void> {
       visibility.toggle(name, current.data.meta);
       applyVisibility();
     },
+    {
+      keys: [
+        // Rename the symbol under the caret (spec §13).
+        { key: "F2", run: () => (void rename(), true) },
+        // Delete the statement at the caret (spec §13 "Delete a feature").
+        { key: "Mod-Shift-Backspace", run: (v) => (void deleteFlow.deleteAt(v.state.selection.main.head), true) },
+      ],
+      formatTouched,
+      onDiagnosticClick: (d) => focusDiagnostic(d),
+      onFix: (f) => void deleteFlow.deleteDependants(f.name),
+    },
   );
+
+  // --- rename, delete a feature (spec §13) ------------------------------------
+  const rename = () =>
+    startRename({
+      view: editor.view,
+      target: renameTarget,
+      rename: renameSymbol,
+      apply: (changes) => editor.applyRaw(changes, "input.rename"),
+      status: (t, e) => setStatus(t, e),
+    });
+  const deleteFlow = new DeleteFlow({
+    doc: () => editor.view.state.doc.toString(),
+    deleteStatement,
+    deleteDependants,
+    unresolvedUses,
+    apply: (changes) => editor.applyRaw(changes, "delete.statement"),
+    showUses: (diags) => editor.setNameDiagnostics(diags),
+    status: (t, e) => setStatus(t, e),
+  });
+  // ⌘⌫ / Delete in the viewport: delete the selected face's feature, or the
+  // selected body (design doc §4.4). Installed after the edge tool, whose
+  // fillet/chamfer bar handles its own Delete first.
+  const installDeleteKeys = () => window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || document.activeElement !== document.body) return;
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    const meta = current?.data.meta;
+    const first = viewport.selected[0];
+    if (!meta || !first || !current) return;
+    let span = null;
+    if (first.kind === "face") span = meta.faces[first.id]?.feature ?? null;
+    else if (first.kind === "body") span = meta.bodies?.find((b) => b.name === first.name)?.span ?? null;
+    if (!span) return setStatus("select a face or a body to delete its statement", true);
+    const live = mapSpan(span, current.tracker.changes);
+    if (!live) return;
+    e.preventDefault();
+    void deleteFlow.deleteAt(live.from);
+  });
 
   // --- body visibility (design doc §4.5): view state, never written to the text
   const visibility = new BodyVisibility();
@@ -327,6 +446,21 @@ async function main(): Promise<void> {
     },
     status: toolDeps.status,
   });
+  installDeleteKeys();
+
+  // --- the Parameters drawer (design doc §7.4) -----------------------------
+  const customizer = new Customizer({
+    container: $("viewport"),
+    toggle: $("params"),
+    doc: () => editor.view.state.doc.toString(),
+    params: paramList,
+    apply: (changes) => editor.applyChanges(changes),
+    preview,
+    restore: () => {
+      if (current) viewport.setMesh(current.data, { fit: false });
+    },
+    status: (t, e) => setStatus(t, e),
+  });
 
   // --- document: which file the text belongs to, and unsaved changes ------
   const fileName = $("file-name");
@@ -343,6 +477,7 @@ async function main(): Promise<void> {
     Object.assign(docState, { name, path, savedText: text });
     exampleSwitched = true;
     visibility.reset();
+    deleteFlow.reset();
     editor.setText(text);
     updateTitle(text);
   };
@@ -907,6 +1042,85 @@ async function main(): Promise<void> {
     }
     out.undo_restored = doc() === src;
     log(`SELFTEST-PUSH ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-editor") {
+    // Editor services end to end (spec §13): rename (and a refused one),
+    // formatting of a GUI-written edit as one undo step, the Parameters
+    // drawer, delete a feature with its uses marked and the error located in
+    // the model, then "delete dependants".
+    const settle = async (pred: () => boolean, ms = 20000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const out: Record<string, unknown> = {};
+    const src =
+      "makeshift 0.1\n\n## Plate thickness\nparam t = 3mm min: 1mm max: 10mm\n\nbody plate\n" +
+      "  w = 40\n  b = box size: (w, 30, t)\n  fillet b.top.edges r: 1\n\nexport plate\n";
+    loadDocument("selftest", "", src);
+    out.rendered = await settle(() => current?.source === src);
+    const key = (init: KeyboardEventInit) =>
+      editor.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    // rename b → base (F2, type, Enter)
+    editor.view.focus();
+    editor.view.dispatch({ selection: { anchor: src.indexOf("b = box") } });
+    key({ key: "F2", code: "F2" });
+    const input = () => document.querySelector<HTMLInputElement>(".rename-box input");
+    await settle(() => !!input());
+    out.rename_prefill = input()?.value;
+    const type = (v: string) => {
+      input()!.value = v;
+      input()!.dispatchEvent(new Event("input"));
+      input()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+    type("base");
+    out.renamed = await settle(() => doc().includes("base = box") && doc().includes("fillet base.top.edges"));
+    // a conflicting name is refused with a message
+    editor.view.dispatch({ selection: { anchor: doc().indexOf("base = box") } });
+    key({ key: "F2", code: "F2" });
+    await settle(() => !!input());
+    type("w");
+    await settle(() => !!document.querySelector(".rename-box.error"));
+    out.rename_refused = document.querySelector(".rename-message")?.textContent;
+    input()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    out.unchanged_after_refusal = doc().includes("base = box");
+    // a sloppy GUI edit is formatted in the same transaction; one undo restores
+    const before = doc();
+    const at = before.indexOf("box size: (w, 30, t)");
+    await editor.applyChanges([{ from: at, to: at + "box size: (w, 30, t)".length, insert: "box size:(w,32,t)" }]);
+    out.formatted = doc().includes("box size: (w, 32, t)");
+    undo(editor.view);
+    out.one_undo = doc() === before;
+    // the Parameters drawer: a doc'd param with a slider; setting it rewrites the literal
+    $("params").click();
+    const slider = () => document.querySelector<HTMLInputElement>(".params-row input[type=range]");
+    await settle(() => !!slider());
+    out.param_doc = document.querySelector(".params-doc")?.textContent;
+    out.param_value = document.querySelector(".params-value")?.textContent;
+    await settle(() => current?.source === doc());
+    slider()!.value = "5";
+    slider()!.dispatchEvent(new Event("input"));
+    slider()!.dispatchEvent(new Event("change"));
+    out.param_committed = await settle(() => doc().includes("param t = 5mm min: 1mm max: 10mm"));
+    $("params").click();
+    out.rendered_after_param = await settle(() => current?.source === doc());
+    // delete the `base` feature: its use in the fillet is marked, the error is located
+    editor.view.focus();
+    editor.view.dispatch({ selection: { anchor: doc().indexOf("base = box") + 3 } });
+    key({ key: "Backspace", code: "Backspace", metaKey: mac, ctrlKey: !mac, shiftKey: true });
+    out.deleted = await settle(() => !doc().includes("base = box"));
+    out.fix_button = await settle(() => !!document.querySelector(".cm-diag-fix"));
+    out.error_status = await settle(() => statusRender.classList.contains("error") && /shown in red/.test(statusRender.textContent ?? ""));
+    out.status_after_delete = statusRender.textContent;
+    document.querySelector<HTMLElement>(".cm-diag-text")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    out.status_after_click = statusRender.textContent;
+    document.querySelector<HTMLElement>(".cm-diag-fix")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    out.dependants_deleted = await settle(() => !doc().includes("fillet"));
+    out.final_ok = await settle(() => current?.source === doc() && !statusRender.classList.contains("error"));
+    out.final_text = doc();
+    log(`SELFTEST-EDITOR ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

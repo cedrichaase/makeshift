@@ -889,7 +889,7 @@ work.
 | Drag a body | Append `move by: (…)` at the end of the body; repeated moves edit that line (added 2026-10-11) |
 | Drag a body's rotation ring | Append `rotate axis: <a> angle: <v>` at the end of the body; rotating again about the same axis edits that line (added 2026-10-11) |
 | Rename in the GUI | Rename the binding and every reference (a language-server rename) |
-| Delete a feature | Remove its line. References to it become errors shown in place, which the user can fix or accept with "delete dependants" |
+| Delete a feature | Remove its line. References to it become errors shown in place, which the user can fix or accept with "delete dependants" (every statement that uses it, transitively). Its block and `##` doc comment go with it; the only statement of a block takes the block's owner along, since a block cannot be empty (added 2026-10-12) |
 
 The interaction design behind this table, including what has no viewport
 UI at all, is in `docs/design/interaction.md` (not normative).

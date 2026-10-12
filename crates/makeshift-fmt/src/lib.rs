@@ -13,6 +13,9 @@
 mod comments;
 mod doc;
 mod literals;
+mod range;
+
+pub use range::{RangeEdit, format_ranges, format_ranges_text, format_ranges_with};
 
 use std::collections::HashMap;
 

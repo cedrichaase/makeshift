@@ -128,7 +128,11 @@ impl Evaluator<'_> {
         let n = infos.get(*faces.first()? as usize)?.normal;
         faces
             .iter()
-            .all(|&f| infos.get(f as usize).is_some_and(|i| dot(i.normal, n) > 1.0 - 1e-6))
+            .all(|&f| {
+                infos
+                    .get(f as usize)
+                    .is_some_and(|i| dot(i.normal, n) > 1.0 - 1e-6)
+            })
             .then_some(n)
     }
 

@@ -23,9 +23,9 @@ mod offset;
 pub mod provenance;
 pub mod refwriter;
 pub mod render;
-pub mod suggest;
 pub mod sketch;
 mod solver;
+pub mod suggest;
 pub mod text;
 pub mod value;
 

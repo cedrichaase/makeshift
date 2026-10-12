@@ -104,8 +104,10 @@ pub struct RefSpan {
 pub struct RefResult {
     pub ok: bool,
     pub reference: String,
-    /// Global edge ids the reference resolves to.
+    /// Global edge ids the reference resolves to (empty for faces).
     pub edges: Vec<u32>,
+    /// Global face ids it resolves to (`select_faces` with Same feature).
+    pub faces: Vec<u32>,
     /// `generator`, `selector` or `pick` (spec §8).
     pub stability: String,
     /// A binding to insert first, when the reference names an unbound
@@ -147,6 +149,10 @@ pub struct FaceInfo {
     /// valid in a `sketch on:` appended at the end of its body (spec §8.1),
     /// or `None` when only a pick would name it.
     pub sketch_on: Option<FaceRef>,
+    /// No literal drives the face (`edit` is `None`) but it is planar and
+    /// named: a drag appends `push <reference> by: <d>` at the end of its
+    /// body (spec §13), with the binding first if one is needed.
+    pub push: Option<FaceRef>,
 }
 
 /// A sketch frame in world coordinates (mm): `origin`, in-plane axes `u`
@@ -197,6 +203,87 @@ pub struct SketchRow {
     /// when it can't be moved, and `move_note` says why.
     pub moves: Vec<PointEdit>,
     pub move_note: Option<String>,
+    /// Every entity, for drawing, picking and editing lines and points
+    /// (design doc §5.4–§5.6).
+    pub entities: Vec<EntityRow>,
+    /// The block's `constrain` statements, with the locks among them.
+    pub constraints: Vec<ConstraintRow>,
+    /// Remaining degrees of freedom of a constrained sketch (spec §6.5);
+    /// `None` without constraints.
+    pub dof: Option<u32>,
+    /// A constrained sketch's `~` hint components, each with its literal
+    /// and solved value (spec §13 "Drag a sketch point").
+    pub hints: Vec<HintRow>,
+}
+
+/// One sketch entity, in frame (u, v) coordinates (mm).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EntityRow {
+    pub kind: String,
+    pub name: Option<String>,
+    pub construction: bool,
+    /// Line, arc, slot: `[start, end]`; rect: its corners; circle: its
+    /// centre; point: the point; otherwise empty.
+    pub ends: Vec<[f64; 2]>,
+    /// The outline (curves sampled); `closed` joins the last point to the first.
+    pub path: Vec<[f64; 2]>,
+    pub closed: bool,
+    /// Its point labels (`from:`, `to:`, `at:`, `through:`).
+    pub points: Vec<PointRow>,
+    /// A rectangle's rotation (design doc §5.5): `None` for other kinds.
+    pub rot: Option<RotRow>,
+    /// Why a rectangle can't be rotated from the viewport.
+    pub rot_note: Option<String>,
+}
+
+/// One point label: the value expression's span (`l1.end`, `~(30, 0)`)
+/// and, when it is `(x, y)` or `~(x, y)` of plain literals, those.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PointRow {
+    pub label: String,
+    pub span: Span,
+    pub x: Option<NumSpan>,
+    pub y: Option<NumSpan>,
+    pub hint: bool,
+}
+
+/// A rectangle's `angle:` literal (degrees) or, when `angle` is `None`,
+/// where ` angle: …` is inserted; and its pivot (the `at:` point).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RotRow {
+    /// `value_mm` and `unit_mm` hold degrees and degrees per unit here.
+    pub angle: Option<NumSpan>,
+    pub insert_at: u32,
+    pub pivot: [f64; 2],
+    pub deg: f64,
+}
+
+/// A `constrain` statement; `lock` when it has one of the lock forms.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ConstraintRow {
+    pub span: Span,
+    pub lock: Option<LockRow>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LockRow {
+    /// `length`, `horizontal`, `vertical`, `angle`, `perpendicular`, `corner`.
+    pub kind: String,
+    pub lines: Vec<String>,
+    /// The literal value (mm, or degrees with `unit_mm` = degrees per unit).
+    pub value: Option<NumSpan>,
+    /// The value is an expression: read-only, not removable from the viewport.
+    pub driven: bool,
+}
+
+/// A hint component: its literal (when plain), the written and solved values.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HintRow {
+    pub lit: Option<NumSpan>,
+    pub hint: f64,
+    pub value: f64,
+    /// The constraints leave it free to move.
+    pub free: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -227,6 +314,12 @@ pub struct NumSpan {
     pub to: u32,
     pub value_mm: f64,
     pub unit_mm: f64,
+}
+
+impl NumSpan {
+    pub fn span(&self) -> Span {
+        Span { from: self.from, to: self.to }
+    }
 }
 
 /// A material region as polygons: `outer` counter-clockwise, `holes`
@@ -266,6 +359,20 @@ pub struct FaceEdit {
     /// How often the param name is used in the source ("used N×"); 0 when
     /// `param` is `None`.
     pub uses: u32,
+    /// The value may cross zero (a coordinate, a `push`'s `by:`).
+    pub signed: bool,
+    /// A `push` statement: dragging it to zero removes these lines.
+    pub remove: Option<Span>,
+    /// A side swept from a circle: `scale` is for a boss; the GUI flips it
+    /// where the face looks towards the axis (a hole).
+    pub radial: Option<Radial>,
+}
+
+/// A circle's centre and the sketch normal, in world space.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Radial {
+    pub center: [f64; 3],
+    pub axis: [f64; 3],
 }
 
 /// A number that moves with a [`FaceEdit`]: new value = `value_mm +

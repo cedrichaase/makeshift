@@ -15,7 +15,10 @@ mod diagnostic;
 mod kind;
 pub mod lexer;
 mod parser;
+pub mod names;
+pub mod params;
 pub mod signatures;
+pub mod stmt_edit;
 
 pub use diagnostic::{LineIndex, SyntaxError, did_you_mean, edit_distance};
 pub use kind::{MakeshiftLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};

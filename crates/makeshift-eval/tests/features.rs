@@ -90,7 +90,7 @@ fn hole_floors_of_blind_holes() {
 
 #[test]
 fn push_out_and_in_moves_the_face() {
-    let src = "body b\n  b = box size: (20, 20, 10)\n  push b.top by: 5\n  sketch s on: b.top\n    circle d: 4\n  x = edge(b.left, b.top)\n";
+    let src = "body part\n  b = box size: (20, 20, 10)\n  push b.top by: 5\n  sketch s on: b.top\n    circle d: 4\n  e = edge(b.left, b.top)\n";
     let (k, o) = eval(src);
     assert!(close(volume(&k, &o, 0), 6000.0, 1e-6));
     assert_eq!(o.sketches[0].frame.origin[2], 15.0);

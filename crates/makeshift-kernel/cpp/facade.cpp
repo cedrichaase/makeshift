@@ -54,6 +54,7 @@
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeShape.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -1191,6 +1192,23 @@ double volume(const Shape& s) {
 }
 
 bool is_valid(const Shape& s) { return BRepCheck_Analyzer(s.shape).IsValid(); }
+
+rust::Vec<double> face_distances(const Shape& s, rust::Slice<const uint32_t> faces, V3 p) {
+  return guarded("face_distances", [&] {
+    // exact shortest distance from a point to each face (picks, spec §8);
+    // unlike tessellating, this leaves the faces' triangulation alone
+    TopoDS_Vertex v = BRepBuilderAPI_MakeVertex(P(p)).Vertex();
+    rust::Vec<double> out;
+    for (uint32_t f : faces) {
+      if (f >= uint32_t(s.faces.Extent())) throw std::runtime_error("face_distances: no such face");
+      BRepExtrema_DistShapeShape d(v, s.faces(int(f) + 1));
+      if (!d.IsDone() || d.NbSolution() == 0)
+        throw std::runtime_error("face_distances: no distance found");
+      out.push_back(d.Value());
+    }
+    return out;
+  });
+}
 
 void tessellate(const Shape& s, double lin_defl, double ang_defl, bool keep, MeshOut& out) {
   guarded("tessellate", [&] {

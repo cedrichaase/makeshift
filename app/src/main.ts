@@ -16,10 +16,28 @@ import {
   saveFile,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
-import { createEditor, installGlobalHistoryKeys, type TextChange } from "./editor";
+import { undo } from "@codemirror/commands";
+import { createEditor, installGlobalHistoryKeys, mapSpan, quickFixFor, type EditorDiag, type TextChange } from "./editor";
+import {
+  deleteDependants,
+  deleteStatement,
+  formatTouched,
+  paramList,
+  renameSymbol,
+  renameTarget,
+  unresolvedUses,
+} from "./edit-services";
+import { startRename } from "./rename";
+import { DeleteFlow } from "./delete-feature";
+import { Customizer } from "./customizer";
+import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
+import { BodyGizmo } from "./body-gizmo";
+import { planFaceDrag } from "./face-push";
+import { applyChanges as applyTextChanges } from "./edge-ops";
 import { SketchTool } from "./sketch-tool";
+import { selftestLines } from "./selftest-lines";
 import type { PreviewResult } from "./preview-loop";
 import { attachPointerLog } from "./pointer-log";
 import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
@@ -61,16 +79,23 @@ async function main(): Promise<void> {
 
   // --- viewport ------------------------------------------------------------
   const viewport = await Viewport.create($("viewport"), $("hud"), {
+    // Push/pull: the face's literal, or a `push` appended to its body (spec §13).
     commitFaceEdit(face, valueMm) {
-      if (!current || !face.edit) return false;
-      const err = editor.applyFaceEdit(face.edit, valueMm, current.tracker);
-      if (err) setStatus(err, true);
-      return err === null;
+      if (!current) return false;
+      const body = current.data.meta.bodies?.find((b) => b.name === face.body);
+      const plan = planFaceDrag(editor.view.state, face, valueMm, current.tracker.changes, body);
+      if (typeof plan === "string") setStatus(plan, true);
+      if (!Array.isArray(plan)) return false;
+      editor.applyChanges(plan);
+      return true;
     },
     // Push/pull preview: render the candidate text without touching the editor.
     faceEditSource(face, valueMm) {
-      if (!inTauri || !current || !face.edit) return null;
-      return editor.faceEditSource(face.edit, valueMm, current.tracker);
+      if (!inTauri || !current) return null;
+      const body = current.data.meta.bodies?.find((b) => b.name === face.body);
+      const plan = planFaceDrag(editor.view.state, face, valueMm, current.tracker.changes, body);
+      if (typeof plan === "string") return null;
+      return applyTextChanges(editor.view.state.doc.toString(), plan ?? []);
     },
     renderCandidate,
     hoverChanged(item) {
@@ -78,8 +103,16 @@ async function main(): Promise<void> {
       let text = "";
       if (item?.kind === "face" && meta?.faces[item.id]) {
         const face = meta.faces[item.id];
-        const drag = face.edit?.param ? ` · drag to edit param ${face.edit.param}` : " · drag to edit";
-        text = `${face.name}${face.edit ? drag : face.note ? ` · ${face.note}` : ""}`;
+        const drag = face.edit?.param
+          ? ` · drag to edit param ${face.edit.param}`
+          : face.edit?.remove
+            ? " · drag to edit its push"
+            : face.edit
+              ? " · drag to edit"
+              : face.push
+                ? ` · drag to push ${face.push.reference}`
+                : "";
+        text = `${face.name}${drag || (face.note ? ` · ${face.note}` : "")}`;
       } else if (item?.kind === "edge" && meta?.edges?.[item.id]) {
         const e = meta.edges[item.id];
         text = e.reference ?? `edge between ${e.faces.map((f) => meta.faces[f]?.name).join(" and ")}`;
@@ -99,6 +132,7 @@ async function main(): Promise<void> {
       $("status-selection").textContent = items.length > 1 ? `${items.length} selected` : "";
       edgeTool.onSelection(items, at);
       faceDims.onSelection(items, edgeTool.active);
+      bodyGizmo.onSelection(items);
     },
     faceDoubleClicked(face) {
       // Double-click a face: sketch on it (design doc §5.1).
@@ -131,7 +165,8 @@ async function main(): Promise<void> {
     const tracker = editor.track();
     const t0 = performance.now();
     try {
-      const data = await renderMesh(source);
+      // The document's own render: part of the editing session (spec §8.1).
+      const data = await renderMesh(source, { session: true, reset: exampleSwitched });
       const ms = performance.now() - t0;
       if (mine < applied || data.meta.stale) {
         // A newer render already landed, or the backend skipped this one
@@ -141,20 +176,35 @@ async function main(): Promise<void> {
       }
       applied = mine;
       const meta = data.meta;
-      // Diagnostics refer to the source as rendered; map them onto the live text.
-      editor.setDiagnostics(meta.diagnostics, tracker);
+      // Diagnostics refer to the source as rendered; map them onto the live
+      // text. An undefined name gets the "delete dependants" fix (spec §13),
+      // unless the uses of a deleted name are already marked.
+      const diags: EditorDiag[] = meta.diagnostics.flatMap((d) => {
+        const fix = quickFixFor(d);
+        if (fix && deleteFlow.marks(fix.name)) return [];
+        return [fix ? { ...d, fix } : d];
+      });
+      editor.setDiagnostics(diags, tracker);
       const errors = meta.diagnostics.filter((d) => d.severity === "error");
       if (!meta.ok) {
         // Errors do not blank the viewport (spec §13): keep the last good
-        // mesh, dimmed. Its spans stay mapped through its own tracker.
+        // mesh, dimmed, with the error located in it. Its spans stay mapped
+        // through its own tracker.
+        liveErrors = errors.flatMap((d) => {
+          const s = mapSpan(d, tracker.changes);
+          return s ? [{ ...d, ...s }] : [];
+        });
         editor.untrack(tracker);
         viewport.setDimmed(true);
         viewport.resetDragPreview();
+        const located = showErrorsInModel();
         const first = errors[0];
         const line = first ? editor.view.state.doc.lineAt(Math.min(first.from, editor.view.state.doc.length)).number : 0;
-        setStatus(first ? `line ${line}: ${first.message}` : "evaluation failed", true);
+        const where = located.faces.length + located.edges.length ? " (shown in red in the model)" : "";
+        setStatus(first ? `line ${line}: ${first.message}${where}` : "evaluation failed", true);
         return;
       }
+      liveErrors = [];
       const fit = firstMesh || exampleSwitched;
       exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
@@ -164,6 +214,7 @@ async function main(): Promise<void> {
       applyVisibility();
       edgeTool.afterRender(current);
       sketchTool.afterRender();
+      bodyGizmo.afterRender();
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
       const warnings = meta.diagnostics.length;
@@ -201,6 +252,48 @@ async function main(): Promise<void> {
     cancelRender();
     clearTimeout(timer);
     timer = setTimeout(doRender, immediate ? 0 : DEBOUNCE_MS);
+    // text-only services: the params drawer and uses of deleted names
+    clearTimeout(textTimer);
+    textTimer = setTimeout(() => {
+      void customizer.refresh();
+      void deleteFlow.refresh();
+    }, DEBOUNCE_MS);
+  };
+  let textTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // --- errors located in the model (spec §13) ---------------------------------
+  // The errors of the newest render, in live-document offsets.
+  let liveErrors: EditorDiag[] = [];
+  /** Where an error is in the last good model (live offsets). */
+  const locate = (d: { from: number; to: number }): Located => {
+    if (!current) return { faces: [], edges: [], via: null };
+    const t = current.tracker.changes;
+    return locateDiagnostic(d, current.data.meta.refs ?? [], current.data.meta.faces, (s) => mapSpan(s, t));
+  };
+  const showErrorsInModel = (): Located => {
+    const all = mergeLocated(liveErrors.map(locate));
+    viewport.showError(all.faces, all.edges);
+    return all;
+  };
+  /** Clicking a diagnostic: select it in the text and show only it in the model. */
+  const focusDiagnostic = (d: EditorDiag) => {
+    const len = editor.view.state.doc.length;
+    const from = Math.min(d.from, len);
+    editor.view.dispatch({
+      selection: { anchor: from, head: Math.min(Math.max(d.to, from), len) },
+      scrollIntoView: true,
+    });
+    editor.view.focus();
+    const where = locate(d);
+    viewport.showError(where.faces, where.edges);
+    const line = editor.view.state.doc.lineAt(from).number;
+    const shown =
+      where.via === "reference"
+        ? " · what it referred to is shown in red"
+        : where.via === "feature"
+          ? " · its feature is shown in red"
+          : " · not in the last good model";
+    setStatus(`line ${line}: ${d.message}${shown}`, d.severity === "error");
   };
 
   // --- editor ----------------------------------------------------------------
@@ -241,7 +334,55 @@ async function main(): Promise<void> {
       visibility.toggle(name, current.data.meta);
       applyVisibility();
     },
+    {
+      keys: [
+        // Rename the symbol under the caret (spec §13).
+        { key: "F2", run: () => (void rename(), true) },
+        // Delete the statement at the caret (spec §13 "Delete a feature").
+        { key: "Mod-Shift-Backspace", run: (v) => (void deleteFlow.deleteAt(v.state.selection.main.head), true) },
+      ],
+      formatTouched,
+      onDiagnosticClick: (d) => focusDiagnostic(d),
+      onFix: (f) => void deleteFlow.deleteDependants(f.name),
+    },
   );
+
+  // --- rename, delete a feature (spec §13) ------------------------------------
+  const rename = () =>
+    startRename({
+      view: editor.view,
+      target: renameTarget,
+      rename: renameSymbol,
+      apply: (changes) => editor.applyRaw(changes, "input.rename"),
+      status: (t, e) => setStatus(t, e),
+    });
+  const deleteFlow = new DeleteFlow({
+    doc: () => editor.view.state.doc.toString(),
+    deleteStatement,
+    deleteDependants,
+    unresolvedUses,
+    apply: (changes) => editor.applyRaw(changes, "delete.statement"),
+    showUses: (diags) => editor.setNameDiagnostics(diags),
+    status: (t, e) => setStatus(t, e),
+  });
+  // ⌘⌫ / Delete in the viewport: delete the selected face's feature, or the
+  // selected body (design doc §4.4). Installed after the edge tool, whose
+  // fillet/chamfer bar handles its own Delete first.
+  const installDeleteKeys = () => window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || document.activeElement !== document.body) return;
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    const meta = current?.data.meta;
+    const first = viewport.selected[0];
+    if (!meta || !first || !current) return;
+    let span = null;
+    if (first.kind === "face") span = meta.faces[first.id]?.feature ?? null;
+    else if (first.kind === "body") span = meta.bodies?.find((b) => b.name === first.name)?.span ?? null;
+    if (!span) return setStatus("select a face or a body to delete its statement", true);
+    const live = mapSpan(span, current.tracker.changes);
+    if (!live) return;
+    e.preventDefault();
+    void deleteFlow.deleteAt(live.from);
+  });
 
   // --- body visibility (design doc §4.5): view state, never written to the text
   const visibility = new BodyVisibility();
@@ -277,7 +418,7 @@ async function main(): Promise<void> {
   const preview = async (source: string): Promise<PreviewResult> => {
     const { data, ...res } = await renderCandidate(source);
     if (data) viewport.setMesh(data, { fit: false, preview: true });
-    return res;
+    return { ...res, sketches: data?.meta.sketches };
   };
   const toolDeps = {
     viewport,
@@ -294,6 +435,33 @@ async function main(): Promise<void> {
   const edgeTool = new EdgeTool({ ...toolDeps, showInCode: (span) => editor.highlightFeature(span, null) });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
   const faceDims = new FaceDims({ viewport, container: $("viewport"), rendered: () => current });
+  // Moving and rotating a selected body (design doc §4.3, spec §13).
+  const bodyGizmo = new BodyGizmo({
+    viewport,
+    doc: toolDeps.doc,
+    rendered: () => current,
+    apply: toolDeps.apply,
+    check: async (source) => {
+      const { data: _data, ...res } = await renderCandidate(source);
+      return res;
+    },
+    status: toolDeps.status,
+  });
+  installDeleteKeys();
+
+  // --- the Parameters drawer (design doc §7.4) -----------------------------
+  const customizer = new Customizer({
+    container: $("viewport"),
+    toggle: $("params"),
+    doc: () => editor.view.state.doc.toString(),
+    params: paramList,
+    apply: (changes) => editor.applyChanges(changes),
+    preview,
+    restore: () => {
+      if (current) viewport.setMesh(current.data, { fit: false });
+    },
+    status: (t, e) => setStatus(t, e),
+  });
 
   // --- document: which file the text belongs to, and unsaved changes ------
   const fileName = $("file-name");
@@ -310,6 +478,7 @@ async function main(): Promise<void> {
     Object.assign(docState, { name, path, savedText: text });
     exampleSwitched = true;
     visibility.reset();
+    deleteFlow.reset();
     editor.setText(text);
     updateTitle(text);
   };
@@ -735,6 +904,20 @@ async function main(): Promise<void> {
     sketchTool.exitSketch();
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-lines") {
+    exampleSwitched = true;
+    await selftestLines(
+      {
+        viewport,
+        sketchTool,
+        doc: () => editor.view.state.doc.toString(),
+        setText: (t) => editor.setText(t),
+        current: () => current,
+        log,
+      },
+      EXAMPLES[FILLET_DEMO],
+    );
+    await quit();
   } else if (bench === "selftest-visibility") {
     // Body visibility (design doc §4.5) on example 13, whose `cells` body is
     // only subtracted: hidden by default, shown by its gutter eye, ghosted
@@ -787,9 +970,9 @@ async function main(): Promise<void> {
     await quit();
   } else if (bench === "selftest-cancel") {
     // Typing during a long render (example 13 at 4×3): the running render
-    // is cancelled (the backend prints `[cache]` only for renders that
-    // finish, with MAKESHIFT_TRACE=1), the edited text renders next, and
-    // later edits to the last body reuse the cells (ADR 0002).
+    // is cancelled (with MAKESHIFT_TRACE=1 the backend prints `[cache]
+    // cancelled`), the edited text renders next, and later edits to the
+    // last body reuse the cells (ADR 0002).
     const settle = async (pred: () => boolean, ms: number) => {
       const end = Date.now() + ms;
       while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
@@ -812,12 +995,183 @@ async function main(): Promise<void> {
       return ok ? Date.now() - t0 : -1;
     };
     loadDocument("13_gridfinity_baseplate", "", big);
-    await new Promise((r) => setTimeout(r, 1500)); // the first render is running
+    // Well into the 4×3 render (a debug app may start it a second late).
+    await new Promise((r) => setTimeout(r, 3000));
     out.typed_during_render_ms = await timed("parallel(z) r: 4", "parallel(z) r: 3");
     out.last_body_edit_ms = await timed("parallel(z) r: 3", "parallel(z) r: 2.5");
     out.unchanged_ms = await timed("parallel(z) r: 2.5", "parallel(z) r: 2.5 ");
     out.status = $("status-render").textContent;
     log(`SELFTEST-CANCEL ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-push") {
+    // `push` and body moves (spec §13) through the real UI and evaluator: a
+    // chamfer face (no literal of its own) dragged out appends `push`, a
+    // second drag edits that push, then the body's x arrow appends `move`
+    // and its z ring appends `rotate`; undo restores the text.
+    const settle = async (pred: () => boolean, ms = 10000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (type: string, p: { x: number; y: number }) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, { pointerId: 13, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire("pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire("pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const hud = document.getElementById("hud")?.textContent;
+      fire("pointerup", to);
+      return hud;
+    };
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    const doc = () => editor.view.state.doc.toString();
+    const line = (re: RegExp) => doc().split("\n").find((l) => re.test(l))?.trim();
+    const out: Record<string, unknown> = {};
+    const src = "makeshift 0.1\n\nbody block\n  b = box size: (40, 30, 20)\n  chamfer edge(b.top, b.front) d: 4\n";
+    exampleSwitched = true;
+    editor.setText(src);
+    await settle(() => current?.source === src);
+    const ch = current?.data.meta.faces.find((f) => f.push);
+    out.push_ref = ch?.push?.reference;
+    // the chamfer face's middle, pulled 3 mm along its normal
+    const n = new Vector3(0, -1, 1).normalize();
+    const mid = new Vector3(0, -13, 18);
+    out.push_hud = await drag(P(mid.x, mid.y, mid.z), viewport.toClient(mid.clone().addScaledVector(n, 3)));
+    await settle(() => /push /.test(doc()) && current?.source === doc());
+    out.push_line = line(/push /);
+    out.binding = line(/chamfer1 = /);
+    // the pushed face edits its push now
+    const pushed = current?.data.meta.faces.find((f) => f.edit?.remove);
+    out.repush_draggable = !!pushed;
+    const mid2 = mid.clone().addScaledVector(n, 3);
+    const before2 = doc();
+    out.repush_hud = await drag(viewport.toClient(mid2), viewport.toClient(mid2.clone().addScaledVector(n, 2)));
+    await settle(() => doc() !== before2 && current?.source === doc());
+    out.repush_line = line(/push /);
+    // the body: select it, drag the x arrow 10 mm
+    viewport.setSelection([{ kind: "body", name: "block" }]);
+    await new Promise((r) => setTimeout(r, 100));
+    out.gizmo = bodyGizmo.selectedBody;
+    const box = viewport.bodyBox("block")!;
+    const c = box.getCenter(new Vector3());
+    const arrow = 0.6 * 70 * viewport.mmPerPx();
+    const before3 = doc();
+    out.move_hud = await drag(P(c.x + arrow, c.y, c.z), P(c.x + arrow + 10, c.y, c.z));
+    await settle(() => doc() !== before3 && current?.source === doc());
+    out.move_line = line(/move by/);
+    // the z ring: a quarter turn by eye, snapped to 15°
+    viewport.setSelection([{ kind: "body", name: "block" }]);
+    await new Promise((r) => setTimeout(r, 100));
+    const box2 = viewport.bodyBox("block")!;
+    const c2 = box2.getCenter(new Vector3());
+    const corners = [box2.min, box2.max].flatMap((a) => [box2.min, box2.max].map((b) => Math.hypot(a.x, b.y)));
+    const r = Math.max(...corners) * 1.12 + 2;
+    const before4 = doc();
+    // from 45° (away from the x and y rings) a quarter turn on
+    fire("pointerdown", P(r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
+    for (let i = 1; i <= 8; i++) {
+      const a = Math.PI / 4 + ((Math.PI / 2) * i) / 8;
+      fire("pointermove", P(r * Math.cos(a), r * Math.sin(a), c2.z));
+      await new Promise((res) => setTimeout(res, 80));
+    }
+    out.rotate_hud = document.getElementById("hud")?.textContent;
+    fire("pointerup", P(-r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
+    await settle(() => doc() !== before4 && current?.source === doc());
+    out.rotate_line = line(/rotate axis/);
+    // four undos: back to the start
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    for (let i = 0; i < 4; i++) {
+      editor.view.focus();
+      editor.view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", code: "KeyZ", keyCode: 90, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }),
+      );
+    }
+    out.undo_restored = doc() === src;
+    log(`SELFTEST-PUSH ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-editor") {
+    // Editor services end to end (spec §13): rename (and a refused one),
+    // formatting of a GUI-written edit as one undo step, the Parameters
+    // drawer, delete a feature with its uses marked and the error located in
+    // the model, then "delete dependants".
+    const settle = async (pred: () => boolean, ms = 20000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const out: Record<string, unknown> = {};
+    const src =
+      "makeshift 0.1\n\n## Plate thickness\nparam t = 3mm min: 1mm max: 10mm\n\nbody plate\n" +
+      "  w = 40\n  b = box size: (w, 30, t)\n  fillet b.top.edges r: 1\n\nexport plate\n";
+    loadDocument("selftest", "", src);
+    out.rendered = await settle(() => current?.source === src);
+    const key = (init: KeyboardEventInit) =>
+      editor.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    // rename b → base (F2, type, Enter)
+    editor.view.focus();
+    editor.view.dispatch({ selection: { anchor: src.indexOf("b = box") } });
+    key({ key: "F2", code: "F2" });
+    const input = () => document.querySelector<HTMLInputElement>(".rename-box input");
+    await settle(() => !!input());
+    out.rename_prefill = input()?.value;
+    const type = (v: string) => {
+      input()!.value = v;
+      input()!.dispatchEvent(new Event("input"));
+      input()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+    type("base");
+    out.renamed = await settle(() => doc().includes("base = box") && doc().includes("fillet base.top.edges"));
+    // a conflicting name is refused with a message
+    editor.view.dispatch({ selection: { anchor: doc().indexOf("base = box") } });
+    key({ key: "F2", code: "F2" });
+    await settle(() => !!input());
+    type("w");
+    await settle(() => !!document.querySelector(".rename-box.error"));
+    out.rename_refused = document.querySelector(".rename-message")?.textContent;
+    input()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    out.unchanged_after_refusal = doc().includes("base = box");
+    // a sloppy GUI edit is formatted in the same transaction; one undo restores
+    const before = doc();
+    const at = before.indexOf("box size: (w, 30, t)");
+    await editor.applyChanges([{ from: at, to: at + "box size: (w, 30, t)".length, insert: "box size:(w,32,t)" }]);
+    out.formatted = doc().includes("box size: (w, 32, t)");
+    undo(editor.view);
+    out.one_undo = doc() === before;
+    // the Parameters drawer: a doc'd param with a slider; setting it rewrites the literal
+    $("params").click();
+    const slider = () => document.querySelector<HTMLInputElement>(".params-row input[type=range]");
+    await settle(() => !!slider());
+    out.param_doc = document.querySelector(".params-doc")?.textContent;
+    out.param_value = document.querySelector(".params-value")?.textContent;
+    await settle(() => current?.source === doc());
+    slider()!.value = "5";
+    slider()!.dispatchEvent(new Event("input"));
+    slider()!.dispatchEvent(new Event("change"));
+    out.param_committed = await settle(() => doc().includes("param t = 5mm min: 1mm max: 10mm"));
+    $("params").click();
+    out.rendered_after_param = await settle(() => current?.source === doc());
+    // delete the `base` feature: its use in the fillet is marked, the error is located
+    editor.view.focus();
+    editor.view.dispatch({ selection: { anchor: doc().indexOf("base = box") + 3 } });
+    key({ key: "Backspace", code: "Backspace", metaKey: mac, ctrlKey: !mac, shiftKey: true });
+    out.deleted = await settle(() => !doc().includes("base = box"));
+    out.fix_button = await settle(() => !!document.querySelector(".cm-diag-fix"));
+    out.error_status = await settle(() => statusRender.classList.contains("error") && /shown in red/.test(statusRender.textContent ?? ""));
+    out.status_after_delete = statusRender.textContent;
+    document.querySelector<HTMLElement>(".cm-diag-text")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    out.status_after_click = statusRender.textContent;
+    document.querySelector<HTMLElement>(".cm-diag-fix")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    out.dependants_deleted = await settle(() => !doc().includes("fillet"));
+    out.final_ok = await settle(() => current?.source === doc() && !statusRender.classList.contains("error"));
+    out.final_text = doc();
+    log(`SELFTEST-EDITOR ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

@@ -111,14 +111,9 @@ fn extrude_cap_is_driven_by_its_by_literal() {
     // .start edits the same literal
     let start = by_ref(&s, "l.start");
     assert_eq!(start.driver.as_ref().unwrap().terms[0].range, t.range);
-    // sides are named by the generating sketch entity, and not draggable yet
-    let side = by_ref(&s, "l.side(r.left)");
-    assert!(side.driver.is_none());
-    assert!(
-        side.why_not.as_ref().unwrap().contains("not supported"),
-        "{:?}",
-        side.why_not
-    );
+    // sides are named by the generating sketch entity, and drag its size
+    let side = by_ref(&s, "l.side(r.left)").driver.as_ref().unwrap();
+    assert_eq!(text(src, side.terms[0].range), "40");
 }
 
 #[test]
@@ -346,4 +341,102 @@ fn features_in_loops_are_not_draggable() {
         assert!(t.why_not.as_ref().unwrap().contains("more than once"));
     }
     assert!(by_ref(&s, "base.right").driver.is_some());
+}
+
+/// §13: a side swept from a rect edits its `size:` component, and `at:` so
+/// the opposite side stays put; the sign follows the face (a pocket's wall
+/// faces into the pocket).
+#[test]
+fn rect_sides_edit_size_and_keep_the_opposite_side() {
+    let src = "sketch p on: xy\n  r = rect at: (5, 0) size: (40, 30)\n\nbody slab\n  l = extrude p by: 12\n";
+    let s = sources(src);
+    let right = by_ref(&s, "l.side(r.right)").driver.as_ref().unwrap();
+    assert_eq!(right.terms.len(), 2);
+    assert_eq!(text(src, right.terms[0].range), "40");
+    assert!((right.terms[0].scale - 1.0).abs() < 1e-9);
+    assert_eq!(text(src, right.terms[1].range), "5");
+    assert!((right.terms[1].scale - 0.5).abs() < 1e-9);
+    assert!(!right.signed && right.remove.is_none());
+    let left = by_ref(&s, "l.side(r.left)").driver.as_ref().unwrap();
+    assert!((left.terms[0].scale - 1.0).abs() < 1e-9);
+    assert!((left.terms[1].scale + 0.5).abs() < 1e-9);
+    let top = by_ref(&s, "l.side(r.top)").driver.as_ref().unwrap();
+    assert_eq!(text(src, top.terms[0].range), "30");
+    // `at:` y is 0 and written: it moves too
+    assert_eq!(text(src, top.terms[1].range), "0");
+
+    // anchored at the left: the right side only changes the width; `at:`
+    // missing for a centred rect is inserted
+    let src = "sketch p on: xy\n  r = rect size: (40, 30) anchor: bottom_left\n  q = rect at: (20, 15) size: (4, 3)\n\nbody slab\n  l = extrude p.only(r) by: 12\n  c = cut p.only(q) depth: through\n";
+    let s = sources(src);
+    let right = by_ref(&s, "l.side(r.right)").driver.as_ref().unwrap();
+    assert_eq!(right.terms.len(), 1);
+    let left = by_ref(&s, "l.side(r.left)").driver.as_ref().unwrap();
+    // the anchor corner moves with the left side: `at:` is inserted
+    assert_eq!(left.terms[1].insert, Some((" at: (".into(), ", 0)".into())));
+    assert!((left.terms[1].scale + 1.0).abs() < 1e-9);
+    // a pocket wall faces into the pocket: pulling it shrinks the pocket
+    let wall = by_ref(&s, "c.side(q.right)").driver.as_ref().unwrap();
+    assert!((wall.terms[0].scale + 1.0).abs() < 1e-9, "{:?}", wall.terms);
+    assert_eq!(text(src, wall.terms[1].range), "20");
+    assert!((wall.terms[1].scale + 0.5).abs() < 1e-9);
+}
+
+#[test]
+fn circle_and_line_sides() {
+    let src = "sketch p on: xy\n  c = circle at: (3, 4) d: 10\n\nbody a\n  e = extrude p by: 5\n";
+    let s = sources(src);
+    let side = by_ref(&s, "e.side(c)").driver.as_ref().unwrap();
+    assert_eq!(
+        (text(src, side.terms[0].range), side.terms[0].scale),
+        ("10", 2.0)
+    );
+    let (centre, axis) = side.radial.unwrap();
+    assert_eq!((centre, axis), ([3.0, 4.0, 0.0], [0.0, 0.0, 1.0]));
+
+    // a triangle of chained lines: the first line's points are literals
+    let src = "sketch p on: xy\n  a = line from: (0, 0) to: (20, 0)\n  b = line from: a.end to: (0, 10)\n  line from: b.end to: a.start\n\nbody t\n  e = extrude p by: 5\n";
+    let s = sources(src);
+    let bottom = by_ref(&s, "e.side(a)").driver.as_ref().unwrap();
+    // the face looks down (−y): both y literals move against the travel
+    assert_eq!(bottom.terms.len(), 2);
+    assert!(bottom.signed);
+    for t in &bottom.terms {
+        assert_eq!(text(src, t.range), "0");
+        assert!((t.scale + 1.0).abs() < 1e-9);
+    }
+    // chained points are moved in code: that side is pushed instead
+    let hyp = by_ref(&s, "e.side(b)");
+    assert!(hyp.driver.is_none() && hyp.pushable, "{:?}", hyp.why_not);
+}
+
+#[test]
+fn faces_without_a_literal_are_pushable() {
+    let src = "sketch p on: xy\n  polygon sides: 6 d: 20\n\nbody a\n  e = extrude p by: 5\n  b = box size: (2 * 2, 4, 4) at: (30, 0, 0)\n";
+    let s = sources(src);
+    let sides: Vec<&FaceSource> = s
+        .iter()
+        .filter(|f| f.reference.starts_with("e.side("))
+        .collect();
+    assert_eq!(sides.len(), 6);
+    assert!(sides.iter().all(|f| f.driver.is_none() && f.pushable));
+    // a size written as an expression is read-only, not pushed
+    let right = by_ref(&s, "b.right");
+    assert!(right.driver.is_none() && !right.pushable);
+    // caps keep their literal
+    assert!(!by_ref(&s, "e.end").pushable);
+}
+
+/// §13: once pushed, a face edits its `push` (the latest one).
+#[test]
+fn a_pushed_face_edits_its_push() {
+    let src = "body a\n  b = box size: (10, 10, 10)\n  push b.top by: 5\n  push b.top by: -2mm\n";
+    let s = sources(src);
+    let top = by_ref(&s, "b.top").driver.as_ref().unwrap();
+    assert_eq!(text(src, top.terms[0].range), "-2");
+    assert_eq!(top.terms[0].scale, 1.0);
+    assert!(top.signed);
+    assert_eq!(text(src, top.remove.unwrap()), "push b.top by: -2mm");
+    // the other faces keep their box literals
+    assert!(by_ref(&s, "b.right").driver.is_some());
 }

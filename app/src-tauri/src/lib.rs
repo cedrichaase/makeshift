@@ -11,17 +11,25 @@
 //!   edge ids of a render of exactly `source`), optionally widened by an
 //!   expansion (`"loop"`, `"parallel"`), verified by re-evaluation
 //!   (`model.rs`, `makeshift_eval::refwriter`).
+//! - `select_faces(source, body, faces, expand)` → `RefResult`: Same
+//!   feature (`"feature"`) or Shared (`"shared"`) for selected faces.
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
 //!   Open… / Save / Save As… (`files.rs`). The File menu's items emit `menu-file`.
 //! - `export_file(source, suggested_name)`: File → Export… to `.3mf` /
 //!   `.stl`, like `makeshift render -o` (`export.rs`).
+//! - `rename_target`, `rename_symbol`, `delete_statement`,
+//!   `delete_dependants`, `unresolved_uses`, `format_touched`,
+//!   `param_list`: text-only editor services (`edit.rs`): rename, delete a
+//!   feature and its dependants, formatting GUI-written statements, the
+//!   customizer's params (spec §13).
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
 //!   measurements can be collected from the terminal without looking at the
 //!   window.
 
 pub mod bench_mesh;
+pub mod edit;
 pub mod export;
 pub mod files;
 pub mod mesh;
@@ -83,8 +91,13 @@ fn renders() -> std::sync::MutexGuard<'static, Renders> {
 /// The work runs on a blocking worker thread, never on the main (UI) thread;
 /// the evaluation itself runs on the persistent engine's own thread
 /// (`model::on_engine`), which reuses what earlier renders computed.
+///
+/// `session: true` marks a render of the document itself (not a drag
+/// candidate): it is compared with the previous one for the spec §8.1
+/// stability warning. `reset: true` starts a new session first (another
+/// document was loaded).
 #[tauri::command]
-async fn render(source: String) -> Response {
+async fn render(source: String, session: Option<bool>, reset: Option<bool>) -> Response {
     let generation = {
         let mut r = renders();
         r.latest += 1;
@@ -102,7 +115,8 @@ async fn render(source: String) -> Response {
             r.running = Some((generation, c.clone()));
             c
         };
-        let bytes = render_bytes(&source, &cancel);
+        let doc = session.unwrap_or(false).then(|| reset.unwrap_or(false));
+        let bytes = render_bytes(&source, &cancel, doc);
         let mut r = renders();
         if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
             r.running = None;
@@ -122,18 +136,35 @@ fn cancel_render() {
     renders().cancel_running();
 }
 
+/// The editing session of the open document (spec §8.1): the reference
+/// counts of its last successful render.
 #[cfg(not(target_os = "ios"))]
-pub fn render_bytes(source: &str, cancel: &Cancel) -> Vec<u8> {
+static SESSION: Mutex<makeshift_eval::Session> = Mutex::new(makeshift_eval::Session::new());
+
+/// `session`: `Some(reset)` for a render of the document itself, which takes
+/// part in the editing session (reset first when another document was
+/// loaded); `None` for a candidate render.
+#[cfg(not(target_os = "ios"))]
+pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec<u8> {
     let (source, cancel) = (source.to_owned(), cancel.clone());
     model::on_engine(move |k| {
-        let (mesh, meta) = model::render_with(k, &source, &cancel);
+        let (mesh, meta) = match session {
+            Some(reset) => {
+                let mut s = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+                if reset {
+                    s.reset();
+                }
+                model::render_with(k, &source, &cancel, Some(&mut s))
+            }
+            None => model::render_with(k, &source, &cancel, None),
+        };
         mesh.encode(&meta)
     })
     .unwrap_or_else(|e| failed_bytes(&e))
 }
 
 #[cfg(target_os = "ios")]
-pub fn render_bytes(_source: &str, _cancel: &Cancel) -> Vec<u8> {
+pub fn render_bytes(_source: &str, _cancel: &Cancel, _session: Option<bool>) -> Vec<u8> {
     failed_bytes("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)")
 }
 
@@ -205,6 +236,74 @@ fn select_reference_now(
         message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
         ..Default::default()
     }
+}
+
+/// Widen viewport-selected faces (design doc §3.3): `expand` is `"feature"`
+/// (Same feature: the faces of one face's feature) or `"shared"` (the edges
+/// between two face sets). Waits for its turn behind [`EVAL`].
+#[tauri::command]
+async fn select_faces(source: String, body: String, faces: Vec<u32>, expand: String) -> mesh::RefResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        select_faces_now(&source, &body, &faces, &expand)
+    })
+    .await
+    .unwrap_or_else(|e| mesh::RefResult {
+        message: Some(format!("reference worker failed: {e}")),
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+fn select_faces_now(source: &str, body: &str, faces: &[u32], expand: &str) -> mesh::RefResult {
+    let (source, body, faces, expand) = (source.to_owned(), body.to_owned(), faces.to_vec(), expand.to_owned());
+    model::on_engine(move |k| model::select_faces_with(k, &source, &body, &faces, &expand))
+        .unwrap_or_else(|e| mesh::RefResult { message: Some(e), ..Default::default() })
+}
+
+#[cfg(target_os = "ios")]
+fn select_faces_now(_source: &str, _body: &str, _faces: &[u32], _expand: &str) -> mesh::RefResult {
+    mesh::RefResult {
+        message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
+        ..Default::default()
+    }
+}
+
+// --- text-only editor services (spec §13), off the main thread ----------
+
+#[tauri::command]
+async fn rename_target(source: String, offset: u32) -> edit::EditResult {
+    edit::rename_target(&source, offset)
+}
+
+#[tauri::command]
+async fn rename_symbol(source: String, offset: u32, new_name: String) -> edit::EditResult {
+    edit::rename(&source, offset, &new_name)
+}
+
+#[tauri::command]
+async fn delete_statement(source: String, offset: u32) -> edit::EditResult {
+    edit::delete_statement(&source, offset)
+}
+
+#[tauri::command]
+async fn delete_dependants(source: String, name: String) -> edit::EditResult {
+    edit::delete_dependants(&source, &name)
+}
+
+#[tauri::command]
+async fn unresolved_uses(source: String, names: Vec<String>) -> Vec<edit::NameUse> {
+    edit::unresolved_uses(&source, &names)
+}
+
+#[tauri::command]
+async fn format_touched(source: String, ranges: Vec<[u32; 2]>) -> Vec<edit::Change> {
+    edit::format_touched(&source, &ranges)
+}
+
+#[tauri::command]
+async fn param_list(source: String) -> Vec<edit::ParamRow> {
+    edit::params(&source)
 }
 
 /// A synthetic mesh of about `triangles` triangles (benchmark).
@@ -283,11 +382,19 @@ pub fn run() {
             render,
             cancel_render,
             select_reference,
+            select_faces,
             files::new_file,
             files::open_file,
             files::save_file,
             files::forget_file,
             export::export_file,
+            rename_target,
+            rename_symbol,
+            delete_statement,
+            delete_dependants,
+            unresolved_uses,
+            format_touched,
+            param_list,
             bench_mesh,
             bench_mesh_json,
             log,

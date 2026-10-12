@@ -255,12 +255,92 @@ pub(crate) struct Evaluator<'a> {
     /// Sketch entity id → the first name it was bound to, for printing
     /// generator references (`plate.side(r.left)`).
     pub entity_names: HashMap<u32, String>,
+    /// Sketch entity id → its statement's dimensions (§13 side drags).
+    pub entity_dims: HashMap<u32, crate::provenance::EntityDims>,
     /// Top-level `param`s whose default is a plain number literal (and not
     /// overridden): name → (name token range, the default as a [`Lit`]).
     /// A label written as just that name is draggable (§13).
     pub params: HashMap<String, (TextRange, Lit)>,
     /// Every sketch block evaluated, in order (for the GUI, §13).
     pub sketches: Vec<SketchRec>,
+    /// Names bound by top-level statements that failed. Using one is an
+    /// error that is not reported again (it would only repeat the first).
+    pub poisoned: std::collections::HashSet<String>,
+    /// Where references are evaluated: the top-level statement and the
+    /// statement directly in a body block, as edit-stable keys (§8.1).
+    pub ref_path: Vec<String>,
+    /// How many faces or edges each reference resolved to (§8.1).
+    pub ref_counts: std::collections::BTreeMap<String, crate::RefCount>,
+    ref_seen: HashMap<String, usize>,
+}
+
+/// The text of a "poisoned" diagnostic: a use of a name whose statement
+/// already failed. It carries a NUL so it never matches a real message.
+const POISON: char = '\u{0}';
+
+/// Whether `d` only repeats an earlier error (a use of a poisoned name).
+pub(crate) fn is_poison(d: &Diagnostic) -> bool {
+    d.message.contains(POISON)
+}
+
+/// An edit-stable key for a statement (§8.1 stability warning): its
+/// binding name, or its kind (command head) and ordinal among statements
+/// of that kind in the same block.
+fn stmt_key(s: &Stmt, ordinals: &mut HashMap<String, usize>) -> String {
+    let name = |t: Option<makeshift_syntax::SyntaxToken>| t.map(|t| t.text().to_string());
+    let (kind, n) = match s {
+        Stmt::Binding(b) => ("=".to_string(), name(b.name())),
+        Stmt::Param(p) => ("param".to_string(), name(p.name())),
+        Stmt::Sketch(k) => ("sketch".to_string(), name(k.name())),
+        Stmt::Body(b) => ("body".to_string(), name(b.name())),
+        Stmt::Command(c) => (name(c.head()).unwrap_or_else(|| "command".into()), None),
+        Stmt::For(_) => ("for".to_string(), None),
+        Stmt::If(_) => ("if".to_string(), None),
+        Stmt::Constrain(_) => ("constrain".to_string(), None),
+        Stmt::Assert(_) => ("assert".to_string(), None),
+        Stmt::Export(_) => ("export".to_string(), None),
+        Stmt::Header(_) | Stmt::Def(_) => ("-".to_string(), None),
+    };
+    match n {
+        Some(n) => format!("{kind} {n}"),
+        None => {
+            let o = ordinals.entry(kind.clone()).or_insert(0);
+            *o += 1;
+            format!("{kind}#{o}")
+        }
+    }
+}
+
+/// Every name a statement can bind in its enclosing scope: its own name,
+/// and for sketches, loops and `if`s the names bound in their blocks
+/// (sketch names leak, §6.1; loop names become lists, §5).
+fn bound_names(s: &Stmt) -> Vec<String> {
+    let mut out = Vec::new();
+    let of_block = |b: Option<ast::Block>, out: &mut Vec<String>| {
+        if let Some(b) = b {
+            for s in b.stmts() {
+                out.extend(bound_names(&s));
+            }
+        }
+    };
+    match s {
+        Stmt::Binding(b) => out.extend(b.name().map(|t| t.text().to_string())),
+        Stmt::Param(p) => out.extend(p.name().map(|t| t.text().to_string())),
+        Stmt::Body(b) => out.extend(b.name().map(|t| t.text().to_string())),
+        Stmt::Sketch(k) => {
+            out.extend(k.name().map(|t| t.text().to_string()));
+            of_block(k.block(), &mut out);
+        }
+        Stmt::For(f) => of_block(f.block(), &mut out),
+        Stmt::If(i) => {
+            of_block(i.block(), &mut out);
+            for e in i.else_clauses() {
+                of_block(e.block(), &mut out);
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 /// One evaluation of a sketch block.
@@ -271,6 +351,10 @@ pub(crate) struct SketchRec {
     pub sketch: Rc<SketchVal>,
     /// The block has `constrain` statements: the solver places its entities.
     pub constrained: bool,
+    /// The solver's result for a constrained block (§6.5).
+    pub solution: Option<crate::solver::Solution>,
+    /// The block's `constrain` statements, and which are GUI locks (§13).
+    pub constraints: Vec<crate::locks::Constraint>,
 }
 
 /// Names that evaluate to themselves as symbols (§6.3, §7.1 label values,
@@ -423,8 +507,13 @@ impl<'a> Evaluator<'a> {
             depth: 0,
             solve: None,
             entity_names: HashMap::new(),
+            entity_dims: HashMap::new(),
             params: HashMap::new(),
             sketches: Vec::new(),
+            poisoned: Default::default(),
+            ref_path: Vec::new(),
+            ref_counts: Default::default(),
+            ref_seen: HashMap::new(),
         }
     }
 
@@ -437,8 +526,13 @@ impl<'a> Evaluator<'a> {
         self.lines.line(r.start()) as u32 + 1
     }
 
+    /// Records a warning once: a statement in a loop, a macro called
+    /// several times or a sketch the solver re-runs warns only once.
     pub fn warn(&self, d: Diagnostic) {
-        self.warnings.borrow_mut().push(d);
+        let mut w = self.warnings.borrow_mut();
+        if !w.contains(&d) {
+            w.push(d);
+        }
     }
 
     // ------------------------------------------------------------ scopes --
@@ -455,8 +549,78 @@ impl<'a> Evaluator<'a> {
         None
     }
 
+    /// Binds a name written in the source. In an inner scope, shadowing an
+    /// outer name or a built-in earns a lint warning (§5).
     pub fn bind(&mut self, name: &str, value: Value, range: TextRange) -> EResult<()> {
+        self.bind_as(name, value, range, true)
+    }
+
+    /// Binds without the shadowing lint: `def` parameters, and names
+    /// re-bound after a loop or an `if` (their inner binding was linted).
+    pub fn bind_quiet(&mut self, name: &str, value: Value, range: TextRange) -> EResult<()> {
+        self.bind_as(name, value, range, false)
+    }
+
+    /// The slot `name` refers to outside the current scope, as [`lookup`]
+    /// would find it from here.
+    ///
+    /// [`lookup`]: Self::lookup
+    fn outer_slot(&self, name: &str) -> Option<&Slot> {
+        let cur = self.scopes.len() - 1;
+        let mut order = Vec::new();
+        if self.scopes[cur].barrier {
+            if cur != 0 {
+                order.push(0);
+            }
+        } else {
+            for i in (0..cur).rev() {
+                order.push(i);
+                if self.scopes[i].barrier {
+                    if i != 0 {
+                        order.push(0);
+                    }
+                    break;
+                }
+            }
+        }
+        order.into_iter().find_map(|i| self.scopes[i].get(name))
+    }
+
+    /// §5: an inner scope may shadow outer names and built-ins, with a
+    /// warning. Names leaked from sketches don't count (§6.1 has its own
+    /// ambiguity rule for those).
+    fn shadow_lint(&self, name: &str, range: TextRange) {
+        if self.scopes.len() < 2 || !self.record_refs {
+            return;
+        }
+        if let Some(slot) = self.outer_slot(name) {
+            if slot.sketch.is_none() && slot.range != range {
+                self.warn(
+                    Diagnostic::warning(format!("`{name}` shadows an outer binding"), range)
+                        .with_label("hides the outer value in this block")
+                        .with_secondary(slot.range, "outer binding")
+                        .with_help("choose a different name (spec §5)"),
+                );
+            }
+            return;
+        }
+        let builtin = matches!(name, "x" | "y" | "z" | "xy" | "xz" | "yz")
+            || fastener::lookup(name).is_some()
+            || FUNCTIONS.contains(&name);
+        if builtin {
+            self.warn(
+                Diagnostic::warning(format!("`{name}` shadows the built-in `{name}`"), range)
+                    .with_help("choose a different name (spec §5)"),
+            );
+        }
+    }
+
+    fn bind_as(&mut self, name: &str, value: Value, range: TextRange, lint: bool) -> EResult<()> {
         self.note_name(name, &value);
+        let rebinds = self.scopes.last().expect("scope").get(name).is_some();
+        if lint && !rebinds {
+            self.shadow_lint(name, range);
+        }
         let scope = self.scopes.last_mut().expect("scope");
         if let Some((_, prev)) = scope.names.iter().find(|(k, _)| k == name) {
             if prev.sketch.is_none() {
@@ -566,7 +730,13 @@ impl<'a> Evaluator<'a> {
 
     // ----------------------------------------------------------- program --
 
-    pub fn run(&mut self, file: &ast::SourceFile) -> EResult<()> {
+    /// Runs the program and returns its errors (none: success).
+    ///
+    /// A failing top-level statement does not stop evaluation: later
+    /// statements still run, and the names the failed one would have bound
+    /// are *poisoned*, so their uses fail quietly instead of repeating the
+    /// error. Inside a body, the first error ends the body.
+    pub fn run(&mut self, file: &ast::SourceFile) -> Vec<Diagnostic> {
         // Bodies are checked once each, when they end (`check_body`).
         let check = self.k.set_check_rebuilds(false);
         let r = self.run_stmts(file);
@@ -574,7 +744,8 @@ impl<'a> Evaluator<'a> {
         r
     }
 
-    fn run_stmts(&mut self, file: &ast::SourceFile) -> EResult<()> {
+    fn run_stmts(&mut self, file: &ast::SourceFile) -> Vec<Diagnostic> {
+        let mut errors: Vec<Diagnostic> = Vec::new();
         let stmts: Vec<Stmt> = file.stmts().collect();
         // defs are hoisted (§5)
         for s in &stmts {
@@ -582,14 +753,59 @@ impl<'a> Evaluator<'a> {
                 let Some(name) = d.name() else { continue };
                 let n = name.text().to_string();
                 if self.defs.contains_key(&n) {
-                    return err(format!("`{n}` is defined twice"), name.text_range());
+                    errors.push(Diagnostic::error(
+                        format!("`{n}` is defined twice"),
+                        name.text_range(),
+                    ));
+                    continue;
                 }
                 self.defs.insert(n, d.clone());
             }
         }
+        let mut ordinals = HashMap::new();
         for s in &stmts {
-            self.stmt(s)?;
+            self.ref_path = vec![stmt_key(s, &mut ordinals)];
+            if let Err(e) = self.stmt(s) {
+                self.recover(s);
+                if !is_poison(&e) {
+                    errors.push(*e);
+                }
+                if self.k.cancelled() {
+                    // nothing after a cancellation is worth evaluating
+                    break;
+                }
+            }
         }
+        self.ref_path.clear();
+        if let Err(e) = self.unused_overrides(file) {
+            errors.push(*e);
+        }
+        errors
+    }
+
+    /// After a top-level statement failed: back to the top-level state, and
+    /// poison the names it would have bound (§14: one error per cause).
+    fn recover(&mut self, s: &Stmt) {
+        self.scopes.truncate(1);
+        self.ctx.truncate(1);
+        self.depth = 0;
+        self.solve = None;
+        let range = trim(s.syntax());
+        for n in bound_names(s) {
+            let top = &mut self.scopes[0];
+            match top.get(&n).map(|slot| range.contains_range(slot.range)) {
+                // bound by an earlier statement: that binding stands
+                Some(false) => continue,
+                // bound by the failed statement itself (a body's name)
+                Some(true) => top.names.retain(|(k, _)| *k != n),
+                None => {}
+            }
+            self.poisoned.insert(n);
+        }
+    }
+
+    /// `-D` overrides that name no parameter.
+    fn unused_overrides(&self, file: &ast::SourceFile) -> EResult<()> {
         for (name, _, used) in &self.overrides {
             if !used {
                 let params: Vec<String> = file
@@ -710,34 +926,107 @@ impl<'a> Evaluator<'a> {
             };
             self.params.insert(n.clone(), (name.text_range(), lit));
         }
-        // min/max/options
+        // min/max/step/options (§5), checked for the default and for -D
+        let mut labels: Vec<(String, Value, TextRange, TextRange)> = Vec::new();
         for l in p.labels() {
             let (Some(ln), Some(le)) = (l.name(), l.value()) else {
                 continue;
             };
+            let known = ["min", "max", "step", "options"];
+            if !known.contains(&ln.text()) {
+                let mut d = Diagnostic::warning(
+                    format!("unknown label `{}:` for `param`; it is ignored", ln.text()),
+                    ln.text_range(),
+                );
+                d = match did_you_mean(ln.text(), known) {
+                    Some(s) => d.with_help(format!("did you mean `{s}:`?")),
+                    None => d.with_help("`param` takes `min:` `max:` `step:` `options:`"),
+                };
+                self.warn(d);
+                continue;
+            }
             let lv = self.expr(&le)?;
-            let bad = match (ln.text(), &v, &lv) {
-                ("min", Value::Num(a), Value::Num(b)) => {
-                    Num::unify(*a, *b).map(|(_, x, y)| x < y - 1e-12)
+            labels.push((ln.text().to_string(), lv, erange(&le), trim(l.syntax())));
+        }
+        let outside = |why: String, at: TextRange, note: &str| {
+            Box::new(
+                Diagnostic::error(
+                    format!("parameter `{n}` = {}{origin} {why}", v.display()),
+                    erange(&e),
+                )
+                .with_secondary(at, note.to_string())
+                .with_help(format!("the default and every -D {n}=… must satisfy it")),
+            )
+        };
+        let min = labels.iter().find(|l| l.0 == "min").map(|l| l.1.clone());
+        for (ln, lv, lr, at) in &labels {
+            match (ln.as_str(), &v, lv) {
+                ("min" | "max", Value::Num(a), Value::Num(b)) => {
+                    let bad = Num::unify(*a, *b).map(|(_, x, y)| {
+                        if ln == "min" {
+                            x < y - 1e-12
+                        } else {
+                            x > y + 1e-12
+                        }
+                    });
+                    if bad == Some(true) {
+                        let why = format!("is outside its range ({ln}: {})", self.text(*lr));
+                        return Err(outside(why, *at, "limit set here"));
+                    }
                 }
-                ("max", Value::Num(a), Value::Num(b)) => {
-                    Num::unify(*a, *b).map(|(_, x, y)| x > y + 1e-12)
+                ("step", Value::Num(a), Value::Num(s)) => {
+                    let base = match &min {
+                        Some(Value::Num(m)) => *m,
+                        _ => Num { v: 0.0, dim: a.dim },
+                    };
+                    let (Some((_, x, b)), Some((_, _, st))) =
+                        (Num::unify(*a, base), Num::unify(*a, *s))
+                    else {
+                        return err(
+                            format!(
+                                "unit error: `step:` of `{n}` is {}, the parameter is {}",
+                                s.dim.name(),
+                                a.dim.name()
+                            ),
+                            *lr,
+                        );
+                    };
+                    if st <= 0.0 {
+                        return err("`step:` must be positive", *lr);
+                    }
+                    let k = (x - b) / st;
+                    if (k - k.round()).abs() > 1e-6 {
+                        let from = if min.is_some() { "`min:`" } else { "0" };
+                        let why = format!(
+                            "is not a whole number of steps from {from} (step: {})",
+                            self.text(*lr)
+                        );
+                        return Err(outside(why, *at, "step set here"));
+                    }
                 }
-                _ => None,
-            };
-            if bad == Some(true) {
-                return Err(Box::new(
-                    Diagnostic::error(
-                        format!(
-                            "parameter `{n}` = {}{origin} is outside its range ({}: {})",
-                            v.display(),
-                            ln.text(),
-                            self.text(erange(&le))
-                        ),
-                        erange(&e),
-                    )
-                    .with_secondary(trim(l.syntax()), "limit set here"),
-                ));
+                ("options", _, Value::List(opts)) => {
+                    let mut found = false;
+                    for o in opts.iter() {
+                        if self.values_equal(&v, o, *lr)? {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if !found {
+                        let why = format!("is not one of its options ({})", self.text(*lr));
+                        return Err(outside(why, *at, "options set here"));
+                    }
+                }
+                ("options", _, o) => {
+                    return err(
+                        format!("`options:` takes a list, found {}", o.type_name()),
+                        *lr,
+                    );
+                }
+                ("step", _, _) => {
+                    return err("`step:` applies to number, length or angle parameters", *lr);
+                }
+                _ => {}
             }
         }
         self.bind(&n, v, name.text_range())
@@ -861,7 +1150,7 @@ impl<'a> Evaluator<'a> {
         }
         // names bound in a loop are lists outside it (§5)
         for (n, r, vals) in collected {
-            self.bind(&n, Value::list(vals), r)?;
+            self.bind_quiet(&n, Value::list(vals), r)?;
         }
         Ok(())
     }
@@ -912,7 +1201,7 @@ impl<'a> Evaluator<'a> {
                 r?;
                 for (n, slot) in scope.names {
                     if common.contains(&n) {
-                        self.bind(&n, slot.value, slot.range)?;
+                        self.bind_quiet(&n, slot.value, slot.range)?;
                     }
                 }
                 return Ok(());
@@ -941,13 +1230,18 @@ impl<'a> Evaluator<'a> {
         if let Some(b) = self.current_body() {
             let _ = b;
         }
-        let constrained = sk.block().is_some_and(|b| crate::solver::has_constraints(&b));
+        let constrained = sk
+            .block()
+            .is_some_and(|b| crate::solver::has_constraints(&b));
+        let mut solution = None;
         let (scope, sb) = match sk.block() {
             Some(b) if crate::solver::has_constraints(&b) => {
                 if self.solve.is_some() {
                     return err("a constrained sketch cannot be nested in another", range);
                 }
-                self.solve_sketch(&b, frame, on_face, range)?
+                let (scope, sb, sol) = self.solve_sketch(&b, frame, on_face, range)?;
+                solution = Some(sol);
+                (scope, sb)
             }
             block => {
                 self.ctx.push(Ctx::Sketch(SketchBuilder {
@@ -989,6 +1283,11 @@ impl<'a> Evaluator<'a> {
                 body: self.current_body(),
                 sketch: sv.clone(),
                 constrained,
+                solution,
+                constraints: sk
+                    .block()
+                    .map(|b| crate::locks::constraints(&b))
+                    .unwrap_or_default(),
             });
         }
         let v = Value::Sketch(sv);
@@ -1014,7 +1313,24 @@ impl<'a> Evaluator<'a> {
         self.bind(name.text(), Value::Body(idx), name.text_range())?;
         self.ctx.push(Ctx::Body(idx));
         self.push_scope(false);
-        let r = b.block().map(|bl| self.block(&bl)).unwrap_or(Ok(()));
+        let r = match b.block() {
+            Some(bl) => {
+                let mut ordinals = HashMap::new();
+                let depth = self.ref_path.len();
+                let mut r = Ok(());
+                for s in bl.stmts() {
+                    self.ref_path.truncate(depth);
+                    self.ref_path.push(stmt_key(&s, &mut ordinals));
+                    r = self.stmt(&s);
+                    if r.is_err() {
+                        break;
+                    }
+                }
+                self.ref_path.truncate(depth);
+                r
+            }
+            None => Ok(()),
+        };
         if r.is_ok() && self.probe.as_ref().is_some_and(|p| p.body == name.text()) {
             self.run_probe(idx);
         }
@@ -1294,6 +1610,7 @@ impl<'a> Evaluator<'a> {
                 range: erange(&e),
                 name_range: n.text_range(),
                 lit: self.label_lit(&e),
+                expr: e,
             });
         }
         let args = Args {
@@ -1441,7 +1758,7 @@ impl<'a> Evaluator<'a> {
         result?;
         self.push_scope(true);
         for (n, v, r) in bound {
-            self.bind(&n, v, r)?;
+            self.bind_quiet(&n, v, r)?;
         }
         self.depth += 1;
         let r = d.block().map(|b| self.block(&b)).unwrap_or(Ok(()));
@@ -1513,7 +1830,7 @@ impl<'a> Evaluator<'a> {
         }
         self.push_scope(true);
         for (n, v) in bound {
-            self.bind(&n, v, range)?;
+            self.bind_quiet(&n, v, range)?;
         }
         self.depth += 1;
         let r = d.expr().map(|e| self.expr(&e)).unwrap_or(Ok(Value::None));
@@ -1527,9 +1844,28 @@ impl<'a> Evaluator<'a> {
     pub fn expr(&mut self, e: &Expr) -> EResult<Value> {
         let v = self.expr_value(e)?;
         if self.record_refs && matches!(v, Value::Faces(_) | Value::Edges(_)) {
+            self.count_ref(erange(e), &v);
             self.refs.push((erange(e), v.clone()));
         }
         Ok(v)
+    }
+
+    /// Records how many faces or edges a reference resolved to where it
+    /// is used (§8.1), under a key that survives edits elsewhere: the
+    /// enclosing statements' keys, the reference text, and its occurrence.
+    fn count_ref(&mut self, range: TextRange, v: &Value) {
+        let (kind, count) = match v {
+            Value::Faces(f) => (crate::RefKind::Faces, f.faces.len()),
+            Value::Edges(e) => (crate::RefKind::Edges, e.edges.len()),
+            _ => return,
+        };
+        let base = format!("{} | {}", self.ref_path.join(" / "), self.text(range));
+        let seen = self.ref_seen.entry(base.clone()).or_insert(0);
+        let key = format!("{base} | #{seen}");
+        *seen += 1;
+        self.ref_counts
+            .entry(key)
+            .or_insert(crate::RefCount { kind, count, range });
     }
 
     fn expr_value(&mut self, e: &Expr) -> EResult<Value> {
@@ -1570,7 +1906,7 @@ impl<'a> Evaluator<'a> {
                     SyntaxKind::MINUS => self.negate(v, range),
                     SyntaxKind::PLUS => Ok(v),
                     // solver hints are plain values without a solver (§6.5)
-                    SyntaxKind::TILDE => self.hint(v, range),
+                    SyntaxKind::TILDE => self.hint(v, range, &x),
                     SyntaxKind::NOT_KW => Ok(Value::Bool(!self.to_bool(&v, erange(&x))?)),
                     _ => err("unknown operator", range),
                 }
@@ -1747,6 +2083,12 @@ impl<'a> Evaluator<'a> {
         {
             return Ok(Value::Symbol(n.into()));
         }
+        if self.poisoned.contains(n) {
+            return err(
+                format!("{POISON}`{n}` is unavailable: the statement that binds it failed"),
+                range,
+            );
+        }
         if FUNCTIONS.contains(&n) || self.defs.get(n).is_some_and(|d| d.is_function()) {
             return err(format!("`{n}` is a function; call it: `{n}(...)`"), range);
         }
@@ -1907,13 +2249,7 @@ impl<'a> Evaluator<'a> {
                 }))
             }
             (EQ2 | NEQ, _, _) => {
-                let eq = match (&lv, &rv) {
-                    (Value::Bool(a), Value::Bool(b)) => a == b,
-                    (Value::Str(a), Value::Str(b)) => a == b,
-                    (Value::Symbol(a), Value::Symbol(b)) => a == b,
-                    (Value::None, Value::None) => true,
-                    _ => false,
-                };
+                let eq = self.values_equal(&lv, &rv, range)?;
                 Ok(Value::Bool(if kind == EQ2 { eq } else { !eq }))
             }
             (DOT2 | DOT2EQ, Value::Num(a), Value::Num(b)) => {
@@ -1998,6 +2334,73 @@ impl<'a> Evaluator<'a> {
             (SLASH | PERCENT, ..) => Err(mismatch(&lv, &rv, "divide")),
             _ => Err(mismatch(&lv, &rv, "combine")),
         }
+    }
+
+    /// `==` on any two values (§4: exact, no tolerance). Numbers compare by
+    /// value after unit checks; tuples, points and lists component-wise;
+    /// directions after normalising (`(0, 0, 2) == z`). Values of
+    /// different kinds are unequal.
+    pub fn values_equal(&self, a: &Value, b: &Value, range: TextRange) -> EResult<bool> {
+        let unit = |a: &Num, b: &Num| {
+            Box::new(Diagnostic::error(
+                format!(
+                    "unit error: cannot compare {} and {}",
+                    a.dim.name(),
+                    b.dim.name()
+                ),
+                range,
+            ))
+        };
+        let as_dir = |v: &Value| -> Option<Vec3> {
+            match v {
+                Value::Dir(d) => crate::geom::normalize(*d),
+                Value::Tuple(t) if t.len() == 3 => {
+                    let mut c = [0.0; 3];
+                    for (i, x) in t.iter().enumerate() {
+                        match x {
+                            Value::Num(n) if n.dim == Dim::NUMBER || n.dim == Dim::LENGTH => {
+                                c[i] = n.v
+                            }
+                            _ => return None,
+                        }
+                    }
+                    crate::geom::normalize(c)
+                }
+                _ => None,
+            }
+        };
+        Ok(match (a, b) {
+            (Value::Num(x), Value::Num(y)) => {
+                let Some((_, p, q)) = Num::unify(*x, *y) else {
+                    return Err(unit(x, y));
+                };
+                p == q
+            }
+            (Value::Dir(_), Value::Dir(_) | Value::Tuple(_)) | (Value::Tuple(_), Value::Dir(_)) => {
+                match (as_dir(a), as_dir(b)) {
+                    (Some(p), Some(q)) => p == q,
+                    _ => false,
+                }
+            }
+            (Value::Tuple(x), Value::Tuple(y)) | (Value::List(x), Value::List(y)) => {
+                if x.len() != y.len() {
+                    return Ok(false);
+                }
+                let mut eq = true;
+                for (p, q) in x.iter().zip(y.iter()) {
+                    // every pair is checked, so a unit error is never hidden
+                    eq &= self.values_equal(p, q, range)?;
+                }
+                eq
+            }
+            (Value::Bool(x), Value::Bool(y)) => x == y,
+            (Value::Str(x), Value::Str(y)) => x == y,
+            (Value::Symbol(x), Value::Symbol(y)) => x == y,
+            (Value::Fastener(x), Value::Fastener(y)) => x.name == y.name,
+            (Value::Body(x), Value::Body(y)) => x == y,
+            (Value::None, Value::None) | (Value::Through, Value::Through) => true,
+            _ => false,
+        })
     }
 
     /// Region arithmetic (§6.4): operands are consumed.
@@ -2389,6 +2792,8 @@ pub(crate) struct LabelArg {
     pub range: TextRange,
     pub name_range: TextRange,
     pub lit: Option<Lit>,
+    /// The value expression (for the GUI's view of point labels and hints).
+    pub expr: Expr,
 }
 
 impl Args {
@@ -2409,5 +2814,23 @@ impl Args {
             }
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod builtin_name_tests {
+    /// The editor's rename (`makeshift_syntax::names`) keeps its own list
+    /// of built-in names; it must know every one the evaluator has.
+    #[test]
+    fn syntax_knows_every_builtin() {
+        use makeshift_syntax::names::is_builtin_name;
+        let mut names: Vec<&str> = super::SYMBOLS.to_vec();
+        names.extend(super::FUNCTIONS);
+        names.extend(crate::solver::PREDICATES.iter().map(|(n, _)| *n));
+        names.extend(crate::fastener::FASTENERS.iter().map(|f| f.name));
+        names.extend(["x", "y", "z", "xy", "xz", "yz", "center", "top_left", "bottom_front_right"]);
+        for n in names {
+            assert!(is_builtin_name(n), "makeshift_syntax::names does not know `{n}`");
+        }
     }
 }

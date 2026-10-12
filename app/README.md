@@ -71,7 +71,12 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   `by: h` or `by: 2 * h`), and the feature must run once (not in a loop or a
   macro called several times). A non-symmetric extrude's `.start` sits on
   its sketch plane, so dragging it makes the extrude thicker at the `.end`.
-  Other faces would need `push`, which is not implemented.
+  A side swept from a sketch `rect` edits its `size:` (and `at:`), a
+  circle's side its `d:` / `r:`. Any other planar face appends
+  `push <ref> by: <d>` to its body; dragging it again edits that push (0
+  removes it). A selected body (double-click an edge or a curved face) shows
+  a gizmo: arrows and a bed square append or edit a trailing `move by:`,
+  rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°).
 - On an evaluation error the last good model stays, dimmed, and the error is
   underlined in the editor with its message at the end of the line.
 - Viewport input (Pointer Events throughout):
@@ -85,7 +90,19 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   - push/pull snaps the value to 0.5 mm; hold Option/Alt for 0.01 mm. Esc
     cancels. `F` fits the view.
 - Undo (Cmd+Z in the editor) undoes viewport edits too: they are ordinary
-  text transactions (`userEvent: "input.viewport"`).
+  text transactions (`userEvent: "input.viewport"`). Before a viewport edit
+  lands, the statements it touches are formatted (`format_touched`, spec
+  §13), in the same transaction.
+- **F2** renames the name under the caret everywhere it is bound or used
+  (scope-correct; conflicts, keywords and built-ins are refused).
+- **⇧⌘⌫** in the editor deletes the statement at the caret; **⌘⌫** or
+  Delete in the viewport deletes the selected face's feature or the
+  selected body. Uses of what it bound are marked in the text with a
+  **delete dependants** button.
+- **Parameters** (toolbar) opens the customizer: every top-level `param`
+  with its `##` doc comment, as a slider, number field, picker or switch.
+- On an error, the dimmed model shows where it is in red; click the
+  message at the end of the line to select it and show only it.
 
 ## Benchmark
 
@@ -111,6 +128,11 @@ triangles) to stderr and quits.
 | `src/camera-rig.ts` | Z-up orbit/pan/zoom-to-cursor math |
 | `src/mesh.ts` | binary mesh payload decoder |
 | `src/bridge.ts` | Tauri `invoke` wrappers |
+| `src/edit-services.ts` | wrappers of the text-only editor commands (`src-tauri/src/edit.rs`) |
+| `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
+| `src/customizer.ts` | the Parameters drawer |
+| `src/error-locate.ts` | where a diagnostic is in the last good model |
+| `src-tauri/src/edit.rs` | rename, delete, range formatting and params on the syntax tree (UTF-16 offsets) |
 | `src/bench.ts` | spike measurements |
 | `src/pointer-log.ts` | logs pen/touch Pointer Events (pressure, tilt, hover) |
 | `scripts/with-xcode.sh` | runs iOS tooling against full Xcode without xcode-select |
@@ -156,9 +178,12 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   circle from the bed), `selftest-move` (drags a sketch onto a face's
   centre and another onto its centre line), `selftest-visibility` (example
   13's `cells` hidden by default, shown by its gutter eye, ghosted under
-  the caret, menu presets), `selftest-cancel` (example 13 at 4 × 3: types
-  during the first render, then edits the last body; add `MAKESHIFT_TRACE=1`
-  to see each render's cache counters, cancelled ones included), and
+  the caret, menu presets), `selftest-editor` (F2 rename and a refused
+  one, a GUI edit formatted in one undo step, the Parameters slider, ⇧⌘⌫
+  delete with the error shown in red and "delete dependants"),
+  `selftest-cancel` (example 13 at 4 × 3: types during the first render,
+  then edits the last body; add `MAKESHIFT_TRACE=1` to see each render's
+  cache counters, cancelled ones included), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

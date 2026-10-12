@@ -12,9 +12,10 @@ use makeshift_syntax::ast::{self, AstNode, Expr};
 use makeshift_syntax::{SyntaxKind, TextRange};
 
 use crate::diag::{Diagnostic, EResult, err};
+use crate::eval::Lit;
 use crate::eval::{Ctx, Evaluator, Scope, SketchBuilder, erange};
 use crate::geom::Frame;
-use crate::sketch::Props;
+use crate::sketch::{NumLit, Props};
 use crate::value::{Dim, Num, Value};
 
 /// State of a trial evaluation.
@@ -24,9 +25,35 @@ pub(crate) struct Solve {
     pub values: Option<Vec<f64>>,
     pub cursor: usize,
     pub hints: Vec<f64>,
+    /// One per unknown: the literal it was written as, if plain (§13).
+    pub lits: Vec<Option<NumLit>>,
     pub residuals: Vec<f64>,
     /// One per residual: the constraint that produced it.
     pub sources: Vec<TextRange>,
+}
+
+/// A solved sketch (§6.5), for the GUI: every unknown with its hint and
+/// solved value, and the remaining degrees of freedom.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solution {
+    pub unknowns: Vec<Unknown>,
+    /// Unknowns minus the rank of the constraint Jacobian at the solution.
+    pub dof: usize,
+}
+
+/// One scalar unknown (a component of a `~` hint).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unknown {
+    /// The hint's literal (digits range, value in mm, mm per unit) when the
+    /// hint is a plain length or number; `None` for computed hints and angles.
+    pub lit: Option<NumLit>,
+    /// The value the hint was written as.
+    pub hint: f64,
+    /// The solved value (mm for lengths).
+    pub value: f64,
+    /// The constraints leave this unknown free to move (it has a component
+    /// in the Jacobian's null space).
+    pub free: bool,
 }
 
 pub(crate) fn has_constraints(b: &ast::Block) -> bool {
@@ -37,7 +64,7 @@ pub(crate) fn has_constraints(b: &ast::Block) -> bool {
 
 /// Constraint predicates (§6.5) and their parameter names, which also
 /// serve as labels (`symmetric(a, b, about: l)`).
-const PREDICATES: &[(&str, &[&str])] = &[
+pub(crate) const PREDICATES: &[(&str, &[&str])] = &[
     ("horizontal", &["l"]),
     ("vertical", &["l"]),
     ("parallel", &["a", "b"]),
@@ -79,16 +106,111 @@ fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     Some(x)
 }
 
+/// Remaining degrees of freedom of an `m × n` Jacobian (n − rank), and for
+/// each unknown whether the null space moves it. Gaussian elimination with
+/// full pivoting; entries below a tolerance relative to the largest count
+/// as zero (the Jacobian is a finite difference).
+pub(crate) fn freedom(jac: &[Vec<f64>], n: usize) -> (usize, Vec<bool>) {
+    let mut a: Vec<Vec<f64>> = jac.to_vec();
+    let m = a.len();
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0f64, |acc, v| acc.max(v.abs()))
+        .max(1e-300);
+    let tol = 1e-6 * scale;
+    let mut cols: Vec<usize> = (0..n).collect();
+    let mut rank = 0;
+    while rank < m.min(n) {
+        // largest remaining entry
+        let mut best = (0.0, rank, rank);
+        for (i, row) in a.iter().enumerate().skip(rank) {
+            for (c, v) in row.iter().enumerate().skip(rank) {
+                if v.abs() > best.0 {
+                    best = (v.abs(), i, c);
+                }
+            }
+        }
+        if best.0 <= tol {
+            break;
+        }
+        a.swap(rank, best.1);
+        for row in a.iter_mut() {
+            row.swap(rank, best.2);
+        }
+        cols.swap(rank, best.2);
+        let p = a[rank][rank];
+        for v in a[rank].iter_mut() {
+            *v /= p;
+        }
+        let pivot_row = a[rank].clone();
+        for (i, row) in a.iter_mut().enumerate() {
+            if i != rank && row[rank] != 0.0 {
+                let f = row[rank];
+                for (v, pv) in row.iter_mut().zip(&pivot_row) {
+                    *v -= f * pv;
+                }
+            }
+        }
+        rank += 1;
+    }
+    // Null-space basis: one vector per free (non-pivot) column k, with
+    // x_k = 1 and pivot unknowns x_i = -a[i][k].
+    let mut free = vec![false; n];
+    for k in rank..n {
+        free[cols[k]] = true;
+        for i in 0..rank {
+            if a[i][k].abs() > 1e-6 {
+                free[cols[i]] = true;
+            }
+        }
+    }
+    (n - rank, free)
+}
+
 fn norm2(r: &[f64]) -> f64 {
     r.iter().map(|v| v * v).sum()
 }
 
 impl Evaluator<'_> {
     /// `~expr` (§6.5): a hinted value, or the solver's trial value.
-    pub(crate) fn hint(&mut self, v: Value, range: TextRange) -> EResult<Value> {
+    pub(crate) fn hint(&mut self, v: Value, range: TextRange, operand: &Expr) -> EResult<Value> {
         if self.solve.is_none() {
             return Ok(v);
         }
+        let lits: Vec<Option<NumLit>> = match Lit::of(operand) {
+            Some(Lit::Num {
+                range,
+                value,
+                unit_mm,
+                ..
+            }) => vec![Some((range, value, unit_mm))],
+            Some(Lit::Tuple(parts)) => parts
+                .into_iter()
+                .map(|p| match p {
+                    Some(Lit::Num {
+                        range,
+                        value,
+                        unit_mm,
+                        ..
+                    }) => Some((range, value, unit_mm)),
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let first = self.solve.as_ref().map_or(0, |s| s.lits.len());
+        let out = self.hint_value(v, range)?;
+        if let Some(s) = self.solve.as_mut() {
+            let n = s.hints.len() - first;
+            for i in 0..n {
+                s.lits.push(if lits.len() == n { lits[i] } else { None });
+            }
+        }
+        Ok(out)
+    }
+
+    fn hint_value(&mut self, v: Value, range: TextRange) -> EResult<Value> {
         match v {
             Value::Num(n) => {
                 let s = self.solve.as_mut().expect("solve");
@@ -108,7 +230,7 @@ impl Evaluator<'_> {
             Value::Tuple(t) => {
                 let mut out = Vec::new();
                 for x in t.iter() {
-                    out.push(self.hint(x.clone(), range)?);
+                    out.push(self.hint_value(x.clone(), range)?);
                 }
                 Ok(Value::Tuple(std::rc::Rc::new(out)))
             }
@@ -519,7 +641,7 @@ impl Evaluator<'_> {
         frame: Frame,
         on_face: bool,
         range: TextRange,
-    ) -> EResult<(Scope, SketchBuilder)> {
+    ) -> EResult<(Scope, SketchBuilder, Solution)> {
         let ids0 = self.ids.0;
         let (s0, _, _) = self.trial(block, frame, on_face, ids0, None)?;
         let mut x = s0.hints.clone();
@@ -530,6 +652,21 @@ impl Evaluator<'_> {
                 return err("the sketch changed shape while solving", range);
             }
             Ok((s.residuals, s.sources))
+        };
+        // forward-difference Jacobian
+        let jacobian = |ev: &mut Self, x: &[f64], r: &[f64]| -> EResult<Vec<Vec<f64>>> {
+            let m = r.len();
+            let mut jac = vec![vec![0.0; x.len()]; m];
+            for j in 0..x.len() {
+                let h = 1e-7 * x[j].abs().max(1.0);
+                let mut xp = x.to_vec();
+                xp[j] += h;
+                let (rp, _) = res(ev, &xp)?;
+                for i in 0..m {
+                    jac[i][j] = (rp[i] - r[i]) / h;
+                }
+            }
+            Ok(jac)
         };
         let (mut r, sources) = res(self, &x)?;
         let m = r.len();
@@ -543,17 +680,7 @@ impl Evaluator<'_> {
                 if r.iter().all(|v| v.abs() < 1e-11) {
                     break;
                 }
-                // forward-difference Jacobian
-                let mut jac = vec![vec![0.0; n]; m];
-                for j in 0..n {
-                    let h = 1e-7 * x[j].abs().max(1.0);
-                    let mut xp = x.clone();
-                    xp[j] += h;
-                    let (rp, _) = res(self, &xp)?;
-                    for i in 0..m {
-                        jac[i][j] = (rp[i] - r[i]) / h;
-                    }
-                }
+                let jac = jacobian(self, &x, &r)?;
                 let mut improved = false;
                 for _ in 0..30 {
                     let mut a = vec![vec![0.0; n]; n];
@@ -593,8 +720,22 @@ impl Evaluator<'_> {
                 return Err(self.over_constrained(&r, &sources, range, n));
             }
         }
-        let (_, scope, sb) = self.trial(block, frame, on_face, ids0, Some(&x))?;
-        Ok((scope, sb))
+        let (dof, free) = if n == 0 {
+            (0, Vec::new())
+        } else {
+            let jac = jacobian(self, &x, &r)?;
+            freedom(&jac, n)
+        };
+        let (s, scope, sb) = self.trial(block, frame, on_face, ids0, Some(&x))?;
+        let unknowns = (0..n)
+            .map(|j| Unknown {
+                lit: s.lits.get(j).cloned().flatten(),
+                hint: s0.hints[j],
+                value: x[j],
+                free: free[j],
+            })
+            .collect();
+        Ok((scope, sb, Solution { unknowns, dof }))
     }
 
     fn over_constrained(

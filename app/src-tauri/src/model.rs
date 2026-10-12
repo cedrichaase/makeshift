@@ -18,15 +18,17 @@ use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
 use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
-use makeshift_eval::{Diagnostic, Level, Options, Outcome, evaluate};
+use makeshift_eval::{Diagnostic, Level, Options, Outcome, Session, evaluate};
 use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, MemoKernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
 
 use crate::mesh::{
     BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, NumSpan,
-    PlaneFrame, PointEdit, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
+    PlaneFrame, PointEdit, Radial, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
+use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow};
+use makeshift_eval::sketch::Props;
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
 /// for the printer, not the screen.
@@ -79,26 +81,36 @@ pub fn on_engine<R: Send + 'static>(f: impl FnOnce(&mut Engine) -> R + Send + 's
 /// Evaluate `source` and build the viewport mesh. On failure the mesh is
 /// empty, `meta.ok` is false and `meta.diagnostics` says why.
 pub fn render(source: &str) -> (Mesh, Meta) {
-    render_cancellable(source, &Cancel::new())
+    render_cancellable(source, &Cancel::new(), None)
 }
 
 /// [`render`] that stops early once `cancel` is cancelled; the result is
 /// then empty and `meta.stale`.
-pub fn render_cancellable(source: &str, cancel: &Cancel) -> (Mesh, Meta) {
-    render_with(&mut new_engine(), source, cancel)
+///
+/// With a `session`, this is one evaluation of the editing session of the
+/// document: references whose face or edge count changed since the
+/// session's previous successful evaluation get a warning (spec §8.1).
+/// Candidate renders (drag previews) pass `None`, so they neither warn nor
+/// move the baseline.
+pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
+    render_with(&mut new_engine(), source, cancel, session)
 }
 
 /// [`render_cancellable`] on `k`, reusing what earlier renders on it left
 /// in its cache. A render that evaluates to the end evicts the cached
 /// results that no evaluation used since the previous one; a cancelled or
 /// failed one keeps them all (typing passes through broken text).
-pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel) -> (Mesh, Meta) {
+pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
     let t0 = Instant::now();
     let pos = Utf16::new(source);
     let mut meta = Meta { source_kind: "eval".into(), ..Default::default() };
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     k.inner_mut().set_cancel(cancel.clone());
-    let outcome = evaluate(k, source, &Options { overrides: Vec::new() });
+    let opts = Options { overrides: Vec::new() };
+    let outcome = match session {
+        Some(s) => s.evaluate(k, source, &opts),
+        None => evaluate(k, source, &opts),
+    };
     meta.eval_us = t0.elapsed().as_micros() as u64;
     if cancel.is_cancelled() {
         meta.render_us = meta.eval_us;
@@ -158,6 +170,18 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel) -> (Mesh, Meta
                 row.sketch_on = writer
                     .sketch_plane_reference(f as FaceIdx)
                     .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+            }
+            // §13 "drag any other face": `push <ref> by: <d>`
+            if row.edit.is_none() && src.is_some_and(|s| s.pushable) {
+                if info.surface != SurfaceKind::Plane {
+                    row.note = Some("a curved face can't be pushed (`push` takes planar faces)".into());
+                } else {
+                    row.push = push_reference(&writer, f as FaceIdx)
+                        .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+                    if row.push.is_none() {
+                        row.note = Some("no stable reference names this face, so it can't be pushed".into());
+                    }
+                }
             }
             meta.faces.push(row);
         }
@@ -419,9 +443,85 @@ pub fn sketch_rows(
                 shapes,
                 moves,
                 move_note,
+                entities: s.entities.iter().map(|e| entity_row(e, &num)).collect(),
+                constraints: s
+                    .constraints
+                    .iter()
+                    .map(|c| ConstraintRow {
+                        span: span(c.range),
+                        lock: c.lock.as_ref().map(|l| LockRow {
+                            kind: l.kind.as_str().into(),
+                            lines: l.lines.clone(),
+                            value: l.value.map(num),
+                            driven: l.driven,
+                        }),
+                    })
+                    .collect(),
+                dof: s.solution.as_ref().map(|x| x.dof as u32),
+                hints: s
+                    .solution
+                    .iter()
+                    .flat_map(|x| &x.unknowns)
+                    .map(|u| HintRow { lit: u.lit.map(num), hint: u.hint, value: u.value, free: u.free })
+                    .collect(),
             })
         })
         .collect()
+}
+
+/// One sketch entity for the payload (design doc §5.4–§5.6).
+fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f64)) -> NumSpan) -> EntityRow {
+    let ends = match &e.props {
+        Props::Line { a, b } | Props::Arc { a, b, .. } | Props::Slot { a, b, .. } => vec![*a, *b],
+        Props::Rect { corners, .. } => corners.to_vec(),
+        Props::Circle { c, .. } => vec![*c],
+        Props::Point { p } => vec![*p],
+        _ => Vec::new(),
+    };
+    let (rot, rot_note) = match &e.rot {
+        None => (None, None),
+        Some(Err(m)) => (None, Some(m.clone())),
+        Some(Ok(r)) => {
+            let deg = match &e.props {
+                Props::Rect { angle, .. } => angle.to_degrees(),
+                _ => 0.0,
+            };
+            let insert_at = num((TextRange::empty(r.insert_at), 0.0, 1.0)).from;
+            (Some(RotRow { angle: r.angle.map(num), insert_at, pivot: r.pivot, deg }), None)
+        }
+    };
+    EntityRow {
+        kind: e.kind.into(),
+        name: e.name.clone(),
+        construction: e.construction,
+        ends,
+        path: e.path.clone(),
+        closed: e.closed,
+        points: e
+            .points
+            .iter()
+            .map(|p| PointRow {
+                label: p.label.clone(),
+                span: num((p.range, 0.0, 1.0)).span(),
+                x: p.lit.map(|l| num(l.0)),
+                y: p.lit.map(|l| num(l.1)),
+                hint: p.hint,
+            })
+            .collect(),
+        rot,
+        rot_note,
+    }
+}
+
+/// The reference a `push` of planar face `f` appended at the end of its
+/// body writes (spec §8, §13): a name for exactly this face, else one for a
+/// coplanar set containing it (a face split in two pushes as one). Checked
+/// natively; the drag's candidate render checks the rest.
+fn push_reference(w: &Writer, f: FaceIdx) -> Option<(String, Option<refwriter::BindingInsert>)> {
+    match w.face_candidates(&[f]).into_iter().next() {
+        Some(c) => Some((c.text, c.lazy.and_then(|s| w.binding(s)))),
+        None => w.sketch_plane_reference(f),
+    }
 }
 
 fn plane_frame(f: &Frame) -> PlaneFrame {
@@ -513,8 +613,9 @@ fn try_select_reference(
             Some(Expansion::Loop { face: f })
         }
         Some("parallel") => Some(Expansion::Parallel),
+        Some("feature") => Some(Expansion::Feature),
         Some(o) => {
-            return Err(format!("unknown expansion `{o}` (expected `loop` or `parallel`)"));
+            return Err(format!("unknown expansion `{o}` (expected `loop`, `parallel` or `feature`)"));
         }
     };
     if let Some(how) = prefer {
@@ -529,10 +630,78 @@ fn try_select_reference(
         ok: true,
         reference: w.reference,
         edges: w.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+        faces: Vec::new(),
         stability: w.stability.as_str().into(),
         binding: w.binding.map(|b| binding(&pos, b)),
         message: None,
     })
+}
+
+/// The `select_faces` command (design doc §3.3): widen selected faces
+/// (global ids of a render of exactly `source`). `"feature"`: one face → the
+/// faces of its feature (`boss.sides`, `b.faces`); `"shared"`: two faces, or
+/// the faces of two features → the edges between them (`edge(a, b)`).
+pub fn select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
+    select_faces_with(&mut new_engine(), source, body, faces, expand)
+}
+
+/// [`select_faces`] on `k`, answered from its cache like
+/// [`select_reference_with`].
+pub fn select_faces_with(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
+    k.inner_mut().set_cancel(Cancel::new());
+    match try_select_faces(k, source, body, faces, expand) {
+        Ok(r) => r,
+        Err(message) => RefResult { message: Some(message), ..Default::default() },
+    }
+}
+
+fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
+    let pos = Utf16::new(source);
+    let outcome = evaluate(k, source, &Options { overrides: Vec::new() })
+        .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
+    let ids = GlobalIds::new(&*k, &outcome)?;
+    let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
+    let base = ids.face_base[bi];
+    let n = outcome.bodies[bi].shape.map_or(Ok(0), |s| k.faces(s).map(|f| f.len())).map_err(|e| e.message)? as u32;
+    let local: Vec<FaceIdx> = faces
+        .iter()
+        .map(|&g| if g >= base && g < base + n { Ok(g - base) } else { Err(format!("face {g} is not in body `{body}`")) })
+        .collect::<Result<_, _>>()?;
+    let w = Writer::new(&*k, source, &outcome, bi, false)?;
+    match expand {
+        "feature" => {
+            let [f] = local[..] else {
+                return Err("Same feature starts from exactly one face".into());
+            };
+            let set = w.expand_face(f)?;
+            drop(w);
+            let r = refwriter::write_face_reference(k, source, &outcome, bi, &set)?;
+            Ok(RefResult {
+                ok: true,
+                reference: r.reference,
+                edges: Vec::new(),
+                faces: r.faces.iter().map(|&f| base + f).collect(),
+                stability: r.stability.as_str().into(),
+                binding: r.binding.map(|b| binding(&pos, b)),
+                message: None,
+            })
+        }
+        "shared" => {
+            let edges = w.shared_edges(&local)?;
+            drop(w);
+            let r = write_reference(k, source, &outcome, bi, &edges, None)?;
+            Ok(RefResult {
+                ok: true,
+                reference: r.reference,
+                edges: r.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+                faces: Vec::new(),
+                stability: r.stability.as_str().into(),
+                binding: r.binding.map(|b| binding(&pos, b)),
+                message: None,
+            })
+        }
+        o => Err(format!("unknown face expansion `{o}` (expected `feature` or `shared`)")),
+    }
 }
 
 /// One face table row.
@@ -558,6 +727,9 @@ pub fn face_info(
             linked: d.terms[1..].iter().map(|t| linked(pos, t)).collect(),
             param: main.param.clone(),
             uses: main.param.as_ref().map_or(0, |p| uses.get(p).copied().unwrap_or(0)),
+            signed: d.signed,
+            remove: d.remove.map(span),
+            radial: d.radial.map(|(center, axis)| Radial { center, axis }),
         }
     });
     FaceInfo {
@@ -573,6 +745,7 @@ pub fn face_info(
         },
         plane: None,
         sketch_on: None,
+        push: None,
     }
 }
 
@@ -719,10 +892,61 @@ mod tests {
             }
         }
         assert!(n >= 2);
-        // rounded corners: four fillet-like side faces named by the rect's edges
-        let side = face(&meta, "l.side(r.left)");
-        assert!(side.edit.is_none());
-        assert!(side.note.as_deref().unwrap().contains("not supported"));
+        // a side edits the rect's width and `at:` (spec §13); the rounded
+        // corners are curved: no literal, and not pushable
+        let side = face(&meta, "l.side(r.left)").edit.as_ref().expect("a sketch-dimension side");
+        assert_eq!(&SLAB[side.from as usize..side.to as usize], "40");
+        assert_eq!(side.linked.len(), 1);
+        let corner = face(&meta, "l.side(r.corner_tl)");
+        assert!(corner.edit.is_none() && corner.push.is_none());
+        assert!(corner.note.as_deref().unwrap().contains("curved"), "{:?}", corner.note);
+    }
+
+    #[test]
+    fn faces_without_a_literal_get_a_push_reference() {
+        let src = "body t\n  b = box size: (40, 30, 20)\n  chamfer edge(b.top, b.front) d: 2\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let ch = face(&meta, "chamfer@3.faces");
+        assert!(ch.edit.is_none());
+        let p = ch.push.as_ref().expect("a planar chamfer face is pushable");
+        assert_eq!(p.reference, "chamfer1.faces");
+        assert_eq!(p.binding.as_ref().map(|b| b.text.as_str()), Some("chamfer1 = "));
+        // box faces keep their literal and have no push
+        assert!(face(&meta, "b.top").push.is_none());
+        // a pushed face then edits its push, which may cross zero
+        let src = "body t\n  b = box size: (40, 30, 20)\n  push b.top by: 3\n";
+        let (_, meta) = render(src);
+        let top = face(&meta, "b.top").edit.as_ref().unwrap();
+        assert_eq!(&src[top.from as usize..top.to as usize], "3");
+        assert!(top.signed);
+        let rm = top.remove.unwrap();
+        assert_eq!(&src[rm.from as usize..rm.to as usize], "push b.top by: 3");
+    }
+
+    #[test]
+    fn select_faces_same_feature_and_shared() {
+        let src = "sketch p on: xy\n  r = rect size: (20, 10)\n\nbody t\n  b = box size: (40, 30, 5)\n  boss = extrude p by: 10\n";
+        let (_, meta) = render(src);
+        let side = face(&meta, "boss.side(r.right)").id;
+        let r = select_faces(src, "t", &[side], "feature");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "boss.sides");
+        assert_eq!(r.faces.len(), 4);
+        let top = meta.faces.iter().find(|f| f.name == "b.top").unwrap().id;
+        let mut set = r.faces.clone();
+        set.push(top);
+        let r = select_faces(src, "t", &set, "shared");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "edge(b.top, boss.sides)");
+        assert_eq!(r.edges.len(), 4);
+        assert!(!select_faces(src, "t", &[side], "shared").ok);
+        assert!(!select_faces(src, "t", &[side], "nope").ok);
+        // Same feature from an edge: every edge of the feature
+        let e = edge_by_ref(&meta, "edge(b.top, boss.side(r.right))").id;
+        let r = select_reference(src, "t", &[e], Some("feature"), None);
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "boss.edges");
     }
 
     #[test]
@@ -844,7 +1068,7 @@ mod tests {
     fn cancelled_render_is_stale() {
         let cancel = Cancel::new();
         cancel.cancel();
-        let (m, meta) = render_cancellable(BOX, &cancel);
+        let (m, meta) = render_cancellable(BOX, &cancel, None);
         assert!(meta.stale && !meta.ok);
         assert_eq!(m.triangle_count(), 0);
     }
@@ -862,10 +1086,10 @@ mod tests {
         let edited = src.replace("parallel(z) r: 4", "parallel(z) r: 3");
         let mut k = new_engine();
         let none = Cancel::new();
-        render_with(&mut k, &src, &none);
-        render_with(&mut k, &edited, &none);
+        render_with(&mut k, &src, &none, None);
+        render_with(&mut k, &edited, &none, None);
         k.take_stats();
-        let again = render_with(&mut k, &src, &none);
+        let again = render_with(&mut k, &src, &none, None);
         let st = k.take_stats();
         // the old fillet and subtraction were evicted by the edited render
         assert_eq!(st.misses, 2, "{st:?}");
@@ -875,12 +1099,28 @@ mod tests {
     #[test]
     fn select_reference_after_a_render_is_answered_from_the_cache() {
         let mut k = new_engine();
-        let (_, meta) = render_with(&mut k, BOX, &Cancel::new());
+        let (_, meta) = render_with(&mut k, BOX, &Cancel::new(), None);
         let e = edge_by_ref(&meta, "edge(b.top, b.front)").id;
         k.take_stats();
         let r = select_reference_with(&mut k, BOX, "t", &[e], None, None);
         assert!(r.ok, "{:?}", r.message);
         assert_eq!(k.take_stats().misses, 0);
+    }
+
+    #[test]
+    fn session_renders_warn_when_a_reference_count_changes() {
+        let before = format!("{BOX}  t = b.top\n");
+        let after = format!("{BOX}  sketch s on: b.top\n    rect size: (4, 40)\n  cut s depth: 5\n  t = b.top\n");
+        let mut session = Session::new();
+        let cancel = Cancel::new();
+        let warned = |meta: &Meta| meta.diagnostics.iter().any(|d| d.message.contains("now resolves to 2 faces"));
+        let (_, meta) = render_cancellable(&before, &cancel, Some(&mut session));
+        assert!(meta.ok && !warned(&meta), "{:?}", meta.diagnostics);
+        // a candidate render neither warns nor moves the baseline
+        let (_, meta) = render_cancellable(&after, &cancel, None);
+        assert!(meta.ok && !warned(&meta));
+        let (_, meta) = render_cancellable(&after, &cancel, Some(&mut session));
+        assert!(meta.ok && warned(&meta), "{:?}", meta.diagnostics);
     }
 
     fn edge_by_ref<'a>(meta: &'a Meta, r: &str) -> &'a EdgeRow {
@@ -1098,6 +1338,40 @@ mod tests {
         let SketchShape::Circle { size, radius, .. } = &s.shapes[1] else { panic!("{:?}", s.shapes) };
         assert!(*radius);
         assert_eq!((size[0].value_mm, size[0].unit_mm), (50.8, 25.4));
+    }
+
+    #[test]
+    fn sketch_rows_carry_lines_locks_hints_and_freedom() {
+        let src = "# ä😀\nsketch s on: xz\n  l1 = line from: (0, 0) to: ~(30, 0)\n  l2 = line from: l1.end to: ~(30, 20)\n  l3 = line from: l2.end to: l1.start\n  r = rect at: (50, 0) size: (4, 4)\n  constrain l1.length == 30\n  constrain horizontal(l1)\n  constrain l2.length == 20\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let s = &meta.sketches[0];
+        let utf16: Vec<u16> = src.encode_utf16().collect();
+        let text = |a: u32, b: u32| String::from_utf16(&utf16[a as usize..b as usize]).unwrap();
+        assert_eq!(s.entities.len(), 4);
+        let l2 = &s.entities[1];
+        assert_eq!((l2.kind.as_str(), l2.name.as_deref(), l2.closed), ("line", Some("l2"), false));
+        assert_eq!(l2.ends, vec![[30.0, 0.0], [30.0, 20.0]]);
+        assert_eq!(text(l2.points[0].span.from, l2.points[0].span.to), "l1.end");
+        assert_eq!(text(l2.points[1].span.from, l2.points[1].span.to), "~(30, 20)");
+        let x = l2.points[1].x.as_ref().unwrap();
+        assert_eq!((text(x.from, x.to), l2.points[1].hint), ("30".into(), true));
+        let rot = s.entities[3].rot.as_ref().unwrap();
+        assert!(rot.angle.is_none());
+        assert_eq!(text(0, rot.insert_at), src[..src.find(")\n  constrain").unwrap() + 1]);
+        assert_eq!(s.constraints.len(), 3);
+        let lock = s.constraints[0].lock.as_ref().unwrap();
+        assert_eq!((lock.kind.as_str(), lock.lines.clone(), lock.driven), ("length", vec!["l1".to_string()], false));
+        let v = lock.value.as_ref().unwrap();
+        assert_eq!(text(v.from, v.to), "30");
+        assert_eq!(text(s.constraints[1].span.from, s.constraints[1].span.to), "constrain horizontal(l1)");
+        assert_eq!(s.dof, Some(1), "the apex can still swing about l2's end");
+        assert_eq!(s.hints.len(), 4);
+        assert!(s.hints.iter().all(|h| h.lit.is_some()));
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!(json["entities"][0]["points"][1]["hint"], true);
+        assert_eq!(json["constraints"][0]["lock"]["kind"], "length");
+        assert_eq!(json["hints"][0]["free"], false);
     }
 
     #[test]

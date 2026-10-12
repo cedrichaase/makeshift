@@ -27,6 +27,14 @@
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
 //   the same plane, or to one of a rectangle's centre lines. Dotted guides
 //   show what it is centred on. Alt turns all snapping off.
+// - Lines (design doc §5.2): the Line tool (L) draws a chain, one click per
+//   point; each segment is written as it is clicked, as a named `line`
+//   chained to the previous one (`l2 = line from: l1.end to: (…)`).
+//   Clicking the first point again closes it (`to: l1.start`); Esc, Enter
+//   or clicking the last point again ends it.
+// - Datum planes (design doc §5.1): off the model, shapes go on the plane
+//   picked in the strip (xy, the bed, by default; or xz / yz).
+// - Points, rotation and locks of the picked entity: `sketch-edit.ts`.
 
 import {
   BufferGeometry,
@@ -66,11 +74,20 @@ import { applyChanges } from "./edge-ops";
 import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget } from "./sketch-snap";
 import { faceExtent } from "./measure";
 import { SketchDims } from "./sketch-dims";
+import { SketchEdit } from "./sketch-edit";
+import { lineAngle, nextSegment, type Chain } from "./sketch-lines";
+import type { DatumPlane } from "./sketch-text";
 import type { PointerTool, Viewport } from "./viewport";
 
-type ToolName = "select" | "rect" | "circle";
+type ToolName = "select" | "line" | "rect" | "circle";
 
 const BED: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
+/** Datum plane frames (spec §6.2). */
+const DATUM: Record<DatumPlane, PlaneFrame> = {
+  xy: BED,
+  xz: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0] },
+  yz: { origin: [0, 0, 0], u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0] },
+};
 const GRIDS = [0.1, 0.5, 1, 5, 10];
 
 export interface SketchToolDeps {
@@ -78,7 +95,7 @@ export interface SketchToolDeps {
   container: HTMLElement;
   doc(): string;
   rendered(): Rendered | null;
-  apply(changes: TextChange[]): void;
+  apply(changes: TextChange[]): void | Promise<void>;
   preview(source: string): Promise<PreviewResult>;
   restore(): void;
   status(text: string, error?: boolean): void;
@@ -92,6 +109,8 @@ interface Target {
   key: string;
   frame: PlaneFrame;
   face: FaceInfo | null;
+  /** Off the model: the datum plane (spec §6.2). */
+  plane?: DatumPlane;
 }
 
 export class SketchTool implements PointerTool {
@@ -100,9 +119,21 @@ export class SketchTool implements PointerTool {
   private readonly buttons = new Map<ToolName, HTMLButtonElement>();
   /** The sketch being worked on: by name, found again in every render. */
   private active: { name: string; key: string } | null = null;
+  /** The entity of the active sketch picked with Select (its handles and labels: `sketch-edit.ts`). */
+  private picked: { row: string; entity: number } | null = null;
   /** Where the active sketch was picked (its plane), to choose the shape whose size is typed. */
   private pickAt: P2 | null = null;
   private readonly dims: SketchDims;
+  private readonly edit: SketchEdit;
+  /** The datum plane shapes go on when they start off the model. */
+  private plane: DatumPlane = "xy";
+  private readonly planeButtons = new Map<DatumPlane, HTMLButtonElement>();
+  private readonly dofBadge: HTMLElement;
+  /** Line tool: the chain being drawn, and the press that may add a point. */
+  private chain: (Chain & { target: Target }) | null = null;
+  private linePress: { p: [number, number]; x: number; y: number } | null = null;
+  /** Line segments are written one at a time, in order. */
+  private lineQueue: Promise<void> = Promise.resolve();
   private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
   private readonly handle: HTMLElement;
   private dragging = false;
@@ -127,6 +158,7 @@ export class SketchTool implements PointerTool {
     this.d = d;
     for (const [name, label, key, title] of [
       ["select", "↖", "V", "Select (V)"],
+      ["line", "╱", "L", "Line (L): click point after point; click the first point to close, Esc or Enter to end"],
       ["rect", "▭", "R", "Rectangle (R): drag corner to corner on a flat face or the bed"],
       ["circle", "◯", "C", "Circle (C): drag from the centre outwards"],
     ] as const) {
@@ -138,6 +170,21 @@ export class SketchTool implements PointerTool {
       d.strip.append(b);
       this.buttons.set(name, b);
     }
+    const planes = document.createElement("div");
+    planes.className = "planes";
+    for (const p of ["xy", "xz", "yz"] as DatumPlane[]) {
+      const b = document.createElement("button");
+      b.textContent = p;
+      b.title = `Draw off the model on the ${p} plane${p === "xy" ? " (the bed)" : ""}`;
+      b.addEventListener("click", () => this.setPlane(p));
+      planes.append(b);
+      this.planeButtons.set(p, b);
+    }
+    d.strip.append(planes);
+    this.dofBadge = document.createElement("div");
+    this.dofBadge.className = "dof";
+    this.dofBadge.hidden = true;
+    d.strip.append(this.dofBadge);
     this.done = document.createElement("button");
     this.done.textContent = "✓";
     this.done.title = "Done: leave the sketch (Esc)";
@@ -161,19 +208,43 @@ export class SketchTool implements PointerTool {
       restore: d.restore,
       status: d.status,
     });
+    this.edit = new SketchEdit({
+      viewport: d.viewport,
+      container: d.container,
+      doc: d.doc,
+      rendered: d.rendered,
+      apply: d.apply,
+      preview: d.preview,
+      restore: d.restore,
+      status: d.status,
+      grid: () => this.grid(),
+      toPlane: (x, y, f) => this.toPlane(x, y, f),
+      showDraft: (pts, f) => this.showDraftPath(pts, f),
+      dragging: (on) => {
+        this.dragging = on;
+        if (on) this.dims.show(null, null);
+      },
+    });
+    this.setPlane("xy");
     this.setTool("select");
     d.viewport.tool = this;
+    d.viewport.renderer.domElement.addEventListener("pointermove", (e) => {
+      if (!e.buttons) this.hoverLine(e);
+    });
     d.viewport.frameHooks.push(() => this.placeHandle());
     d.viewport.beforeClick = (e) => this.click(e);
     window.addEventListener("keydown", (e) => {
       if (document.activeElement !== document.body || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "v") this.setTool("select");
+      else if (k === "l") this.setTool("line");
       else if (k === "r") this.setTool("rect");
       else if (k === "c") this.setTool("circle");
+      else if (this.chain && (e.key === "Escape" || e.key === "Enter")) this.endChain();
       else if (e.key === "Escape") {
         this.setTool("select");
         this.active = null;
+        this.picked = null;
         this.exitSketch();
         this.redraw();
       }
@@ -181,9 +252,42 @@ export class SketchTool implements PointerTool {
   }
 
   setTool(t: ToolName): void {
+    if (t !== "line") this.endChain();
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
+    this.showDatum();
     this.d.viewport.renderer.domElement.style.cursor = t === "select" ? "default" : "crosshair";
+  }
+
+  /** The datum plane for shapes drawn off the model (design doc §5.1). */
+  setPlane(p: DatumPlane): void {
+    this.plane = p;
+    for (const [name, b] of this.planeButtons) b.classList.toggle("active", name === p);
+    this.showDatum();
+  }
+
+  /** A drawing tool off the bed: outline the datum plane shapes go on. */
+  private showDatum(): void {
+    const g = this.d.viewport.overlays;
+    for (const o of [...g.children].filter((o) => o.userData.datum)) {
+      g.remove(o);
+      (o as Line).geometry.dispose();
+    }
+    if (this.plane !== "xy" && this.tool !== "select") {
+      const f = DATUM[this.plane];
+      const s = 100;
+      const pos: number[] = [];
+      for (const [a, b] of [[-s, -s], [s, -s], [s, s], [-s, s], [-s, -s], [0, -s], [0, s], [-s, -s], [-s, 0], [s, 0]] as P2[]) {
+        const w = new Vector3(...f.origin).addScaledVector(new Vector3(...f.u), a).addScaledVector(new Vector3(...f.v), b);
+        pos.push(w.x, w.y, w.z);
+      }
+      const lg = new BufferGeometry();
+      lg.setAttribute("position", new Float32BufferAttribute(pos, 3));
+      const l = new Line(lg, new LineBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.35 }));
+      l.userData.datum = true;
+      g.add(l);
+    }
+    this.d.viewport.requestRender();
   }
 
   get sketching(): boolean {
@@ -252,6 +356,13 @@ export class SketchTool implements PointerTool {
     // Sketch mode: a drag that starts off the face leaves it and orbits.
     if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
+    if (this.tool === "line") {
+      const target = this.chain?.target ?? this.targetAt(e.clientX, e.clientY);
+      const p = target && this.toPlane(e.clientX, e.clientY, target.frame);
+      if (!target || !p) return false;
+      this.linePress = { p: this.snapLine(p, target, e.altKey), x: e.clientX, y: e.clientY };
+      return true;
+    }
     if (this.tool === "select") {
       const row = this.rowAt(e.clientX, e.clientY);
       const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
@@ -271,6 +382,7 @@ export class SketchTool implements PointerTool {
 
   move(e: PointerEvent): void {
     if (this.moving) return this.moveSketch(e);
+    if (this.tool === "line") return this.hoverLine(e);
     const dr = this.drawing;
     if (!dr) return;
     const p = this.toPlane(e.clientX, e.clientY, dr.target.frame);
@@ -290,8 +402,9 @@ export class SketchTool implements PointerTool {
     );
   }
 
-  up(_e: PointerEvent, cancelled: boolean): void {
+  up(e: PointerEvent, cancelled: boolean): void {
     if (this.moving) return this.endMove(cancelled);
+    if (this.tool === "line") return this.lineUp(e, cancelled);
     const dr = this.drawing;
     this.drawing = null;
     this.d.viewport.hideHud();
@@ -321,7 +434,7 @@ export class SketchTool implements PointerTool {
   private targetAt(x: number, y: number): Target | null {
     if (this.locked) return this.locked;
     const hit = this.d.viewport.faceAt(x, y);
-    if (!hit) return { key: "bed", frame: BED, face: null };
+    if (!hit) return { key: `plane:${this.plane}`, frame: DATUM[this.plane], face: null, plane: this.plane };
     const f = hit.face;
     if (!f.plane || !f.sketch_on) {
       this.d.status(f.plane ? `can't name ${f.name} in code yet: sketch on another face` : "sketch on a flat face or on the bed", true);
@@ -345,21 +458,31 @@ export class SketchTool implements PointerTool {
   }
 
   private commitShape(target: Target, shape: Shape): void {
+    const plan = this.planEntity(target, shape);
+    if (!plan) return;
+    this.active = plan.active;
+    this.pickAt = shape.center;
+    this.d.apply(plan.changes);
+  }
+
+  /** Add a shape or an entity statement to the open sketch on `target`'s plane, or start one there. */
+  private planEntity(target: Target, shape: Shape | string): { changes: TextChange[]; active: { name: string; key: string } } | null {
     const r = this.d.rendered();
-    if (!r) return;
+    if (!r) return null;
     const doc = this.d.doc();
     const c = r.tracker.changes;
     const row = this.activeRow(r);
     if (row && this.active?.key === target.key) {
-      this.pickAt = shape.center;
-      this.d.apply(planAddShape(doc, c.mapPos(row.append_at, -1), row.indent, shape));
-      return;
+      return { changes: planAddShape(doc, c.mapPos(row.append_at, -1), row.indent, shape), active: this.active };
     }
-    let where: SketchTarget = { kind: "bed" };
+    let where: SketchTarget = { kind: "bed", plane: target.plane };
     if (target.face) {
       const body = r.data.meta.bodies?.find((b) => b.name === target.face!.body);
       const ref = target.face.sketch_on!;
-      if (!body) return this.d.status(`no body ${target.face.body} in the last render`, true);
+      if (!body) {
+        this.d.status(`no body ${target.face.body} in the last render`, true);
+        return null;
+      }
       where = {
         kind: "face",
         reference: ref.reference,
@@ -369,9 +492,112 @@ export class SketchTool implements PointerTool {
       };
     }
     const name = freshName(doc, "sketch");
-    this.active = { name, key: target.key };
-    this.pickAt = shape.center;
-    this.d.apply(planNewSketch(doc, where, name, shape));
+    return { changes: planNewSketch(doc, where, name, shape), active: { name, key: target.key } };
+  }
+
+  // -------------------------------------------------------------------------
+  // Line tool (design doc §5.2)
+
+  /** Grid snap, then the chain's first point and the active sketch's points within 8 px. */
+  private snapLine(p: [number, number], target: Target, fine: boolean): [number, number] {
+    const grid = fine ? 0 : this.grid();
+    let best: [number, number] = [snap(p[0], grid), snap(p[1], grid)];
+    if (fine) return best;
+    let dist = 8 * this.d.viewport.mmPerPx();
+    const cands: [number, number][] = this.chain ? [this.chain.first] : [];
+    const row = this.activeRow();
+    if (row && this.active?.key === target.key) for (const e of row.entities ?? []) cands.push(...(e.kind === "rect" ? e.ends : e.ends.slice(0, 2)));
+    for (const q of cands) {
+      const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (d < dist) [best, dist] = [[r2(q[0]), r2(q[1])], d];
+    }
+    return best;
+  }
+
+  /** The rubber band from the chain's last point, with its length and angle. */
+  private hoverLine(e: PointerEvent): void {
+    const ch = this.chain;
+    if (this.tool !== "line" || !ch) return;
+    const q = this.toPlane(e.clientX, e.clientY, ch.target.frame);
+    if (!q) return;
+    const p = this.snapLine(q, ch.target, e.altKey);
+    this.showDraftPath([ch.last, p], ch.target.frame);
+    const len = Math.hypot(p[0] - ch.last[0], p[1] - ch.last[1]);
+    const closing = ch.segments >= 2 && Math.hypot(p[0] - ch.first[0], p[1] - ch.first[1]) < 1e-6;
+    this.d.viewport.showHud(
+      e.clientX,
+      e.clientY,
+      `${formatLiteral(r2(len), 1)} mm  ∠ ${Math.round(lineAngle(ch.last, p) * 10) / 10}°${closing ? "  (close)" : ""}`,
+    );
+  }
+
+  private lineUp(e: PointerEvent, cancelled: boolean): void {
+    const press = this.linePress;
+    this.linePress = null;
+    if (!press || cancelled) return;
+    const target = this.chain?.target ?? this.targetAt(press.x, press.y);
+    if (!target) return;
+    const q = this.toPlane(e.clientX, e.clientY, target.frame);
+    const p = q ? this.snapLine(q, target, e.altKey) : press.p;
+    const min = Math.max(this.grid() / 2, 0.05);
+    const ch = this.chain;
+    if (!ch) {
+      this.chain = { target, first: press.p, last: press.p, firstLine: null, lastLine: null, segments: 0 };
+      this.d.status("line: click the next point (the first point closes, Esc or Enter ends)");
+      if (Math.hypot(p[0] - press.p[0], p[1] - press.p[1]) >= min) this.addSegment(p);
+      return;
+    }
+    if (ch.segments >= 2 && Math.hypot(p[0] - ch.first[0], p[1] - ch.first[1]) < Math.max(min, 1e-6)) this.addSegment("close");
+    else if (Math.hypot(p[0] - ch.last[0], p[1] - ch.last[1]) < min) this.endChain();
+    else this.addSegment(p);
+  }
+
+  /** Write the chain's next segment once the previous one has rendered (they refer to each other by name). */
+  private addSegment(to: [number, number] | "close"): void {
+    const ch = this.chain!;
+    ch.last = to === "close" ? ch.first : to;
+    ch.segments++;
+    if (to === "close") this.endChain();
+    this.lineQueue = this.lineQueue.then(async () => {
+      if (!(await this.caughtUp())) return this.d.status("line: the sketch did not evaluate; the chain ends here", true);
+      const doc = this.d.doc();
+      const seg = nextSegment(doc, ch, to);
+      const plan = this.planEntity(ch.target, seg.text);
+      if (!plan) return this.abandon(ch);
+      const res = await this.d.preview(applyChanges(doc, plan.changes));
+      if (!res.ok || this.d.doc() !== doc) {
+        this.d.restore();
+        if (!res.stale) this.d.status(`line: ${res.message ?? "the text changed meanwhile"}`, true);
+        return this.abandon(ch);
+      }
+      ch.firstLine ??= seg.name;
+      ch.lastLine = seg.name;
+      this.active = plan.active;
+      this.pickAt = null;
+      await this.d.apply(plan.changes);
+    });
+  }
+
+  private abandon(ch: Chain): void {
+    if (this.chain === ch) this.endChain();
+  }
+
+  /** Wait until the latest text has rendered (up to 10 s); false if it didn't. */
+  private async caughtUp(): Promise<boolean> {
+    const end = Date.now() + 10000;
+    while (Date.now() < end) {
+      if (this.d.rendered()?.source === this.d.doc()) return true;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    return false;
+  }
+
+  /** End the line chain (Esc, Enter, clicking its last point, or closing it). */
+  endChain(): void {
+    if (!this.chain) return;
+    this.chain = null;
+    this.showDraftPath(null, BED);
+    this.d.viewport.hideHud();
   }
 
   // -------------------------------------------------------------------------
@@ -390,7 +616,7 @@ export class SketchTool implements PointerTool {
       (s) =>
         !s.repeated &&
         s.name &&
-        s.regions.length &&
+        (s.regions.length || s.entities?.some((e) => e.path.length > 1)) &&
         (s.name === this.active?.name || (doc.match(new RegExp(`\\b${s.name}\\b`, "g")) ?? []).length === 1),
     );
   }
@@ -445,23 +671,46 @@ export class SketchTool implements PointerTool {
         l.userData.sketch = row.name;
         g.add(l);
       }
+      // every entity's outline: open lines and arcs, construction geometry
+      const sel = this.picked?.row === row.name ? this.picked.entity : -1;
+      (row.entities ?? []).forEach((e, i) => {
+        if (e.path.length < 2) return;
+        const pts: number[] = [];
+        for (const p of e.closed ? [...e.path, e.path[0]] : e.path) {
+          const w = toWorld(p);
+          pts.push(w.x, w.y, w.z);
+        }
+        const lg = new BufferGeometry();
+        lg.setAttribute("position", new Float32BufferAttribute(pts, 3));
+        const color = i === sel ? 0xffffff : e.construction ? 0x8a8f98 : on ? 0xff9f3c : 0x7fb8ff;
+        const l = new Line(lg, new LineBasicMaterial({ color, transparent: e.construction, opacity: e.construction ? 0.7 : 1 }));
+        l.renderOrder = 6;
+        l.userData.sketch = row.name;
+        g.add(l);
+      });
     }
     const active = this.activeRow();
     this.handle.hidden = !active || this.locked !== null;
     this.placeHandle();
-    this.dims.show(active, this.pickAt);
+    const picked = active && this.picked?.row === active.name ? active.entities?.[this.picked.entity] : null;
+    // sizes for rectangles and circles; lines get their own labels (sketch-edit.ts)
+    this.dims.show(picked && picked.kind !== "rect" && picked.kind !== "circle" ? null : active, this.pickAt);
+    if (!active || !picked) this.picked = null;
+    this.edit.show(active, this.picked && active ? this.picked.entity : null);
+    this.dofBadge.hidden = active?.dof == null;
+    if (active?.dof != null) {
+      this.dofBadge.textContent = active.dof ? `${active.dof} DOF` : "fixed";
+      this.dofBadge.title = active.dof
+        ? `${active.name}: ${active.dof} degree${active.dof === 1 ? "" : "s"} of freedom left; the free points are dotted`
+        : `${active.name} is fully constrained`;
+    }
     this.d.viewport.requestRender();
   }
 
   /** The outline being drawn. */
   private showDraft(shape: Shape | null, f: PlaneFrame): void {
-    const g = this.d.viewport.overlays;
-    const old = g.children.find((o) => o.userData.draft);
-    if (old) {
-      g.remove(old);
-      (old as Line).geometry.dispose();
-    }
-    if (shape) {
+    if (!shape) return this.showDraftPath(null, f);
+    {
       const pts: [number, number][] = [];
       if (shape.kind === "rect") {
         const [cx, cy] = shape.center;
@@ -474,6 +723,19 @@ export class SketchTool implements PointerTool {
         }
       }
       pts.push(pts[0]);
+      this.showDraftPath(pts, f);
+    }
+  }
+
+  /** A draft polyline on a plane (null clears it). */
+  private showDraftPath(pts: P2[] | null, f: PlaneFrame): void {
+    const g = this.d.viewport.overlays;
+    const old = g.children.find((o) => o.userData.draft);
+    if (old) {
+      g.remove(old);
+      (old as Line).geometry.dispose();
+    }
+    if (pts) {
       const pos: number[] = [];
       for (const [a, b] of pts) {
         const w = new Vector3(...f.origin)
@@ -494,6 +756,7 @@ export class SketchTool implements PointerTool {
   /** Select tool: a click inside a visible sketch's region makes it the active one. */
   private click(e: PointerEvent): boolean {
     if (this.tool !== "select") return false;
+    if (this.pickEntity(e.clientX, e.clientY, e.pointerType === "mouse" ? 6 : 12)) return true;
     const row = this.rowAt(e.clientX, e.clientY);
     if (row) {
       this.select(row, this.toPlane(e.clientX, e.clientY, row.frame));
@@ -501,9 +764,39 @@ export class SketchTool implements PointerTool {
     }
     if (this.active) {
       this.active = null;
+      this.picked = null;
       this.redraw();
     }
     return false;
+  }
+
+  /** Pick the sketch entity under the pointer (its handles and labels show); false if there is none. */
+  private pickEntity(x: number, y: number, px: number): boolean {
+    const hit = this.entityAt(x, y, px);
+    if (!hit) return false;
+    this.active = { name: hit.row.name!, key: "" };
+    this.picked = { row: hit.row.name!, entity: hit.entity };
+    this.pickAt = null;
+    this.redraw();
+    return true;
+  }
+
+  /** The visible sketch entity whose outline passes within `px` of the pointer. */
+  private entityAt(x: number, y: number, px: number): { row: SketchRow; entity: number } | null {
+    let best: { row: SketchRow; entity: number } | null = null;
+    let dist = px * this.d.viewport.mmPerPx();
+    for (const row of this.visibleRows()) {
+      const p = this.toPlane(x, y, row.frame);
+      if (!p) continue;
+      (row.entities ?? []).forEach((e, i) => {
+        const pts = e.closed ? [...e.path, e.path[0]] : e.path;
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const d = segDist(p, pts[k], pts[k + 1]);
+          if (d < dist) [best, dist] = [{ row, entity: i }, d];
+        }
+      });
+    }
+    return best;
   }
 
   /** The visible sketch whose material is under the pointer. */
@@ -518,6 +811,16 @@ export class SketchTool implements PointerTool {
   private select(row: SketchRow, at: P2 | null): void {
     this.active = { name: row.name!, key: "" };
     this.pickAt = at;
+    // the smallest closed entity under the pointer gets its handles (a rectangle's rotation knob)
+    let best = -1;
+    let area = Infinity;
+    if (at)
+      (row.entities ?? []).forEach((e, i) => {
+        if (!e.closed || e.path.length < 3 || !insidePolygon(at, e.path)) return;
+        const a = Math.abs(polyArea(e.path));
+        if (a < area) [best, area] = [i, a];
+      });
+    this.picked = best >= 0 ? { row: row.name!, entity: best } : null;
     this.redraw();
   }
 
@@ -571,7 +874,8 @@ export class SketchTool implements PointerTool {
     this.d.viewport.hideHud();
     this.showGuides(mv.row.frame, []);
     if (!mv.started) {
-      if (!cancelled) this.select(mv.row, mv.start);
+      // a press on a line picks the line, inside a region the sketch
+      if (!cancelled && !this.pickEntity(mv.x, mv.y, 6)) this.select(mv.row, mv.start);
       return;
     }
     const r = this.d.rendered();
@@ -814,4 +1118,22 @@ function lerp(a: P2, b: P2, t: number): P2 {
 
 function r2(x: number): number {
   return Math.round(x * 100) / 100 + 0;
+}
+
+/** Distance from `p` to the segment `a`–`b`. */
+function segDist(p: P2, a: P2, b: P2): number {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+function polyArea(p: P2[]): number {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x0, y0] = p[i];
+    const [x1, y1] = p[(i + 1) % p.length];
+    a += x0 * y1 - x1 * y0;
+  }
+  return a / 2;
 }

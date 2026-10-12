@@ -466,6 +466,10 @@ impl<K: Kernel> Kernel for MemoKernel<K> {
         Ok(p)
     }
 
+    fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>> {
+        self.inner.face_distances(s, faces, p)
+    }
+
     fn solid_count(&self, s: ShapeId) -> KResult<u32> {
         self.inner.solid_count(s)
     }

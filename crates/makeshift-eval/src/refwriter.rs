@@ -87,6 +87,8 @@ pub enum Expansion {
     Loop { face: Option<FaceIdx> },
     /// The straight edges of the edge's feature parallel to it.
     Parallel,
+    /// Every edge of the edge's feature: `F.edges` (Same feature, §3.3).
+    Feature,
 }
 
 /// One candidate reference with what it resolves to natively.
@@ -383,6 +385,12 @@ impl<'o> Writer<'o> {
                 }
                 Ok(out)
             }
+            Expansion::Feature => {
+                let step = self
+                    .edge_feature(edge)
+                    .ok_or("no feature generated the edge's faces")?;
+                Ok(self.loop_of(&self.feature_faces(step)))
+            }
         }
     }
 
@@ -480,7 +488,9 @@ impl<'o> Writer<'o> {
         let picks = self.picks(&set);
         let mut out: Vec<Candidate> = match prefer {
             Some(Expansion::Loop { .. }) => [loops, between, parallels, unions, picks].concat(),
-            Some(Expansion::Parallel) => [parallels, between, loops, unions, picks].concat(),
+            Some(Expansion::Parallel | Expansion::Feature) => {
+                [parallels, between, loops, unions, picks].concat()
+            }
             None => [between, loops, parallels, unions, picks].concat(),
         };
         let mut seen = BTreeSet::new();
@@ -1000,4 +1010,247 @@ pub fn write_reference(
         }
     }
     Err("no candidate reference resolved to exactly these edges".into())
+}
+
+/// A verified reference to a set of faces (see [`write_face_reference`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrittenFaces {
+    pub reference: String,
+    /// What it resolves to: final face indices of the body, sorted.
+    pub faces: Vec<FaceIdx>,
+    pub stability: Stability,
+    pub binding: Option<BindingInsert>,
+}
+
+impl Writer<'_> {
+    /// Candidates naming exactly `set` (sorted face indices), best first:
+    /// generator names (`plate.end`, `l.side(r.left)`, `F.sides`), then for
+    /// a planar face with an axis normal the selector
+    /// `body.faces.where(normal: d).max(d)`. Checked natively.
+    pub fn face_candidates(&self, set: &[FaceIdx]) -> Vec<Candidate> {
+        let mut set = set.to_vec();
+        set.sort_unstable();
+        set.dedup();
+        let Some(&f0) = set.first() else {
+            return Vec::new();
+        };
+        if set.iter().any(|&f| f as usize >= self.faces.len()) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for g in &self.face_gens[f0 as usize] {
+            let mut faces = self.faces_of(g).to_vec();
+            faces.sort_unstable();
+            faces.dedup();
+            if faces == set {
+                out.push(Candidate {
+                    text: g.text.clone(),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(g.step),
+                    edges: Vec::new(),
+                });
+            }
+        }
+        // feature-level names: `F.sides`, `F.faces` (Same feature, §3.3)
+        let steps: BTreeSet<usize> = self.face_gens[f0 as usize].iter().map(|g| g.step).collect();
+        for step in steps {
+            let Some(name) = self.feat_text(step) else {
+                continue;
+            };
+            if self.sides_faces(step) == set {
+                out.push(Candidate {
+                    text: format!("{name}.sides"),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(step),
+                    edges: Vec::new(),
+                });
+            }
+            if self.feature_faces(step) == set {
+                out.push(Candidate {
+                    text: format!("{name}.faces"),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(step),
+                    edges: Vec::new(),
+                });
+            }
+        }
+        let n = self.faces[f0 as usize].normal;
+        let axis = [
+            ([1.0, 0.0, 0.0], "x"),
+            ([-1.0, 0.0, 0.0], "-x"),
+            ([0.0, 1.0, 0.0], "y"),
+            ([0.0, -1.0, 0.0], "-y"),
+            ([0.0, 0.0, 1.0], "z"),
+            ([0.0, 0.0, -1.0], "-z"),
+        ]
+        .into_iter()
+        .find(|(a, _)| dot(*a, n) > PARALLEL_TOL.cos());
+        if let Some((a, d)) = axis
+            && set.iter().all(|&f| self.planar(f))
+        {
+            // the highest faces along `d` among those facing `d`, ties kept
+            let facing: Vec<FaceIdx> = (0..self.faces.len() as FaceIdx)
+                .filter(|&f| {
+                    self.planar(f) && dot(self.faces[f as usize].normal, a) > PARALLEL_TOL.cos()
+                })
+                .collect();
+            let best = facing
+                .iter()
+                .map(|&f| dot(self.faces[f as usize].centroid, a))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let top: Vec<FaceIdx> = facing
+                .into_iter()
+                .filter(|&f| dot(self.faces[f as usize].centroid, a) >= best - 1e-6)
+                .collect();
+            if top == set {
+                out.push(Candidate {
+                    text: format!("{}.faces.where(normal: {d}).max({d})", self.body_name()),
+                    stability: Stability::Selector,
+                    lazy: None,
+                    edges: Vec::new(),
+                });
+            }
+        }
+        let mut seen = BTreeSet::new();
+        out.retain(|c| seen.insert(c.text.clone()));
+        out
+    }
+
+    /// The faces `F.sides` resolves to (sorted), empty if F has no sides.
+    fn sides_faces(&self, step: usize) -> Vec<FaceIdx> {
+        let mut v: Vec<FaceIdx> = self.outcome.bodies[self.body].meta[step]
+            .sides
+            .iter()
+            .flat_map(|k| self.faces_of_key(step, k).iter().copied())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The feature a face belongs to: that of its best generator name, else
+    /// the latest step that names it.
+    fn face_feature(&self, f: FaceIdx) -> Option<usize> {
+        if let Some(g) = self.face_gen(f) {
+            return Some(g.step);
+        }
+        self.gen_faces
+            .iter()
+            .filter(|(_, fs)| fs.contains(&f))
+            .map(|((s, _), _)| *s)
+            .max()
+    }
+
+    /// Same feature for a face (design doc §3.3): the sides of its feature
+    /// if it is one of them (`boss.sides`), else every face of the feature
+    /// (`b.faces`). Sorted.
+    pub fn expand_face(&self, f: FaceIdx) -> Result<Vec<FaceIdx>, String> {
+        if f as usize >= self.faces.len() {
+            return Err(format!("there is no face #{f}"));
+        }
+        let step = self
+            .face_feature(f)
+            .ok_or("no feature named this face")?;
+        if self.feat_text(step).is_none() {
+            return Err("its feature can't be named here (a loop, a macro or a nested block)".into());
+        }
+        let sides = self.sides_faces(step);
+        Ok(if sides.contains(&f) {
+            sides
+        } else {
+            self.feature_faces(step)
+        })
+    }
+
+    /// Shared (design doc §3.3): the edges between two face sets. Two faces
+    /// are the two sets; more are split by feature, which must give two
+    /// groups. Sorted.
+    pub fn shared_edges(&self, faces: &[FaceIdx]) -> Result<Vec<EdgeIdx>, String> {
+        let mut set = faces.to_vec();
+        set.sort_unstable();
+        set.dedup();
+        if set.iter().any(|&f| f as usize >= self.faces.len()) {
+            return Err("a face is not in this body".into());
+        }
+        let (a, b): (Vec<FaceIdx>, Vec<FaceIdx>) = match set[..] {
+            [x, y] => (vec![x], vec![y]),
+            _ => {
+                let mut groups: BTreeMap<Option<usize>, Vec<FaceIdx>> = BTreeMap::new();
+                for &f in &set {
+                    groups.entry(self.face_feature(f)).or_default().push(f);
+                }
+                let mut it = groups.into_values();
+                match (it.next(), it.next(), it.next()) {
+                    (Some(a), Some(b), None) => (a, b),
+                    _ => {
+                        return Err(
+                            "Shared needs two faces, or the faces of two features".into(),
+                        );
+                    }
+                }
+            }
+        };
+        let edges: Vec<EdgeIdx> = self
+            .shared(&a, &b)
+            .into_iter()
+            .filter(|&e| !self.degenerate(e))
+            .collect();
+        if edges.is_empty() {
+            return Err("these faces share no edge".into());
+        }
+        Ok(edges)
+    }
+}
+
+/// The most stable reference to exactly `faces` (final face indices of
+/// `outcome.bodies[body]`), verified by evaluating every candidate at the
+/// end of the body. Generator names and selectors only: when nothing
+/// better than a pick names the faces, it is an error.
+pub fn write_face_reference(
+    k: &mut dyn Kernel,
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    faces: &[FaceIdx],
+) -> Result<WrittenFaces, String> {
+    let w = Writer::new(&*k, src, outcome, body, false)?;
+    let mut set = faces.to_vec();
+    set.sort_unstable();
+    set.dedup();
+    let cands = w.face_candidates(&set);
+    if cands.is_empty() {
+        return Err("no generator name or selector names exactly this face".into());
+    }
+    let mut bindings: Vec<(usize, String)> = cands
+        .iter()
+        .filter_map(|c| c.lazy)
+        .filter_map(|s| w.feat_text(s).map(|n| (s, n.to_string())))
+        .collect();
+    bindings.sort();
+    bindings.dedup();
+    let probe = Probe {
+        body: w.body_name().to_string(),
+        bindings,
+        exprs: cands.iter().map(|c| c.text.clone()).collect(),
+    };
+    let (_, results) = crate::evaluate_probe(
+        k,
+        src,
+        &Options {
+            overrides: Vec::new(),
+        },
+        probe,
+    )
+    .map_err(|f| format!("the source no longer evaluates: {f}"))?;
+    for (c, r) in cands.iter().zip(&results) {
+        if r.as_ref() == Ok(&ProbeValue::Faces(set.clone())) {
+            return Ok(WrittenFaces {
+                reference: c.text.clone(),
+                faces: set,
+                stability: c.stability,
+                binding: c.lazy.and_then(|s| w.binding(s)),
+            });
+        }
+    }
+    Err("no candidate reference resolved to exactly this face".into())
 }

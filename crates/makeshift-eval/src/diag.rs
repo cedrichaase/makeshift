@@ -68,7 +68,8 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
-/// Evaluation stops at the first error; warnings are collected.
+/// An error ends its top-level statement (the evaluator then goes on with
+/// the next one, `Evaluator::run`); warnings are collected.
 pub type EResult<T> = Result<T, Box<Diagnostic>>;
 
 pub fn err<T>(message: impl Into<String>, range: TextRange) -> EResult<T> {

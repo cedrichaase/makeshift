@@ -3,10 +3,13 @@
 use makeshift_kernel::Vec2;
 
 use crate::diag::{Diagnostic, EResult, err};
-use crate::eval::{Args, Evaluator, Lit};
-use crate::sketch::{self, Entity, NumLit, PointLit, SizeLit};
+use crate::eval::{Args, Evaluator, LabelSource, Lit};
+use crate::provenance::EntityDims;
+use crate::sketch::{self, Entity, NumLit, PointCtl, PointLit, RotLit, SizeLit};
 use crate::text;
 use crate::value::Value;
+use makeshift_syntax::SyntaxKind;
+use makeshift_syntax::ast::Expr;
 
 /// Compass anchor → position of `at:` within the bounds, each in −1..1.
 pub(crate) fn anchor2(s: &str) -> Option<Vec2> {
@@ -111,6 +114,67 @@ fn sizing(args: &Args) -> Option<Result<SizeLit, String>> {
     })
 }
 
+/// How each point label is written (design doc §5.4): the value's range,
+/// and its literals when it is `(x, y)` or `~(x, y)`.
+fn point_ctls(args: &Args) -> Vec<PointCtl> {
+    args.labels
+        .iter()
+        .filter(|l| POINT_LABELS.contains(&l.name.as_str()))
+        .map(|l| {
+            let (inner, hint) = match &l.expr {
+                Expr::Prefix(p) if p.op().is_some_and(|o| o.kind() == SyntaxKind::TILDE) => {
+                    (p.operand(), true)
+                }
+                e => (Some(e.clone()), false),
+            };
+            let lit = match inner.as_ref().and_then(Lit::of) {
+                Some(Lit::Tuple(v)) if v.len() == 2 => {
+                    let n = |x: &Option<Lit>| match x {
+                        Some(Lit::Num {
+                            range,
+                            value,
+                            unit_mm,
+                            ..
+                        }) => Some((*range, *value, *unit_mm)),
+                        _ => None,
+                    };
+                    n(&v[0]).zip(n(&v[1]))
+                }
+                _ => None,
+            };
+            PointCtl {
+                label: l.name.clone(),
+                range: l.range,
+                lit,
+                hint,
+            }
+        })
+        .collect()
+}
+
+/// What rotating a rectangle rewrites (design doc §5.5).
+fn rotation(args: &Args, pivot: Vec2) -> Result<RotLit, String> {
+    let insert_at = args
+        .labels
+        .iter()
+        .filter(|l| ["at", "size", "anchor", "round"].contains(&l.name.as_str()))
+        .map(|l| l.range.end())
+        .max()
+        .unwrap_or(args.head_range.end());
+    let angle = match args.labels.iter().find(|l| l.name == "angle") {
+        None => None,
+        Some(l) => Some(
+            crate::locks::angle_value(&l.expr)
+                .ok_or_else(|| "`angle:` is computed: rotate it in code".to_string())?,
+        ),
+    };
+    Ok(RotLit {
+        angle,
+        insert_at,
+        pivot,
+    })
+}
+
 impl Evaluator<'_> {
     pub(crate) fn entity(&mut self, args: Args) -> EResult<Value> {
         let frame = self.sketch_frame().expect("sketch context");
@@ -130,16 +194,61 @@ impl Evaluator<'_> {
         let broadcast = matches!(args.get("at"), Some((Value::List(_), _)));
         let place = placement(&args, broadcast);
         let size = sizing(&args);
+        let points = point_ctls(&args);
         let mut out = Vec::new();
         let count = ats.as_ref().map_or(1, |a| a.len());
         for i in 0..count {
             let at = ats.as_ref().map(|a| a[i].clone());
             let id = self.ids.fresh();
+            let at_point = match &at {
+                Some((v, r)) => Some(self.to_point2(v, *r, Some(&frame))?),
+                None => None,
+            };
             let e = self.one_entity(&args, id, frame, at)?;
             let mut e = e;
             e.construction = construction;
             e.place = Some(place.clone());
             e.size = size.clone();
+            if !broadcast {
+                e.points = points.clone();
+            }
+            if args.head == "rect" {
+                e.rot = Some(if broadcast {
+                    Err("its `at:` is a list: rotate it in code".into())
+                } else {
+                    rotation(&args, at_point.unwrap_or([0.0, 0.0]))
+                });
+            }
+            if let kind @ ("rect" | "circle" | "line") = e.kind {
+                // what dragging a side it sweeps rewrites (§13)
+                let anchor = match args.get("anchor") {
+                    None => Some([0.0, 0.0]),
+                    Some((Value::Symbol(s), _)) => anchor2(s),
+                    Some(_) => None,
+                };
+                let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
+                self.entity_dims.insert(
+                    id,
+                    EntityDims {
+                        kind,
+                        stmt: args.range,
+                        frame,
+                        labels: args
+                            .labels
+                            .iter()
+                            .map(|l| LabelSource {
+                                name: l.name.clone(),
+                                range: l.range,
+                                lit: l.lit.clone(),
+                            })
+                            .collect(),
+                        anchor,
+                        at_insert: after.end(),
+                        props: e.props.clone(),
+                        constrained: false,
+                    },
+                );
+            }
             out.push(Value::Entity(self.add_entity(e)));
         }
         Ok(if broadcast {

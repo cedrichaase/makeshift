@@ -1871,6 +1871,7 @@ name = "makeshift-app"
 version = "0.0.1"
 dependencies = [
  "makeshift-eval",
+ "makeshift-fmt",
  "makeshift-kernel",
  "makeshift-syntax",
  "serde",
@@ -1887,6 +1888,13 @@ dependencies = [
  "makeshift-kernel",
  "makeshift-syntax",
  "rustybuzz",
+]
+
+[[package]]
+name = "makeshift-fmt"
+version = "0.0.1"
+dependencies = [
+ "makeshift-syntax",
 ]
 
 [[package]]

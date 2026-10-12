@@ -97,6 +97,7 @@ double volume(const Shape& s);
 bool is_valid(const Shape& s);
 void tessellate(const Shape& s, double lin_defl, double ang_defl, bool keep, MeshOut& out);
 void edge_polylines(const Shape& s, double lin_defl, double ang_defl, EdgePolylines& out);
+rust::Vec<double> face_distances(const Shape& s, rust::Slice<const uint32_t> faces, V3 p);
 
 std::unique_ptr<Shape> revolve_faces(const Shape& s, rust::Slice<const uint32_t> faces, V3 axis_origin,
                                      V3 axis_dir, double angle, rust::Vec<NamedFaces>& named);

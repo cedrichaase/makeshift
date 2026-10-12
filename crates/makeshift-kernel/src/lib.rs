@@ -400,6 +400,10 @@ pub trait Kernel {
     /// given linear (mm) and angular (radians) deflection. Degenerated edges
     /// give an empty polyline. Deterministic (single-threaded).
     fn edge_polylines(&self, s: ShapeId, linear: f64, angular: f64) -> KResult<Vec<Vec<Vec3>>>;
+    /// Exact shortest distance from `p` to each of `faces`, in order (for
+    /// picks and `.near`, spec §8). It never tessellates, so the shape's
+    /// triangulation (and so export output) is left alone.
+    fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>>;
     fn solid_count(&self, s: ShapeId) -> KResult<u32>;
     fn volume(&self, s: ShapeId) -> KResult<f64>;
     fn is_valid(&self, s: ShapeId) -> KResult<bool>;

@@ -294,5 +294,6 @@ pub(crate) mod bridge {
         /// A STEP AP214 file (mm) with one product per shape, as bytes.
         /// Deterministic: the header has fixed values.
         fn write_step(list: &ShapeList, names: &[String]) -> Result<Vec<u8>>;
+        fn face_distances(s: &Shape, faces: &[u32], p: V3) -> Result<Vec<f64>>;
     }
 }

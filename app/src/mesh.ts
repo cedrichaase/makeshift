@@ -73,6 +73,65 @@ export interface SketchRow {
   /** What dragging the whole sketch rewrites; empty when it can't move, and `move_note` says why. */
   moves?: PointEdit[];
   move_note?: string | null;
+  /** Every entity (lines, arcs, …), for drawing, picking and editing them. Absent in older payloads. */
+  entities?: EntityRow[];
+  /** The block's `constrain` statements, with the locks among them. */
+  constraints?: ConstraintRow[];
+  /** Remaining degrees of freedom of a constrained sketch; null without constraints. */
+  dof?: number | null;
+  /** A constrained sketch's `~` hint components with their solved values. */
+  hints?: HintRow[];
+}
+
+/** One sketch entity in frame (u, v) coordinates. */
+export interface EntityRow {
+  kind: string;
+  name: string | null;
+  construction: boolean;
+  /** Line, arc, slot: [start, end]; rect: corners; circle: centre; point: the point. */
+  ends: [number, number][];
+  path: [number, number][];
+  closed: boolean;
+  points: PointRow[];
+  rot: RotRow | null;
+  rot_note: string | null;
+}
+
+/** A point label: its value expression's span, and its literals when it is `(x, y)` / `~(x, y)`. */
+export interface PointRow {
+  label: string;
+  span: Span;
+  x: NumSpan | null;
+  y: NumSpan | null;
+  hint: boolean;
+}
+
+/** A rectangle's `angle:` (value_mm / unit_mm in degrees) or where to insert one; pivot = `at:`. */
+export interface RotRow {
+  angle: NumSpan | null;
+  insert_at: number;
+  pivot: [number, number];
+  deg: number;
+}
+
+export interface ConstraintRow {
+  span: Span;
+  lock: LockRow | null;
+}
+
+export interface LockRow {
+  kind: "length" | "horizontal" | "vertical" | "angle" | "perpendicular" | "corner";
+  lines: string[];
+  /** mm for a length; degrees (unit_mm = degrees per unit) for an angle or corner. */
+  value: NumSpan | null;
+  driven: boolean;
+}
+
+export interface HintRow {
+  lit: NumSpan | null;
+  hint: number;
+  value: number;
+  free: boolean;
 }
 
 /**

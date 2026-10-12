@@ -42,6 +42,47 @@ yet, so changes are grouped by date until 0.1.0.
   overlapping given ranges and leaves the rest of the file byte-identical;
   the app's viewport edits go through it in the same transaction, so one
   undo still reverts the whole gesture.
+- **Lines, points, rotation and locks in the app** (design doc §5.2,
+  §5.4–§5.6, spec §13):
+  - **Line tool (L):** click point after point; each segment is written
+    as it is clicked, as a named `line` chained to the previous one
+    (`l2 = line from: l1.end to: (30, 20)`). Clicking the first point
+    closes the chain (`to: l1.start`); Esc, Enter or clicking the last
+    point again ends it. Points snap to the grid, the chain's first point
+    and the sketch's points; a rubber band shows length and angle.
+  - Sketches now draw every entity (open lines, arcs, construction
+    geometry), and a sketch of only lines is shown and pickable.
+  - With Select, clicking a line, arc or slot picks it: **point handles**
+    drag the literal or `~` hint that controls the point (following
+    `from: l1.end` to `l1`'s `to:`). A **rotation knob** turns a line about
+    its start keeping its length, a slot about its middle (rewriting both
+    end points), and a rectangle about its `at:` (writing `angle:`).
+    Detents every 15°, strong ones at right angles to the axes and to the
+    adjacent line; Alt gives 1°.
+  - A picked line shows its **length, angle and corner** (to the line
+    chained before it) with a **lock** each. Locking appends `constrain
+    l.length == v`, `horizontal(l)` / `vertical(l)` / `l.angle == v`, or
+    `perpendicular(a, b)` / `corner(a, b) == v` at the end of the sketch
+    and turns the chain's free points into `~` hints (the first point
+    stays plain); unnamed lines get a lazy `lN = ` binding. Unlocking
+    removes that line; when none is left, the hints become plain values
+    at their solved positions. Typing a value into a label sets and locks
+    it. Locks with an expression value show `{}` and stay in code.
+  - In a constrained sketch, every drag or lock rewrites all hints to the
+    solved positions (0.01 mm); the strip shows the remaining **degrees of
+    freedom** and dotted rings mark the points that are still free.
+  - **Datum planes:** xy / xz / yz buttons in the tool strip choose the
+    plane shapes go on off the model (`sketch sketchN on: xz`).
+  - Every edit is preview-rendered first and only written if it evaluates.
+  - Render payload: sketch rows carry `entities` (path, ends, point labels
+    with their literal spans and hint flag, a rectangle's `angle:`),
+    `constraints` (with the lock forms recognised), `hints` (literal,
+    written and solved value, free) and `dof`. Evaluator side:
+    `SketchUse::entities` / `constraints` / `solution`, the solver reports
+    the remaining degrees of freedom (unknowns minus the Jacobian's rank)
+    and which unknowns stay free, and `makeshift_eval::locks`.
+  - `MAKESHIFT_BENCH=selftest-lines` draws and closes a triangle, locks,
+    drags and rotates, unlocks, and draws on xz end to end.
 - **Evaluation goes on after an error** (spec §14): a failing top-level
   statement (a body, a sketch, an `assert`, a binding) no longer stops
   the program. Every independent error is reported, in source order. Names

@@ -349,6 +349,10 @@ pub(crate) struct SketchRec {
     pub sketch: Rc<SketchVal>,
     /// The block has `constrain` statements: the solver places its entities.
     pub constrained: bool,
+    /// The solver's result for a constrained block (§6.5).
+    pub solution: Option<crate::solver::Solution>,
+    /// The block's `constrain` statements, and which are GUI locks (§13).
+    pub constraints: Vec<crate::locks::Constraint>,
 }
 
 /// Names that evaluate to themselves as symbols (§6.3, §7.1 label values,
@@ -1226,12 +1230,15 @@ impl<'a> Evaluator<'a> {
         let constrained = sk
             .block()
             .is_some_and(|b| crate::solver::has_constraints(&b));
+        let mut solution = None;
         let (scope, sb) = match sk.block() {
             Some(b) if crate::solver::has_constraints(&b) => {
                 if self.solve.is_some() {
                     return err("a constrained sketch cannot be nested in another", range);
                 }
-                self.solve_sketch(&b, frame, on_face, range)?
+                let (scope, sb, sol) = self.solve_sketch(&b, frame, on_face, range)?;
+                solution = Some(sol);
+                (scope, sb)
             }
             block => {
                 self.ctx.push(Ctx::Sketch(SketchBuilder {
@@ -1273,6 +1280,11 @@ impl<'a> Evaluator<'a> {
                 body: self.current_body(),
                 sketch: sv.clone(),
                 constrained,
+                solution,
+                constraints: sk
+                    .block()
+                    .map(|b| crate::locks::constraints(&b))
+                    .unwrap_or_default(),
             });
         }
         let v = Value::Sketch(sv);
@@ -1595,6 +1607,7 @@ impl<'a> Evaluator<'a> {
                 range: erange(&e),
                 name_range: n.text_range(),
                 lit: self.label_lit(&e),
+                expr: e,
             });
         }
         let args = Args {
@@ -1890,7 +1903,7 @@ impl<'a> Evaluator<'a> {
                     SyntaxKind::MINUS => self.negate(v, range),
                     SyntaxKind::PLUS => Ok(v),
                     // solver hints are plain values without a solver (§6.5)
-                    SyntaxKind::TILDE => self.hint(v, range),
+                    SyntaxKind::TILDE => self.hint(v, range, &x),
                     SyntaxKind::NOT_KW => Ok(Value::Bool(!self.to_bool(&v, erange(&x))?)),
                     _ => err("unknown operator", range),
                 }
@@ -2776,6 +2789,8 @@ pub(crate) struct LabelArg {
     pub range: TextRange,
     pub name_range: TextRange,
     pub lit: Option<Lit>,
+    /// The value expression (for the GUI's view of point labels and hints).
+    pub expr: Expr,
 }
 
 impl Args {

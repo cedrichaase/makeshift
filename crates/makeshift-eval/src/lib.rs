@@ -18,13 +18,14 @@ mod eval;
 pub mod fastener;
 mod features;
 pub mod geom;
+pub mod locks;
 mod members;
 mod offset;
 pub mod provenance;
 pub mod refwriter;
 pub mod render;
 pub mod sketch;
-mod solver;
+pub mod solver;
 pub mod suggest;
 pub mod text;
 pub mod value;
@@ -206,6 +207,31 @@ pub struct SketchUse {
     /// Every point literal that moving the whole sketch shifts (design doc
     /// §5.4), deduplicated, or why it can't be moved from the viewport.
     pub moves: Result<Vec<sketch::PointLit>, String>,
+    /// Every entity of the block, construction and consumed ones included,
+    /// for drawing, picking and editing them (design doc §5.4–§5.6).
+    pub entities: Vec<SketchEntity>,
+    /// The block's `constrain` statements (locks, §13).
+    pub constraints: Vec<locks::Constraint>,
+    /// The solver's result, for a block with constraints (§6.5).
+    pub solution: Option<solver::Solution>,
+}
+
+/// One entity of a sketch block, in sketch coordinates.
+#[derive(Clone, Debug)]
+pub struct SketchEntity {
+    /// The name it is bound to in the sketch, if any.
+    pub name: Option<String>,
+    pub kind: &'static str,
+    pub construction: bool,
+    /// Its geometry and members.
+    pub props: sketch::Props,
+    /// Its outline as a polyline (curves sampled); `closed` joins the ends.
+    pub path: Vec<makeshift_kernel::Vec2>,
+    pub closed: bool,
+    /// How its point labels are written.
+    pub points: Vec<sketch::PointCtl>,
+    /// A rectangle's `angle:` (design doc §5.5).
+    pub rot: Option<Result<sketch::RotLit, String>>,
 }
 
 /// A profile entity something can be centred on, in sketch coordinates.
@@ -378,9 +404,47 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
             evaluations: 1,
             shapes,
             moves: sketch_moves(r),
+            entities: sketch_entities(r),
+            constraints: r.constraints.clone(),
+            solution: r.solution.clone(),
         });
     }
     out
+}
+
+/// Every entity of a sketch evaluation, with the name it is bound to.
+fn sketch_entities(r: &eval::SketchRec) -> Vec<SketchEntity> {
+    let names: HashMap<u32, &str> = r
+        .sketch
+        .names
+        .iter()
+        .filter_map(|(n, v)| match v {
+            value::Value::Entity(e) => Some((e.id, n.as_str())),
+            _ => None,
+        })
+        .collect();
+    r.sketch
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            sketch::Item::Entity(e) => Some(e),
+            sketch::Item::Region(_) => None,
+        })
+        .map(|e| SketchEntity {
+            name: names.get(&e.id).map(|s| s.to_string()),
+            kind: e.kind,
+            construction: e.construction,
+            props: e.props.clone(),
+            path: if e.kind == "text" {
+                Vec::new()
+            } else {
+                e.samples()
+            },
+            closed: e.closed.is_some(),
+            points: e.points.clone(),
+            rot: e.rot.clone(),
+        })
+        .collect()
 }
 
 /// The point literals a move of the whole sketch shifts: those of every

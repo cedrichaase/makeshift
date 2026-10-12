@@ -75,3 +75,95 @@ fn face_sketches_loops_and_open_outlines() {
     assert_eq!(looped.evaluations, 2);
     assert!(looped.profile.is_err(), "an open line has no profile");
 }
+
+#[test]
+fn entities_carry_their_point_labels_and_names() {
+    let src = "sketch s on: xz\n  l1 = line from: (0, 0) to: (30, 0)\n  l2 = line from: l1.end to: (30, 2cm)\n  l3 = line from: l2.end to: l1.start\n  r = rect at: (50, 0) size: (10, 4) angle: 30deg\n  rect at: (80, 0) size: (4, 4)\n";
+    let (_, o) = eval(src);
+    let s = &o.sketches[0];
+    let names: Vec<_> = s
+        .entities
+        .iter()
+        .map(|e| (e.name.as_deref(), e.kind))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (Some("l1"), "line"),
+            (Some("l2"), "line"),
+            (Some("l3"), "line"),
+            (Some("r"), "rect"),
+            (None, "rect")
+        ]
+    );
+    let l2 = &s.entities[1];
+    assert_eq!(l2.path, vec![[30.0, 0.0], [30.0, 20.0]]);
+    assert!(!l2.closed);
+    assert_eq!(l2.points.len(), 2);
+    assert_eq!(
+        (l2.points[0].label.as_str(), &src[l2.points[0].range]),
+        ("from", "l1.end")
+    );
+    assert!(l2.points[0].lit.is_none());
+    let (x, y) = l2.points[1].lit.unwrap();
+    assert_eq!(
+        (&src[x.0], x.1, &src[y.0], y.1, y.2),
+        ("30", 30.0, "2", 20.0, 10.0)
+    );
+    assert!(!l2.points[1].hint);
+    // a closed chain is a profile
+    assert!(s.profile.is_ok());
+    let rot = s.entities[3].rot.clone().unwrap().unwrap();
+    let (r, deg, per) = rot.angle.unwrap();
+    assert_eq!((&src[r], deg.round(), per), ("30", 30.0, 1.0));
+    assert_eq!(rot.pivot, [50.0, 0.0]);
+    let none = s.entities[4].rot.clone().unwrap().unwrap();
+    assert!(none.angle.is_none());
+    assert!(src[..usize::from(none.insert_at)].ends_with("rect at: (80, 0) size: (4, 4)"));
+    assert!(s.solution.is_none() && s.constraints.is_empty());
+}
+
+#[test]
+fn constrained_sketches_report_hints_solved_values_and_freedom() {
+    // a triangle with one fixed corner and a horizontal 30 mm base: the apex is free (2 DOF)
+    let src = "sketch s on: xy\n  l1 = line from: (0, 0) to: ~(29, 1)\n  l2 = line from: l1.end to: ~(15, 20)\n  l3 = line from: l2.end to: l1.start\n  constrain l1.length == 30\n  constrain horizontal(l1)\n";
+    let (_, o) = eval(src);
+    let s = &o.sketches[0];
+    let sol = s.solution.as_ref().unwrap();
+    assert_eq!(sol.unknowns.len(), 4);
+    assert_eq!(sol.dof, 2);
+    let u: Vec<_> = sol
+        .unknowns
+        .iter()
+        .map(|u| {
+            (
+                &src[u.lit.unwrap().0],
+                u.hint,
+                (u.value * 1e6).round() / 1e6,
+                u.free,
+            )
+        })
+        .collect();
+    assert_eq!(
+        u,
+        [
+            ("29", 29.0, 30.0, false),
+            ("1", 1.0, 0.0, false),
+            ("15", 15.0, 15.0, true),
+            ("20", 20.0, 20.0, true)
+        ]
+    );
+    assert_eq!(s.constraints.len(), 2);
+    assert!(s.entities[0].points[1].hint);
+    // the entities carry the solved geometry
+    assert!((s.entities[0].path[1][0] - 30.0).abs() < 1e-6);
+    // fully constrained: no freedom left
+    let full = src.replace(
+        "horizontal(l1)\n",
+        "horizontal(l1)\n  constrain l2.length == 25\n  constrain l3.length == 25\n",
+    );
+    let (_, o) = eval(&full);
+    let sol = o.sketches[0].solution.as_ref().unwrap();
+    assert_eq!(sol.dof, 0);
+    assert!(sol.unknowns.iter().all(|u| !u.free));
+}

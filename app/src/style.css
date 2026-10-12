@@ -233,6 +233,26 @@ button, select {
 .extrude-handle::before { content: ""; position: absolute; inset: -11px; }
 .extrude-handle[hidden] { display: none; }
 
+/* Sketch entity editing (design doc §5.4–§5.6): point handles, rotation knob, line labels with locks. */
+.sketch-pt, .sketch-rot, .dof-pt { position: absolute; z-index: 2; }
+.sketch-pt { width: 10px; height: 10px; margin: -5px 0 0 -5px; background: #fff; border: 2px solid #ff9f3c; cursor: move; touch-action: none; }
+.sketch-pt::before, .sketch-rot::before { content: ""; position: absolute; inset: -10px; }
+.sketch-rot { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #ff9f3c; border: 2px solid #fff; cursor: grab; touch-action: none; }
+.sketch-pt[hidden], .sketch-rot[hidden] { display: none; }
+.dof-pt { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; border: 2px dotted #3fb950; pointer-events: none; z-index: 1; }
+.dim-label.line-dim { pointer-events: auto; z-index: 2; display: flex; align-items: center; gap: 4px; }
+.dim-label.line-dim[hidden] { display: none; }
+.dim-label.line-dim .val { cursor: text; }
+.dim-label.line-dim .lock { padding: 0 2px; border: none; background: none; color: var(--muted); font-size: 11px; cursor: pointer; }
+.dim-label.line-dim.locked { border-color: #3fb950; }
+.dim-label.line-dim.locked .lock { color: #3fb950; }
+.dim-label.line-dim.driven { border-color: #e5c07b; }
+.dim-label.line-dim input { width: 4.5em; background: #16181d; color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; font: inherit; }
+.tool-strip .planes { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.tool-strip .planes button { height: 20px; font-size: 10px; }
+.tool-strip .dof { font-size: 10px; text-align: center; color: #3fb950; }
+.tool-strip .dof[hidden] { display: none; }
+
 /* Bodies menu (design doc §4.5): top-right of the viewport. */
 .bodies-menu { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .bodies-menu[hidden], .bodies-panel[hidden] { display: none; }

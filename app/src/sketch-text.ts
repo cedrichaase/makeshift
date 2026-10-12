@@ -38,26 +38,34 @@ export type SketchTarget =
       appendAt: number;
       indent: string;
     }
-  | { kind: "bed" };
+  /** The bed (`xy`) or another datum plane (spec §6.2). */
+  | { kind: "bed"; plane?: DatumPlane };
 
-/** A new named sketch holding one shape: in the face's body, or at the end of the file on `xy`. */
-export function planNewSketch(doc: string, target: SketchTarget, name: string, shape: Shape): TextChange[] {
+export type DatumPlane = "xy" | "xz" | "yz";
+
+/** A shape, or an entity statement already written out (a chained `line`). */
+function entityText(shape: Shape | string): string {
+  return typeof shape === "string" ? shape : shapeLine(shape);
+}
+
+/** A new named sketch holding one shape: in the face's body, or at the end of the file on a datum plane. */
+export function planNewSketch(doc: string, target: SketchTarget, name: string, shape: Shape | string): TextChange[] {
   if (target.kind === "bed") {
     const tail = doc.length === 0 ? "" : doc.endsWith("\n\n") ? "" : doc.endsWith("\n") ? "\n" : "\n\n";
-    return [{ from: doc.length, to: doc.length, insert: `${tail}sketch ${name} on: xy\n  ${shapeLine(shape)}\n` }];
+    return [{ from: doc.length, to: doc.length, insert: `${tail}sketch ${name} on: ${target.plane ?? "xy"}\n  ${entityText(shape)}\n` }];
   }
   const at = target.appendAt;
   const lead = at > 0 && doc[at - 1] !== "\n" ? "\n" : "";
-  const block = `${lead}${target.indent}sketch ${name} on: ${target.reference}\n${target.indent}  ${shapeLine(shape)}\n`;
+  const block = `${lead}${target.indent}sketch ${name} on: ${target.reference}\n${target.indent}  ${entityText(shape)}\n`;
   const out: TextChange[] = [{ from: at, to: at, insert: block }];
   if (target.binding) out.push({ from: target.binding.at, to: target.binding.at, insert: target.binding.text });
   return out;
 }
 
 /** One more shape at the end of an existing sketch block. */
-export function planAddShape(doc: string, appendAt: number, indent: string, shape: Shape): TextChange[] {
+export function planAddShape(doc: string, appendAt: number, indent: string, shape: Shape | string): TextChange[] {
   const lead = appendAt > 0 && doc[appendAt - 1] !== "\n" ? "\n" : "";
-  return [{ from: appendAt, to: appendAt, insert: `${lead}${indent}${shapeLine(shape)}\n` }];
+  return [{ from: appendAt, to: appendAt, insert: `${lead}${indent}${entityText(shape)}\n` }];
 }
 
 /** What dragging a sketch region along its normal makes (spec §13). */

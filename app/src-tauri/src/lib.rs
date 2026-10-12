@@ -11,6 +11,8 @@
 //!   edge ids of a render of exactly `source`), optionally widened by an
 //!   expansion (`"loop"`, `"parallel"`), verified by re-evaluation
 //!   (`model.rs`, `makeshift_eval::refwriter`).
+//! - `select_faces(source, body, faces, expand)` → `RefResult`: Same
+//!   feature (`"feature"`) or Shared (`"shared"`) for selected faces.
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
@@ -227,6 +229,35 @@ fn select_reference_now(
     }
 }
 
+/// Widen viewport-selected faces (design doc §3.3): `expand` is `"feature"`
+/// (Same feature: the faces of one face's feature) or `"shared"` (the edges
+/// between two face sets). Waits for its turn behind [`EVAL`].
+#[tauri::command]
+async fn select_faces(source: String, body: String, faces: Vec<u32>, expand: String) -> mesh::RefResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        select_faces_now(&source, &body, &faces, &expand)
+    })
+    .await
+    .unwrap_or_else(|e| mesh::RefResult {
+        message: Some(format!("reference worker failed: {e}")),
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+fn select_faces_now(source: &str, body: &str, faces: &[u32], expand: &str) -> mesh::RefResult {
+    model::select_faces(source, body, faces, expand)
+}
+
+#[cfg(target_os = "ios")]
+fn select_faces_now(_source: &str, _body: &str, _faces: &[u32], _expand: &str) -> mesh::RefResult {
+    mesh::RefResult {
+        message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
+        ..Default::default()
+    }
+}
+
 // --- text-only editor services (spec §13), off the main thread ----------
 
 #[tauri::command]
@@ -340,6 +371,7 @@ pub fn run() {
             render,
             cancel_render,
             select_reference,
+            select_faces,
             files::new_file,
             files::open_file,
             files::save_file,

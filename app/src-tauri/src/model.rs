@@ -19,7 +19,7 @@ use makeshift_syntax::ast::{self, AstNode, Stmt};
 
 use crate::mesh::{
     BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, NumSpan,
-    PlaneFrame, PointEdit, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
+    PlaneFrame, PointEdit, Radial, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
 use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow};
 use makeshift_eval::sketch::Props;
@@ -109,6 +109,18 @@ pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Se
                 row.sketch_on = writer
                     .sketch_plane_reference(f as FaceIdx)
                     .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+            }
+            // §13 "drag any other face": `push <ref> by: <d>`
+            if row.edit.is_none() && src.is_some_and(|s| s.pushable) {
+                if info.surface != SurfaceKind::Plane {
+                    row.note = Some("a curved face can't be pushed (`push` takes planar faces)".into());
+                } else {
+                    row.push = push_reference(&writer, f as FaceIdx)
+                        .map(|(reference, b)| FaceRef { reference, binding: b.map(|b| binding(&pos, b)) });
+                    if row.push.is_none() {
+                        row.note = Some("no stable reference names this face, so it can't be pushed".into());
+                    }
+                }
             }
             meta.faces.push(row);
         }
@@ -423,6 +435,17 @@ fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f6
     }
 }
 
+/// The reference a `push` of planar face `f` appended at the end of its
+/// body writes (spec §8, §13): a name for exactly this face, else one for a
+/// coplanar set containing it (a face split in two pushes as one). Checked
+/// natively; the drag's candidate render checks the rest.
+fn push_reference(w: &Writer, f: FaceIdx) -> Option<(String, Option<refwriter::BindingInsert>)> {
+    match w.face_candidates(&[f]).into_iter().next() {
+        Some(c) => Some((c.text, c.lazy.and_then(|s| w.binding(s)))),
+        None => w.sketch_plane_reference(f),
+    }
+}
+
 fn plane_frame(f: &Frame) -> PlaneFrame {
     PlaneFrame { origin: f.origin, u: f.u, v: f.v, n: f.n }
 }
@@ -498,8 +521,9 @@ fn try_select_reference(
             Some(Expansion::Loop { face: f })
         }
         Some("parallel") => Some(Expansion::Parallel),
+        Some("feature") => Some(Expansion::Feature),
         Some(o) => {
-            return Err(format!("unknown expansion `{o}` (expected `loop` or `parallel`)"));
+            return Err(format!("unknown expansion `{o}` (expected `loop`, `parallel` or `feature`)"));
         }
     };
     if let Some(how) = prefer {
@@ -514,10 +538,72 @@ fn try_select_reference(
         ok: true,
         reference: w.reference,
         edges: w.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+        faces: Vec::new(),
         stability: w.stability.as_str().into(),
         binding: w.binding.map(|b| binding(&pos, b)),
         message: None,
     })
+}
+
+/// The `select_faces` command (design doc §3.3): widen selected faces
+/// (global ids of a render of exactly `source`). `"feature"`: one face → the
+/// faces of its feature (`boss.sides`, `b.faces`); `"shared"`: two faces, or
+/// the faces of two features → the edges between them (`edge(a, b)`).
+pub fn select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
+    match try_select_faces(source, body, faces, expand) {
+        Ok(r) => r,
+        Err(message) => RefResult { message: Some(message), ..Default::default() },
+    }
+}
+
+fn try_select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
+    let pos = Utf16::new(source);
+    let mut k = OcctKernel::new();
+    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() })
+        .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
+    let ids = GlobalIds::new(&k, &outcome)?;
+    let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
+    let base = ids.face_base[bi];
+    let n = outcome.bodies[bi].shape.map_or(Ok(0), |s| k.faces(s).map(|f| f.len())).map_err(|e| e.message)? as u32;
+    let local: Vec<FaceIdx> = faces
+        .iter()
+        .map(|&g| if g >= base && g < base + n { Ok(g - base) } else { Err(format!("face {g} is not in body `{body}`")) })
+        .collect::<Result<_, _>>()?;
+    let w = Writer::new(&k, source, &outcome, bi, false)?;
+    match expand {
+        "feature" => {
+            let [f] = local[..] else {
+                return Err("Same feature starts from exactly one face".into());
+            };
+            let set = w.expand_face(f)?;
+            drop(w);
+            let r = refwriter::write_face_reference(&mut k, source, &outcome, bi, &set)?;
+            Ok(RefResult {
+                ok: true,
+                reference: r.reference,
+                edges: Vec::new(),
+                faces: r.faces.iter().map(|&f| base + f).collect(),
+                stability: r.stability.as_str().into(),
+                binding: r.binding.map(|b| binding(&pos, b)),
+                message: None,
+            })
+        }
+        "shared" => {
+            let edges = w.shared_edges(&local)?;
+            drop(w);
+            let r = write_reference(&mut k, source, &outcome, bi, &edges, None)?;
+            Ok(RefResult {
+                ok: true,
+                reference: r.reference,
+                edges: r.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+                faces: Vec::new(),
+                stability: r.stability.as_str().into(),
+                binding: r.binding.map(|b| binding(&pos, b)),
+                message: None,
+            })
+        }
+        o => Err(format!("unknown face expansion `{o}` (expected `feature` or `shared`)")),
+    }
 }
 
 /// One face table row.
@@ -543,6 +629,9 @@ pub fn face_info(
             linked: d.terms[1..].iter().map(|t| linked(pos, t)).collect(),
             param: main.param.clone(),
             uses: main.param.as_ref().map_or(0, |p| uses.get(p).copied().unwrap_or(0)),
+            signed: d.signed,
+            remove: d.remove.map(span),
+            radial: d.radial.map(|(center, axis)| Radial { center, axis }),
         }
     });
     FaceInfo {
@@ -558,6 +647,7 @@ pub fn face_info(
         },
         plane: None,
         sketch_on: None,
+        push: None,
     }
 }
 
@@ -704,10 +794,61 @@ mod tests {
             }
         }
         assert!(n >= 2);
-        // rounded corners: four fillet-like side faces named by the rect's edges
-        let side = face(&meta, "l.side(r.left)");
-        assert!(side.edit.is_none());
-        assert!(side.note.as_deref().unwrap().contains("not supported"));
+        // a side edits the rect's width and `at:` (spec §13); the rounded
+        // corners are curved: no literal, and not pushable
+        let side = face(&meta, "l.side(r.left)").edit.as_ref().expect("a sketch-dimension side");
+        assert_eq!(&SLAB[side.from as usize..side.to as usize], "40");
+        assert_eq!(side.linked.len(), 1);
+        let corner = face(&meta, "l.side(r.corner_tl)");
+        assert!(corner.edit.is_none() && corner.push.is_none());
+        assert!(corner.note.as_deref().unwrap().contains("curved"), "{:?}", corner.note);
+    }
+
+    #[test]
+    fn faces_without_a_literal_get_a_push_reference() {
+        let src = "body t\n  b = box size: (40, 30, 20)\n  chamfer edge(b.top, b.front) d: 2\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let ch = face(&meta, "chamfer@3.faces");
+        assert!(ch.edit.is_none());
+        let p = ch.push.as_ref().expect("a planar chamfer face is pushable");
+        assert_eq!(p.reference, "chamfer1.faces");
+        assert_eq!(p.binding.as_ref().map(|b| b.text.as_str()), Some("chamfer1 = "));
+        // box faces keep their literal and have no push
+        assert!(face(&meta, "b.top").push.is_none());
+        // a pushed face then edits its push, which may cross zero
+        let src = "body t\n  b = box size: (40, 30, 20)\n  push b.top by: 3\n";
+        let (_, meta) = render(src);
+        let top = face(&meta, "b.top").edit.as_ref().unwrap();
+        assert_eq!(&src[top.from as usize..top.to as usize], "3");
+        assert!(top.signed);
+        let rm = top.remove.unwrap();
+        assert_eq!(&src[rm.from as usize..rm.to as usize], "push b.top by: 3");
+    }
+
+    #[test]
+    fn select_faces_same_feature_and_shared() {
+        let src = "sketch p on: xy\n  r = rect size: (20, 10)\n\nbody t\n  b = box size: (40, 30, 5)\n  boss = extrude p by: 10\n";
+        let (_, meta) = render(src);
+        let side = face(&meta, "boss.side(r.right)").id;
+        let r = select_faces(src, "t", &[side], "feature");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "boss.sides");
+        assert_eq!(r.faces.len(), 4);
+        let top = meta.faces.iter().find(|f| f.name == "b.top").unwrap().id;
+        let mut set = r.faces.clone();
+        set.push(top);
+        let r = select_faces(src, "t", &set, "shared");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "edge(b.top, boss.sides)");
+        assert_eq!(r.edges.len(), 4);
+        assert!(!select_faces(src, "t", &[side], "shared").ok);
+        assert!(!select_faces(src, "t", &[side], "nope").ok);
+        // Same feature from an edge: every edge of the feature
+        let e = edge_by_ref(&meta, "edge(b.top, boss.side(r.right))").id;
+        let r = select_reference(src, "t", &[e], Some("feature"), None);
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.reference, "boss.edges");
     }
 
     #[test]

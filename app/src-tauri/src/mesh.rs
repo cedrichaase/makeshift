@@ -104,8 +104,10 @@ pub struct RefSpan {
 pub struct RefResult {
     pub ok: bool,
     pub reference: String,
-    /// Global edge ids the reference resolves to.
+    /// Global edge ids the reference resolves to (empty for faces).
     pub edges: Vec<u32>,
+    /// Global face ids it resolves to (`select_faces` with Same feature).
+    pub faces: Vec<u32>,
     /// `generator`, `selector` or `pick` (spec §8).
     pub stability: String,
     /// A binding to insert first, when the reference names an unbound
@@ -147,6 +149,10 @@ pub struct FaceInfo {
     /// valid in a `sketch on:` appended at the end of its body (spec §8.1),
     /// or `None` when only a pick would name it.
     pub sketch_on: Option<FaceRef>,
+    /// No literal drives the face (`edit` is `None`) but it is planar and
+    /// named: a drag appends `push <reference> by: <d>` at the end of its
+    /// body (spec §13), with the binding first if one is needed.
+    pub push: Option<FaceRef>,
 }
 
 /// A sketch frame in world coordinates (mm): `origin`, in-plane axes `u`
@@ -353,6 +359,20 @@ pub struct FaceEdit {
     /// How often the param name is used in the source ("used N×"); 0 when
     /// `param` is `None`.
     pub uses: u32,
+    /// The value may cross zero (a coordinate, a `push`'s `by:`).
+    pub signed: bool,
+    /// A `push` statement: dragging it to zero removes these lines.
+    pub remove: Option<Span>,
+    /// A side swept from a circle: `scale` is for a boss; the GUI flips it
+    /// where the face looks towards the axis (a hole).
+    pub radial: Option<Radial>,
+}
+
+/// A circle's centre and the sketch normal, in world space.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Radial {
+    pub center: [f64; 3],
+    pub axis: [f64; 3],
 }
 
 /// A number that moves with a [`FaceEdit`]: new value = `value_mm +

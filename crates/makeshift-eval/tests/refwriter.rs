@@ -1,7 +1,9 @@
 //! The reference writer (`makeshift_eval::refwriter`, design doc §3.4):
 //! a set of edges → the most stable reference that resolves to exactly it.
 
-use makeshift_eval::refwriter::{Expansion, Stability, Writer, write_reference};
+use makeshift_eval::refwriter::{
+    Expansion, Stability, Writer, write_face_reference, write_reference,
+};
 use makeshift_eval::{Options, Outcome, Probe, ProbeValue, evaluate, evaluate_probe};
 use makeshift_kernel::{CurveKind, EdgeIdx, Kernel, OcctKernel, Vec3};
 
@@ -293,4 +295,49 @@ fn sketch_plane_references() {
         .find(|&f| faces[f].surface != makeshift_kernel::SurfaceKind::Plane)
         .unwrap();
     assert_eq!(w.sketch_plane_reference(side as u32), None);
+}
+
+/// Same feature and Shared (design doc §3.3): `F.edges`, `F.sides`,
+/// `F.faces` and `edge(a, b)`, each verified by the evaluator.
+#[test]
+fn same_feature_and_shared_expansions() {
+    let src = "sketch p on: xy\n  r = rect size: (20, 10)\n\nbody t\n  b = box size: (40, 30, 5)\n  boss = extrude p by: 10\n";
+    let (mut k, o) = eval(src);
+    let shape = o.bodies[0].shape.unwrap();
+    let faces = k.faces(shape).unwrap();
+    let w = Writer::new(&k, src, &o, 0, false).unwrap();
+    // a boss side → every side of the boss
+    let side = (0..faces.len())
+        .find(|&f| near(faces[f].normal[0], 1.0) && near(faces[f].centroid[0], 10.0))
+        .unwrap() as u32;
+    let sides = w.expand_face(side).unwrap();
+    assert_eq!(sides.len(), 4);
+    let r = write_face_reference(&mut k, src, &o, 0, &sides).unwrap();
+    assert_eq!(r.reference, "boss.sides");
+    // a box face → every face of the box that is left
+    let bottom = (0..faces.len())
+        .find(|&f| near(faces[f].normal[2], -1.0))
+        .unwrap() as u32;
+    let all = w.expand_face(bottom).unwrap();
+    let r = write_face_reference(&mut k, src, &o, 0, &all).unwrap();
+    assert_eq!(r.reference, "b.faces");
+    // the boss's sides and the box's top share the boss's foot edges
+    let top = (0..faces.len())
+        .find(|&f| near(faces[f].normal[2], 1.0) && near(faces[f].centroid[2], 5.0))
+        .unwrap() as u32;
+    let mut set = sides.clone();
+    set.push(top);
+    let foot = w.shared_edges(&set).unwrap();
+    assert_eq!(foot.len(), 4);
+    let r = write_reference(&mut k, src, &o, 0, &foot, None).unwrap();
+    assert_eq!(r.reference, "edge(b.top, boss.sides)");
+    // two faces: their one edge
+    let e = w.shared_edges(&[side, top]).unwrap();
+    assert_eq!(e.len(), 1);
+    assert!(w.shared_edges(&[bottom, side]).is_err());
+    // an edge of the boss's foot → all edges of its feature
+    let edge = foot[0];
+    let feat = w.expand(edge, Expansion::Feature).unwrap();
+    let r = write_reference(&mut k, src, &o, 0, &feat, Some(Expansion::Feature)).unwrap();
+    assert!(r.reference.ends_with(".edges"), "{}", r.reference);
 }

@@ -77,13 +77,15 @@ export interface RefResult {
   reference: string;
   /** Global edge ids the reference resolves to (the selection after an expansion). */
   edges: number[];
+  /** Global face ids, for a face expansion (Same feature). Absent from older backends. */
+  faces?: number[];
   stability: "generator" | "selector" | "pick";
   binding: BindingInsert | null;
   message: string | null;
 }
 
 /** How to widen an edge selection (design doc §3.3). */
-export type Expansion = "loop" | "parallel";
+export type Expansion = "loop" | "parallel" | "feature";
 
 /**
  * The most stable reference for a set of edges of one body, or for the set an
@@ -99,6 +101,17 @@ export async function selectReference(
 ): Promise<RefResult> {
   if (!inTauri) return { ok: false, reference: "", edges, stability: "pick", binding: null, message: "not running inside Tauri" };
   return invoke<RefResult>("select_reference", { source, body, edges, expand, face });
+}
+
+/**
+ * Widen selected faces of one body (design doc §3.3): `"feature"` (Same
+ * feature: one face → the faces of its feature, `boss.sides`) or `"shared"`
+ * (two faces, or the faces of two features → the edges between them,
+ * `edge(a, b)`). Verified by re-evaluation on the Rust side.
+ */
+export async function selectFaces(source: string, body: string, faces: number[], expand: "feature" | "shared"): Promise<RefResult> {
+  if (!inTauri) return { ok: false, reference: "", edges: [], stability: "pick", binding: null, message: "not running inside Tauri" };
+  return invoke<RefResult>("select_faces", { source, body, faces, expand });
 }
 
 export interface OpenedFile {

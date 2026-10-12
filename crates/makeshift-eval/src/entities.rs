@@ -3,7 +3,8 @@
 use makeshift_kernel::Vec2;
 
 use crate::diag::{Diagnostic, EResult, err};
-use crate::eval::{Args, Evaluator, Lit};
+use crate::eval::{Args, Evaluator, LabelSource, Lit};
+use crate::provenance::EntityDims;
 use crate::sketch::{self, Entity, NumLit, PointCtl, PointLit, RotLit, SizeLit};
 use crate::text;
 use crate::value::Value;
@@ -217,6 +218,36 @@ impl Evaluator<'_> {
                 } else {
                     rotation(&args, at_point.unwrap_or([0.0, 0.0]))
                 });
+            }
+            if let kind @ ("rect" | "circle" | "line") = e.kind {
+                // what dragging a side it sweeps rewrites (§13)
+                let anchor = match args.get("anchor") {
+                    None => Some([0.0, 0.0]),
+                    Some((Value::Symbol(s), _)) => anchor2(s),
+                    Some(_) => None,
+                };
+                let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
+                self.entity_dims.insert(
+                    id,
+                    EntityDims {
+                        kind,
+                        stmt: args.range,
+                        frame,
+                        labels: args
+                            .labels
+                            .iter()
+                            .map(|l| LabelSource {
+                                name: l.name.clone(),
+                                range: l.range,
+                                lit: l.lit.clone(),
+                            })
+                            .collect(),
+                        anchor,
+                        at_insert: after.end(),
+                        props: e.props.clone(),
+                        constrained: false,
+                    },
+                );
             }
             out.push(Value::Entity(self.add_entity(e)));
         }

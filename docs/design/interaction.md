@@ -123,6 +123,8 @@ own plane (`30 mm × 20 mm`, or `⌀` for a disc), **Sketch** and **Body**.
 **Changed 2026-10-11 (user):** a selected face has no context bar for now.
 Its size already shows beside its edges, double-click sketches on it, and
 selecting the body from it didn't help much yet.
+*(2026-10-12)* A face selection shows only the expansion chips of §3.3
+(Same feature, Shared), since those have no other way in.
 The selection glows: an outline pass around the selection overlays, drawn
 only while something is selected.
 
@@ -224,7 +226,8 @@ face).
   on iPad.
 - The text edit is spec §13: `by:` of an extrude cap, `depth:` of a blind
   cut floor, a primitive's `size:` with `at:` compensation, otherwise
-  `push` (blocked on spec §15.3).
+  a side swept from a sketch dimension edits that dimension, otherwise
+  `push` (decided 2026-10-12; a face once pushed edits its `push`).
 - **Preview while dragging** (principle 6): the volume the drag adds is a
   translucent ghost on the part; pushing in shows the result solid with
   the volume it removes as the ghost. The ghost is the evaluated candidate
@@ -279,6 +282,9 @@ fillets on edge sets the expansions can't express.
 Selecting a body (double-click a curved face or an edge) shows a **gizmo**: three axis
 arrows plus a free drag on the bed plane for moving, and three **rotation
 rings** about x, y, z through the body's centre.
+*(2026-10-12)* `rotate` turns about the world axis through the origin
+(spec §7.1), so the rings sit on those axes (centred on the axis, around
+the body) rather than at the body's centre; the ghost shows the result.
 
 - Moving appends `move by: (dx, dy, dz)` at the end of the body. Repeated
   moves edit that same trailing line, as spec §13 already does for `push`.

@@ -27,6 +27,12 @@ export interface FaceEdit {
   param?: string | null;
   /** How often that param is referenced. */
   uses?: number;
+  /** The value may cross zero (a coordinate, a `push`'s `by:`). */
+  signed?: boolean;
+  /** A `push` statement (UTF-16 span): dragging it to 0 removes its line. */
+  remove?: Span | null;
+  /** A side swept from a circle: `scale` is for a boss; flipped where the face looks at the axis. */
+  radial?: { center: [number, number, number]; axis: [number, number, number] } | null;
 }
 
 export interface Span {
@@ -179,6 +185,8 @@ export interface FaceInfo {
   plane?: PlaneFrame | null;
   /** Planar faces: how to name it in `sketch on:`. */
   sketch_on?: FaceRef | null;
+  /** No literal drives the face, but it is planar and named: a drag appends `push <reference> by: <d>` (spec §13). */
+  push?: FaceRef | null;
 }
 
 export interface Diag {

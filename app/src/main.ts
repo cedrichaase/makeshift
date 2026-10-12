@@ -33,6 +33,9 @@ import { Customizer } from "./customizer";
 import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
+import { BodyGizmo } from "./body-gizmo";
+import { planFaceDrag } from "./face-push";
+import { applyChanges as applyTextChanges } from "./edge-ops";
 import { SketchTool } from "./sketch-tool";
 import { selftestLines } from "./selftest-lines";
 import type { PreviewResult } from "./preview-loop";
@@ -76,16 +79,23 @@ async function main(): Promise<void> {
 
   // --- viewport ------------------------------------------------------------
   const viewport = await Viewport.create($("viewport"), $("hud"), {
+    // Push/pull: the face's literal, or a `push` appended to its body (spec §13).
     commitFaceEdit(face, valueMm) {
-      if (!current || !face.edit) return false;
-      const err = editor.applyFaceEdit(face.edit, valueMm, current.tracker);
-      if (err) setStatus(err, true);
-      return err === null;
+      if (!current) return false;
+      const body = current.data.meta.bodies?.find((b) => b.name === face.body);
+      const plan = planFaceDrag(editor.view.state, face, valueMm, current.tracker.changes, body);
+      if (typeof plan === "string") setStatus(plan, true);
+      if (!Array.isArray(plan)) return false;
+      editor.applyChanges(plan);
+      return true;
     },
     // Push/pull preview: render the candidate text without touching the editor.
     faceEditSource(face, valueMm) {
-      if (!inTauri || !current || !face.edit) return null;
-      return editor.faceEditSource(face.edit, valueMm, current.tracker);
+      if (!inTauri || !current) return null;
+      const body = current.data.meta.bodies?.find((b) => b.name === face.body);
+      const plan = planFaceDrag(editor.view.state, face, valueMm, current.tracker.changes, body);
+      if (typeof plan === "string") return null;
+      return applyTextChanges(editor.view.state.doc.toString(), plan ?? []);
     },
     renderCandidate,
     hoverChanged(item) {
@@ -93,8 +103,16 @@ async function main(): Promise<void> {
       let text = "";
       if (item?.kind === "face" && meta?.faces[item.id]) {
         const face = meta.faces[item.id];
-        const drag = face.edit?.param ? ` · drag to edit param ${face.edit.param}` : " · drag to edit";
-        text = `${face.name}${face.edit ? drag : face.note ? ` · ${face.note}` : ""}`;
+        const drag = face.edit?.param
+          ? ` · drag to edit param ${face.edit.param}`
+          : face.edit?.remove
+            ? " · drag to edit its push"
+            : face.edit
+              ? " · drag to edit"
+              : face.push
+                ? ` · drag to push ${face.push.reference}`
+                : "";
+        text = `${face.name}${drag || (face.note ? ` · ${face.note}` : "")}`;
       } else if (item?.kind === "edge" && meta?.edges?.[item.id]) {
         const e = meta.edges[item.id];
         text = e.reference ?? `edge between ${e.faces.map((f) => meta.faces[f]?.name).join(" and ")}`;
@@ -114,6 +132,7 @@ async function main(): Promise<void> {
       $("status-selection").textContent = items.length > 1 ? `${items.length} selected` : "";
       edgeTool.onSelection(items, at);
       faceDims.onSelection(items, edgeTool.active);
+      bodyGizmo.onSelection(items);
     },
     faceDoubleClicked(face) {
       // Double-click a face: sketch on it (design doc §5.1).
@@ -195,6 +214,7 @@ async function main(): Promise<void> {
       applyVisibility();
       edgeTool.afterRender(current);
       sketchTool.afterRender();
+      bodyGizmo.afterRender();
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
       const warnings = meta.diagnostics.length;
@@ -415,6 +435,18 @@ async function main(): Promise<void> {
   const edgeTool = new EdgeTool({ ...toolDeps, showInCode: (span) => editor.highlightFeature(span, null) });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
   const faceDims = new FaceDims({ viewport, container: $("viewport"), rendered: () => current });
+  // Moving and rotating a selected body (design doc §4.3, spec §13).
+  const bodyGizmo = new BodyGizmo({
+    viewport,
+    doc: toolDeps.doc,
+    rendered: () => current,
+    apply: toolDeps.apply,
+    check: async (source) => {
+      const { data: _data, ...res } = await renderCandidate(source);
+      return res;
+    },
+    status: toolDeps.status,
+  });
   installDeleteKeys();
 
   // --- the Parameters drawer (design doc §7.4) -----------------------------
@@ -935,6 +967,97 @@ async function main(): Promise<void> {
     out.exported_preset_tris = tris();
     out.text_unchanged = editor.view.state.doc.toString() === text;
     log(`SELFTEST-VISIBILITY ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-push") {
+    // `push` and body moves (spec §13) through the real UI and evaluator: a
+    // chamfer face (no literal of its own) dragged out appends `push`, a
+    // second drag edits that push, then the body's x arrow appends `move`
+    // and its z ring appends `rotate`; undo restores the text.
+    const settle = async (pred: () => boolean, ms = 10000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (type: string, p: { x: number; y: number }) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, { pointerId: 13, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire("pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire("pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const hud = document.getElementById("hud")?.textContent;
+      fire("pointerup", to);
+      return hud;
+    };
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    const doc = () => editor.view.state.doc.toString();
+    const line = (re: RegExp) => doc().split("\n").find((l) => re.test(l))?.trim();
+    const out: Record<string, unknown> = {};
+    const src = "makeshift 0.1\n\nbody block\n  b = box size: (40, 30, 20)\n  chamfer edge(b.top, b.front) d: 4\n";
+    exampleSwitched = true;
+    editor.setText(src);
+    await settle(() => current?.source === src);
+    const ch = current?.data.meta.faces.find((f) => f.push);
+    out.push_ref = ch?.push?.reference;
+    // the chamfer face's middle, pulled 3 mm along its normal
+    const n = new Vector3(0, -1, 1).normalize();
+    const mid = new Vector3(0, -13, 18);
+    out.push_hud = await drag(P(mid.x, mid.y, mid.z), viewport.toClient(mid.clone().addScaledVector(n, 3)));
+    await settle(() => /push /.test(doc()) && current?.source === doc());
+    out.push_line = line(/push /);
+    out.binding = line(/chamfer1 = /);
+    // the pushed face edits its push now
+    const pushed = current?.data.meta.faces.find((f) => f.edit?.remove);
+    out.repush_draggable = !!pushed;
+    const mid2 = mid.clone().addScaledVector(n, 3);
+    const before2 = doc();
+    out.repush_hud = await drag(viewport.toClient(mid2), viewport.toClient(mid2.clone().addScaledVector(n, 2)));
+    await settle(() => doc() !== before2 && current?.source === doc());
+    out.repush_line = line(/push /);
+    // the body: select it, drag the x arrow 10 mm
+    viewport.setSelection([{ kind: "body", name: "block" }]);
+    await new Promise((r) => setTimeout(r, 100));
+    out.gizmo = bodyGizmo.selectedBody;
+    const box = viewport.bodyBox("block")!;
+    const c = box.getCenter(new Vector3());
+    const arrow = 0.6 * 70 * viewport.mmPerPx();
+    const before3 = doc();
+    out.move_hud = await drag(P(c.x + arrow, c.y, c.z), P(c.x + arrow + 10, c.y, c.z));
+    await settle(() => doc() !== before3 && current?.source === doc());
+    out.move_line = line(/move by/);
+    // the z ring: a quarter turn by eye, snapped to 15°
+    viewport.setSelection([{ kind: "body", name: "block" }]);
+    await new Promise((r) => setTimeout(r, 100));
+    const box2 = viewport.bodyBox("block")!;
+    const c2 = box2.getCenter(new Vector3());
+    const corners = [box2.min, box2.max].flatMap((a) => [box2.min, box2.max].map((b) => Math.hypot(a.x, b.y)));
+    const r = Math.max(...corners) * 1.12 + 2;
+    const before4 = doc();
+    // from 45° (away from the x and y rings) a quarter turn on
+    fire("pointerdown", P(r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
+    for (let i = 1; i <= 8; i++) {
+      const a = Math.PI / 4 + ((Math.PI / 2) * i) / 8;
+      fire("pointermove", P(r * Math.cos(a), r * Math.sin(a), c2.z));
+      await new Promise((res) => setTimeout(res, 80));
+    }
+    out.rotate_hud = document.getElementById("hud")?.textContent;
+    fire("pointerup", P(-r * Math.SQRT1_2, r * Math.SQRT1_2, c2.z));
+    await settle(() => doc() !== before4 && current?.source === doc());
+    out.rotate_line = line(/rotate axis/);
+    // four undos: back to the start
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    for (let i = 0; i < 4; i++) {
+      editor.view.focus();
+      editor.view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", code: "KeyZ", keyCode: 90, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }),
+      );
+    }
+    out.undo_restored = doc() === src;
+    log(`SELFTEST-PUSH ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-editor") {
     // Editor services end to end (spec §13): rename (and a refused one),

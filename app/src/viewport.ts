@@ -48,7 +48,8 @@ import {
 import { color, float, pass } from "three/tsl";
 import { outline } from "three/addons/tsl/display/OutlineNode.js";
 import { CameraRig, type Pose } from "./camera-rig";
-import type { FaceInfo, MeshData } from "./mesh";
+import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
+import { dragEdit } from "./face-push";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import { facePrism } from "./prism";
@@ -96,6 +97,8 @@ export interface EdgeFrame {
 interface Drag {
   pointerId: number;
   face: FaceInfo;
+  /** What the drag edits: the face's literal, or a new `push` (sign-corrected for a hole's wall). */
+  edit: FaceEdit;
   anchor: Vector3;
   normal: Vector3;
   value: number;
@@ -749,6 +752,45 @@ export class Viewport {
   readonly frameHooks: (() => void)[] = [];
   /** Gets first refusal on every one-pointer gesture (sketch tools). */
   tool: PointerTool | null = null;
+  /** The body gizmo: asked before `tool`; only claims presses on its handles. */
+  gizmo: PointerTool | null = null;
+  /** Whichever of `gizmo` / `tool` owns the gesture in "tool" mode. */
+  private active: PointerTool | null = null;
+
+  /** The nearest of `objects` under the pointer (gizmo handles). */
+  raycast(clientX: number, clientY: number, objects: Object3D[]): { object: Object3D; point: Vector3 } | null {
+    this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.rig.camera);
+    const hit = this.raycaster.intersectObjects(objects, true)[0];
+    return hit ? { object: hit.object, point: hit.point.clone() } : null;
+  }
+
+  /** The bounding box of a visible body's triangles, or null. */
+  bodyBox(name: string): Box3 | null {
+    const d = this.data;
+    if (!d) return null;
+    const box = new Box3();
+    const p = new Vector3();
+    for (let t = 0; t < d.faceIds.length; t++) {
+      if (d.meta.faces[d.faceIds[t]]?.body !== name) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = d.indices[t * 3 + k] * 3;
+        box.expandByPoint(p.set(d.positions[v], d.positions[v + 1], d.positions[v + 2]));
+      }
+    }
+    return box.isEmpty() ? null : box;
+  }
+
+  /** One body of the last real render, as a translucent ghost mesh (for previews). */
+  bodyGhostMesh(name: string): Group | null {
+    if (!this.full) return null;
+    const data = onlyBody(this.full, name);
+    if (!data.indices.length) return null;
+    const g = new Group();
+    const mesh = new Mesh(meshGeometry(data), this.ghostMat);
+    const lines = edgeLines(data, mesh.geometry, this.ghostLineMat);
+    g.add(mesh, ...(lines ? [lines] : []));
+    return g;
+  }
   /** The orbit came from the tool's `"orbit"` and hasn't passed the click threshold yet. */
   private toolOrbit = false;
   /** Gets first refusal on clicks and taps; true = handled (e.g. a sketch region was picked). */
@@ -837,7 +879,7 @@ export class Viewport {
 
     if (this.pointers.size === 2 && e.pointerType === "touch") {
       if (this.drag) this.cancelDrag();
-      if (this.mode === "tool") this.tool?.up(e, true);
+      if (this.mode === "tool") this.active?.up(e, true);
       const [a, b] = [...this.pointers.values()];
       this.mode = "pinch";
       this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
@@ -853,6 +895,12 @@ export class Viewport {
       return;
     }
     if (isMouse && e.button !== 0) return;
+    // The body gizmo's handles (design doc §4.3) win over everything else.
+    if (this.gizmo?.down(e) === true) {
+      this.active = this.gizmo;
+      this.mode = "tool";
+      return;
+    }
     const claim = this.tool?.down(e) ?? false;
     if (claim === "orbit") {
       this.mode = "orbit";
@@ -860,13 +908,14 @@ export class Viewport {
       return;
     }
     if (claim) {
+      this.active = this.tool;
       this.mode = "tool";
       return;
     }
     // Fingers never drag faces, only handles (design doc §4.1): a one-finger
     // drag that starts on a face orbits.
     const hit = e.pointerType === "touch" ? null : this.pick(e.clientX, e.clientY, e.pointerType);
-    if (hit?.item.kind === "face" && hit.face?.edit) {
+    if (hit?.item.kind === "face" && hit.face && dragEdit(hit.face)) {
       this.startDrag(e, hit, hit.face);
     } else {
       this.mode = "orbit";
@@ -904,7 +953,7 @@ export class Viewport {
         if (this.drag?.pointerId === e.pointerId) this.updateDrag(e);
         break;
       case "tool":
-        this.tool?.move(e);
+        this.active?.move(e);
         break;
       case "pinch": {
         if (this.pointers.size < 2 || !this.pinch) break;
@@ -926,7 +975,7 @@ export class Viewport {
   private onUp(e: PointerEvent, cancelled: boolean): void {
     if (!this.pointers.delete(e.pointerId)) return;
     if (this.mode === "tool") {
-      this.tool?.up(e, cancelled);
+      this.active?.up(e, cancelled);
     } else if (this.drag?.pointerId === e.pointerId) {
       if (cancelled) this.cancelDrag();
       else void this.finishDrag(e);
@@ -1012,7 +1061,7 @@ export class Viewport {
     if (item === this.hovered || (item && this.hovered && sameItem(item, this.hovered))) return;
     this.hovered = item;
     this.refreshOverlays();
-    this.renderer.domElement.style.cursor = item?.kind === "face" && hit?.face?.edit ? "grab" : "default";
+    this.renderer.domElement.style.cursor = item?.kind === "face" && hit?.face && dragEdit(hit.face) ? "grab" : "default";
     this.cb.hoverChanged(item);
     this.requestRender();
   }
@@ -1027,12 +1076,25 @@ export class Viewport {
     this.hovered = null;
     this.refreshOverlays();
     this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
-    const start = face.edit!.value_mm;
+    let edit = dragEdit(face)!;
+    // The outward normal where the face was picked (a curved face turns).
+    const normal = this.normalNear(face.id, hit.point);
+    if (normal.lengthSq() < 0.5) normal.set(...face.normal).normalize();
+    if (edit.radial) {
+      // A side swept from a circle: `scale` is for a boss; a hole's wall
+      // looks at the axis, and pulling it out shrinks the hole.
+      const axis = new Vector3(...edit.radial.axis).normalize();
+      const out = hit.point.clone().sub(new Vector3(...edit.radial.center));
+      out.addScaledVector(axis, -out.dot(axis));
+      if (out.dot(normal) < 0) edit = { ...edit, scale: -edit.scale };
+    }
+    const start = edit.value_mm;
     const d: Drag = {
       pointerId: e.pointerId,
       face,
+      edit,
       anchor: hit.point,
-      normal: new Vector3(...face.normal).normalize(),
+      normal,
       value: start,
       startX: e.clientX,
       startY: e.clientY,
@@ -1073,7 +1135,7 @@ export class Viewport {
 
   private updateDrag(e: PointerEvent): void {
     const d = this.drag!;
-    d.value = pushPullValue(d.face.edit!, this.travelAt(e, d), e.altKey ? 0 : GRID_MM);
+    d.value = pushPullValue(d.edit, this.travelAt(e, d), e.altKey ? 0 : GRID_MM);
     d.loop?.request(d.value);
     this.hudAt = { x: e.clientX, y: e.clientY };
     this.showDrag(d);
@@ -1084,7 +1146,7 @@ export class Viewport {
    * that evaluated if the kernel rejects it (design doc principle 6).
    */
   private showDrag(d: Drag): void {
-    const edit = d.face.edit!;
+    const edit = d.edit;
     const bad = d.loop?.status(d.value) === false;
     const value = bad ? d.loop!.lastGood : d.value;
     const travel = travelFor(edit, value);
@@ -1092,14 +1154,21 @@ export class Viewport {
     this.showGhost(d, value, travel);
     const delta = value - edit.value_mm;
     // A param's default changes everywhere it is used: say so (design doc §4.1).
-    const what = edit.param ? `${edit.param} =` : d.face.name;
-    const uses = edit.param && (edit.uses ?? 1) > 1 ? `  · used ${edit.uses}×` : "";
     const why = bad ? `  · max ≈ ${formatLiteral(value, 1)} mm: ${d.loop!.lastMessage}` : "";
-    this.showHud(
-      this.hudAt.x,
-      this.hudAt.y,
-      `${what}  ${formatLiteral(value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}${why}`,
-    );
+    if (!d.face.edit && d.face.push) {
+      // a new `push` (spec §13): its `by:` is the travel
+      this.showHud(this.hudAt.x, this.hudAt.y, `push ${d.face.push.reference}  by ${formatLiteral(value, 1)} mm${why}`);
+    } else if (edit.remove && value === 0) {
+      this.showHud(this.hudAt.x, this.hudAt.y, `push: remove`);
+    } else {
+      const what = edit.param ? `${edit.param} =` : edit.remove ? `${d.face.name} push by` : d.face.name;
+      const uses = edit.param && (edit.uses ?? 1) > 1 ? `  · used ${edit.uses}×` : "";
+      this.showHud(
+        this.hudAt.x,
+        this.hudAt.y,
+        `${what}  ${formatLiteral(value, 1)} mm  (${delta >= 0 ? "+" : ""}${formatLiteral(delta, 1)})${uses}${why}`,
+      );
+    }
     this.requestRender();
   }
 
@@ -1115,7 +1184,7 @@ export class Viewport {
     let shown: number | null = moved && d.candidates.has(value) ? value : null;
     let prism = false;
     if (moved && shown === null) {
-      const sameSide = d.newest !== null && travelFor(d.face.edit!, d.newest) > 0 === out;
+      const sameSide = d.newest !== null && travelFor(d.edit, d.newest) > 0 === out;
       if (out && this.facePlanar(d.face)) prism = true;
       else if (sameSide) shown = d.newest;
       else prism = this.facePlanar(d.face);
@@ -1196,7 +1265,7 @@ export class Viewport {
     // for the released value's render, and fall back to the last good one.
     const value = d.loop ? await d.loop.settle() : d.value;
     if (this.drag) return; // a new drag started meanwhile and owns the preview
-    const changed = Math.abs(value - d.face.edit!.value_mm) > 1e-9;
+    const changed = Math.abs(value - d.edit.value_mm) > 1e-9;
     // Keep the preview until the re-rendered mesh replaces it, so the face
     // does not snap back for a frame.
     if (!changed || !this.cb.commitFaceEdit(d.face, value)) this.resetDragPreview();

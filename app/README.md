@@ -71,7 +71,12 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   `by: h` or `by: 2 * h`), and the feature must run once (not in a loop or a
   macro called several times). A non-symmetric extrude's `.start` sits on
   its sketch plane, so dragging it makes the extrude thicker at the `.end`.
-  Other faces would need `push`, which is not implemented.
+  A side swept from a sketch `rect` edits its `size:` (and `at:`), a
+  circle's side its `d:` / `r:`. Any other planar face appends
+  `push <ref> by: <d>` to its body; dragging it again edits that push (0
+  removes it). A selected body (double-click an edge or a curved face) shows
+  a gizmo: arrows and a bed square append or edit a trailing `move by:`,
+  rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°).
 - On an evaluation error the last good model stays, dimmed, and the error is
   underlined in the editor with its message at the end of the line.
 - Viewport input (Pointer Events throughout):

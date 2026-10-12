@@ -255,6 +255,8 @@ pub(crate) struct Evaluator<'a> {
     /// Sketch entity id → the first name it was bound to, for printing
     /// generator references (`plate.side(r.left)`).
     pub entity_names: HashMap<u32, String>,
+    /// Sketch entity id → its statement's dimensions (§13 side drags).
+    pub entity_dims: HashMap<u32, crate::provenance::EntityDims>,
     /// Top-level `param`s whose default is a plain number literal (and not
     /// overridden): name → (name token range, the default as a [`Lit`]).
     /// A label written as just that name is draggable (§13).
@@ -505,6 +507,7 @@ impl<'a> Evaluator<'a> {
             depth: 0,
             solve: None,
             entity_names: HashMap::new(),
+            entity_dims: HashMap::new(),
             params: HashMap::new(),
             sketches: Vec::new(),
             poisoned: Default::default(),

@@ -7,6 +7,47 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Drag any other face → `push`** (spec §13): a planar face that no
+  literal drives (a chamfer face, a polygon's side, a face several
+  features made) is draggable; the release appends `push <ref> by: <d>`
+  at the end of its body, with the most stable reference and a lazy
+  binding if needed (`chamfer1 = …`). Once pushed, dragging the face edits
+  that `push` (the latest one): `by:` may cross zero, and dragging it to 0
+  removes the line. Previewed like other push/pulls (prism ghost, then the
+  evaluated candidate); a value that doesn't evaluate is never committed.
+  Curved faces say why they can't be pushed. Faces driven by an
+  expression stay read-only. Payload: `meta.faces[].push`, and `FaceEdit`
+  gains `signed`, `remove` and `radial`; `FaceSource::pushable` in
+  `makeshift_eval::provenance`.
+- **Dragging a side face driven by a sketch dimension** (spec §13): the
+  side of an `extrude` or `cut` swept from a `rect` edits its `size:`
+  component and `at:` so the opposite side stays put (inserting `at:` when
+  missing; anchors, `angle:` and drafted sides are handled), a circle's
+  side edits `d:` / `r:` (a hole's wall shrinks the hole when pulled), and
+  a `line` with two literal points moves both. A sketch with constraints,
+  or an entity statement that makes several entities, falls back to
+  `push`. `Outcome::entity_dims` records what each entity statement wrote.
+- **Same feature and Shared** (design doc §3.3): the edge bar gains
+  **Same feature** (`feat.edges`); a face selection shows a small bar with
+  **Same feature** (one face → `boss.sides`, or `b.faces` for a cap or a
+  primitive's face) or **Shared** (two faces, or the faces of two
+  features → the edges between them, `edge(b.top, boss.sides)`, which then
+  get the fillet/chamfer handle). New `select_faces` command;
+  `refwriter::Expansion::Feature`, `Writer::expand_face`,
+  `Writer::shared_edges`, and `F.sides` / `F.faces` face candidates.
+- **Body gizmo** (design doc §4.3, spec §13): a selected body (double-click
+  a curved face or an edge) shows x/y/z arrows, a bed-plane square and
+  three rotation rings. Moving appends `move by: (dx, dy, dz)` at the end
+  of the body, or edits the trailing `move` (removed when it returns to
+  zero); 0.5 mm steps (Alt: 0.01 mm), and the z arrow snaps the body onto
+  the bed. A ring appends `rotate axis: z angle: 30deg`, or edits the
+  trailing rotate about the same axis; 15° steps (Alt: 0.1°), and a
+  double-click on a ring turns exactly 90°. The body's ghost follows the
+  pointer; the candidate is evaluated and the release commits the last
+  value that evaluated, as one undoable edit. `rotate` turns about the
+  world axis through the origin (§7.1), so each ring sits on that axis.
+  `MAKESHIFT_BENCH=selftest-push` runs push, re-push, move and rotate end
+  to end.
 - **Rename in the editor** (spec §13): F2 on a name opens a field at the
   caret; Enter renames the binding and every use of it as one undoable
   edit. Resolution follows the scoping rules (`makeshift_syntax::names`):
@@ -504,7 +545,11 @@ yet, so changes are grouped by date until 0.1.0.
   - Push/pull follows only literals written in the feature itself. A
     `param`'s default isn't followed (`by: wall`), so most corpus faces
     aren't draggable yet: in 04_enclosure only the lid's lip cap is.
-  - Dragging a sketch-dimension side face, and `push` for every other face.
+  - A side swept from a `line` is dragged only when both of its points
+    are plain literals; chained lines (`from: a.end`), hints and
+    constraints get a `push` instead. Rotated rects without `at:` too.
+  - The body gizmo has no snapping to other bodies' faces yet (only to
+    the bed), and no stronger detent at 90°.
   - Coplanar faces left by 3D booleans aren't merged.
   - Inside a body, evaluation still stops at the body's first error.
   - The `shell` help line is only reached when OCCT reports a shelled face

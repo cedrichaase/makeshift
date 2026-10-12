@@ -62,6 +62,9 @@ pub struct Outcome {
     pub elapsed: Duration,
     /// Sketch entity id → name, for printing `.side(r.left)` references.
     pub entity_names: HashMap<u32, String>,
+    /// Sketch entity id → what its statement wrote, for dragging the
+    /// sides it sweeps (§13, [`provenance`]).
+    pub entity_dims: HashMap<u32, provenance::EntityDims>,
     /// Every reference expression of the source (generator names,
     /// selectors, `edge(...)`), with what it resolves to in its body's
     /// final shape. Sorted by range; a reference evaluated several times
@@ -346,10 +349,27 @@ fn run(
             warnings,
             elapsed: start.elapsed(),
             entity_names: std::mem::take(&mut ev.entity_names),
+            entity_dims: entity_dims(&mut ev),
             ref_counts: std::mem::take(&mut ev.ref_counts),
         },
         std::mem::take(&mut ev.probe_results),
     ))
+}
+
+/// The evaluator's entity dimensions, with the entities of constrained
+/// sketches marked (the solver places them, not their literals).
+fn entity_dims(ev: &mut eval::Evaluator<'_>) -> HashMap<u32, provenance::EntityDims> {
+    let mut dims = std::mem::take(&mut ev.entity_dims);
+    for r in ev.sketches.iter().filter(|r| r.constrained) {
+        for i in &r.sketch.items {
+            if let sketch::Item::Entity(e) = i
+                && let Some(d) = dims.get_mut(&e.id)
+            {
+                d.constrained = true;
+            }
+        }
+    }
+    dims
 }
 
 /// One [`SketchUse`] per sketch block, from its first evaluation.

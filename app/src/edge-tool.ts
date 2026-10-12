@@ -11,7 +11,7 @@
 // - The context bar toggles Fillet | Chamfer, offers Loop / Parallel, takes a
 //   typed value, and deletes.
 
-import { selectReference, type Expansion, type RefResult } from "./bridge";
+import { selectFaces, selectReference, type Expansion, type RefResult } from "./bridge";
 import type { ChangeTracker, TextChange } from "./editor";
 import {
   LABEL,
@@ -67,7 +67,9 @@ type Context =
       /** Null while `select_reference` runs. */
       ref: RefResult | null;
     }
-  | { kind: "op"; body: string };
+  | { kind: "op"; body: string }
+  /** Faces: only the Same feature / Shared chips (design doc §3.3). */
+  | { kind: "faces"; body: string; faces: number[]; ref?: string };
 
 export class EdgeTool {
   private readonly d: EdgeToolDeps;
@@ -103,7 +105,7 @@ export class EdgeTool {
 
   /** The bar is showing (an edge selection, or the faces of a fillet/chamfer). */
   get active(): boolean {
-    return this.ctx !== null;
+    return this.ctx !== null && this.ctx.kind !== "faces";
   }
 
   // -------------------------------------------------------------------------
@@ -126,6 +128,8 @@ export class EdgeTool {
       if (!reused) void this.resolve(r, body, edges);
     } else if (r && meta && body && kind === "faces" && this.opOfFaces(items, r)) {
       this.ctx = { kind: "op", body };
+    } else if (r && meta && body && kind === "faces") {
+      this.ctx = { kind: "faces", body, faces: items.map((i) => (i as { id: number }).id) };
     }
     if (at) this.anchorBar(at);
     this.render();
@@ -170,11 +174,42 @@ export class EdgeTool {
     }
   }
 
+  /**
+   * Same feature / Shared for selected faces (design doc §3.3): the faces of
+   * the feature, shown with their reference, or the edges between two face
+   * sets, which then get the fillet/chamfer bar with that reference.
+   */
+  private async widenFaces(r: Rendered, body: string, faces: number[], how: "feature" | "shared"): Promise<void> {
+    const mine = ++this.seq;
+    let res: RefResult;
+    try {
+      res = await selectFaces(r.source, body, faces, how);
+    } catch (e) {
+      res = { ok: false, reference: "", edges: [], stability: "pick", binding: null, message: String(e) };
+    }
+    if (mine !== this.seq) return;
+    if (!res.ok) {
+      this.d.status(`${how === "feature" ? "Same feature" : "Shared"}: ${res.message ?? "no reference"}`, true);
+      return;
+    }
+    if (how === "shared") {
+      this.expanded = res;
+      this.d.viewport.setSelection(res.edges.map((id) => ({ kind: "edge", id })));
+      return;
+    }
+    const ids = res.faces ?? [];
+    this.d.viewport.setSelection(ids.map((id) => ({ kind: "face", id })));
+    if (this.ctx?.kind === "faces" && sameSet(this.ctx.faces, ids)) {
+      this.ctx.ref = res.reference;
+      this.render();
+    }
+  }
+
   /** The fillet/chamfer statement the current context edits, if it exists (live document). */
   private op(): EdgeOpLine | null {
     const ctx = this.ctx;
     const r = this.d.rendered();
-    if (!ctx || !r) return null;
+    if (!ctx || !r || ctx.kind === "faces") return null;
     const doc = this.d.doc();
     if (ctx.kind === "op") {
       const items = this.d.viewport.selected;
@@ -287,6 +322,28 @@ export class EdgeTool {
       this.handle.hidden = true;
       return;
     }
+    if (ctx.kind === "faces") {
+      // Faces: widen them (design doc §3.3); Shared turns them into edges.
+      const r = this.d.rendered();
+      if (ctx.faces.length === 1) {
+        const b = button("Same feature", () => r && void this.widenFaces(r, ctx.body, ctx.faces, "feature"));
+        b.title = "all faces of this feature (e.g. boss.sides)";
+        this.bar.append(b);
+      } else {
+        const b = button("Shared", () => r && void this.widenFaces(r, ctx.body, ctx.faces, "shared"));
+        b.title = "the edges between these faces (edge(a, b)), to fillet or chamfer";
+        this.bar.append(b);
+      }
+      if (ctx.ref) {
+        const ref = el("span", "ref");
+        ref.textContent = ctx.ref;
+        ref.title = "the reference these faces have in code (spec §8)";
+        this.bar.append(ref);
+      }
+      this.bar.hidden = false;
+      this.handle.hidden = true;
+      return;
+    }
     const op = this.op();
     const kind = op?.kind ?? this.kind;
 
@@ -338,13 +395,19 @@ export class EdgeTool {
         size.title = closed && row.curve === "circle" ? "diameter of the edge" : "length of the edge";
         this.bar.append(size);
       }
+      const titles = {
+        loop: "all edges of the face",
+        parallel: "all straight edges of this feature parallel to this one",
+        feature: "all edges of this feature (F.edges)",
+      };
       for (const [name, how] of [
         ["Loop", "loop"],
         ["Parallel", "parallel"],
+        ["Same feature", "feature"],
       ] as const) {
         const r = this.d.rendered();
         const b = button(name, () => r && void this.resolve(r, ctx.body, ctx.edges, how));
-        b.title = how === "loop" ? "all edges of the face" : "all straight edges of this feature parallel to this one";
+        b.title = titles[how];
         this.bar.append(b);
       }
     }

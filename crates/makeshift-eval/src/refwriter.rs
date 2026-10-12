@@ -87,6 +87,8 @@ pub enum Expansion {
     Loop { face: Option<FaceIdx> },
     /// The straight edges of the edge's feature parallel to it.
     Parallel,
+    /// Every edge of the edge's feature: `F.edges` (Same feature, §3.3).
+    Feature,
 }
 
 /// One candidate reference with what it resolves to natively.
@@ -383,6 +385,12 @@ impl<'o> Writer<'o> {
                 }
                 Ok(out)
             }
+            Expansion::Feature => {
+                let step = self
+                    .edge_feature(edge)
+                    .ok_or("no feature generated the edge's faces")?;
+                Ok(self.loop_of(&self.feature_faces(step)))
+            }
         }
     }
 
@@ -480,7 +488,9 @@ impl<'o> Writer<'o> {
         let picks = self.picks(&set);
         let mut out: Vec<Candidate> = match prefer {
             Some(Expansion::Loop { .. }) => [loops, between, parallels, unions, picks].concat(),
-            Some(Expansion::Parallel) => [parallels, between, loops, unions, picks].concat(),
+            Some(Expansion::Parallel | Expansion::Feature) => {
+                [parallels, between, loops, unions, picks].concat()
+            }
             None => [between, loops, parallels, unions, picks].concat(),
         };
         let mut seen = BTreeSet::new();
@@ -1041,6 +1051,29 @@ impl Writer<'_> {
                 });
             }
         }
+        // feature-level names: `F.sides`, `F.faces` (Same feature, §3.3)
+        let steps: BTreeSet<usize> = self.face_gens[f0 as usize].iter().map(|g| g.step).collect();
+        for step in steps {
+            let Some(name) = self.feat_text(step) else {
+                continue;
+            };
+            if self.sides_faces(step) == set {
+                out.push(Candidate {
+                    text: format!("{name}.sides"),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(step),
+                    edges: Vec::new(),
+                });
+            }
+            if self.feature_faces(step) == set {
+                out.push(Candidate {
+                    text: format!("{name}.faces"),
+                    stability: Stability::Generator,
+                    lazy: self.lazy_of(step),
+                    edges: Vec::new(),
+                });
+            }
+        }
         let n = self.faces[f0 as usize].normal;
         let axis = [
             ([1.0, 0.0, 0.0], "x"),
@@ -1081,6 +1114,91 @@ impl Writer<'_> {
         let mut seen = BTreeSet::new();
         out.retain(|c| seen.insert(c.text.clone()));
         out
+    }
+
+    /// The faces `F.sides` resolves to (sorted), empty if F has no sides.
+    fn sides_faces(&self, step: usize) -> Vec<FaceIdx> {
+        let mut v: Vec<FaceIdx> = self.outcome.bodies[self.body].meta[step]
+            .sides
+            .iter()
+            .flat_map(|k| self.faces_of_key(step, k).iter().copied())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The feature a face belongs to: that of its best generator name, else
+    /// the latest step that names it.
+    fn face_feature(&self, f: FaceIdx) -> Option<usize> {
+        if let Some(g) = self.face_gen(f) {
+            return Some(g.step);
+        }
+        self.gen_faces
+            .iter()
+            .filter(|(_, fs)| fs.contains(&f))
+            .map(|((s, _), _)| *s)
+            .max()
+    }
+
+    /// Same feature for a face (design doc §3.3): the sides of its feature
+    /// if it is one of them (`boss.sides`), else every face of the feature
+    /// (`b.faces`). Sorted.
+    pub fn expand_face(&self, f: FaceIdx) -> Result<Vec<FaceIdx>, String> {
+        if f as usize >= self.faces.len() {
+            return Err(format!("there is no face #{f}"));
+        }
+        let step = self
+            .face_feature(f)
+            .ok_or("no feature named this face")?;
+        if self.feat_text(step).is_none() {
+            return Err("its feature can't be named here (a loop, a macro or a nested block)".into());
+        }
+        let sides = self.sides_faces(step);
+        Ok(if sides.contains(&f) {
+            sides
+        } else {
+            self.feature_faces(step)
+        })
+    }
+
+    /// Shared (design doc §3.3): the edges between two face sets. Two faces
+    /// are the two sets; more are split by feature, which must give two
+    /// groups. Sorted.
+    pub fn shared_edges(&self, faces: &[FaceIdx]) -> Result<Vec<EdgeIdx>, String> {
+        let mut set = faces.to_vec();
+        set.sort_unstable();
+        set.dedup();
+        if set.iter().any(|&f| f as usize >= self.faces.len()) {
+            return Err("a face is not in this body".into());
+        }
+        let (a, b): (Vec<FaceIdx>, Vec<FaceIdx>) = match set[..] {
+            [x, y] => (vec![x], vec![y]),
+            _ => {
+                let mut groups: BTreeMap<Option<usize>, Vec<FaceIdx>> = BTreeMap::new();
+                for &f in &set {
+                    groups.entry(self.face_feature(f)).or_default().push(f);
+                }
+                let mut it = groups.into_values();
+                match (it.next(), it.next(), it.next()) {
+                    (Some(a), Some(b), None) => (a, b),
+                    _ => {
+                        return Err(
+                            "Shared needs two faces, or the faces of two features".into(),
+                        );
+                    }
+                }
+            }
+        };
+        let edges: Vec<EdgeIdx> = self
+            .shared(&a, &b)
+            .into_iter()
+            .filter(|&e| !self.degenerate(e))
+            .collect();
+        if edges.is_empty() {
+            return Err("these faces share no edge".into());
+        }
+        Ok(edges)
     }
 }
 

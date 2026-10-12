@@ -24,13 +24,16 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
+# Text-only editor services (rename, delete, range formatting, params):
+# no kernel, so they build for iOS too.
+makeshift-syntax = { path = "../../crates/makeshift-syntax" }
+makeshift-fmt = { path = "../../crates/makeshift-fmt" }
 
 # The evaluator needs OCCT, which is only built for the desktop so far
 # (iOS needs OCCT 8, ADR 0001). On iOS `render` reports that instead.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 makeshift-eval = { path = "../../crates/makeshift-eval" }
 makeshift-kernel = { path = "../../crates/makeshift-kernel" }
-makeshift-syntax = { path = "../../crates/makeshift-syntax" }
 
 [profile.release]
 codegen-units = 1

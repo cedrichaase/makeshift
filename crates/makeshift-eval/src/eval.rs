@@ -2798,3 +2798,21 @@ impl Args {
         s
     }
 }
+
+#[cfg(test)]
+mod builtin_name_tests {
+    /// The editor's rename (`makeshift_syntax::names`) keeps its own list
+    /// of built-in names; it must know every one the evaluator has.
+    #[test]
+    fn syntax_knows_every_builtin() {
+        use makeshift_syntax::names::is_builtin_name;
+        let mut names: Vec<&str> = super::SYMBOLS.to_vec();
+        names.extend(super::FUNCTIONS);
+        names.extend(crate::solver::PREDICATES.iter().map(|(n, _)| *n));
+        names.extend(crate::fastener::FASTENERS.iter().map(|f| f.name));
+        names.extend(["x", "y", "z", "xy", "xz", "yz", "center", "top_left", "bottom_front_right"]);
+        for n in names {
+            assert!(is_builtin_name(n), "makeshift_syntax::names does not know `{n}`");
+        }
+    }
+}

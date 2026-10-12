@@ -151,12 +151,12 @@ export class EdgeTool {
     try {
       res = await selectReference(r.source, body, edges, expand, null);
     } catch (e) {
-      res = { ok: false, reference: "", edges, stability: "pick", binding: null, message: String(e) };
+      res = { ok: false, reference: "", edges, stability: "pick", bindings: [], message: String(e) };
     }
     if (!res.ok && !expand && edges.length === 1) {
       // Outside Tauri or on failure: the render's own single-edge reference.
       const own = r.data.meta.edges?.[edges[0]]?.reference;
-      if (own) res = { ok: true, reference: own, edges, stability: "generator", binding: null, message: null };
+      if (own) res = { ok: true, reference: own, edges, stability: "generator", bindings: [], message: null };
     }
     if (mine !== this.seq) return;
     if (!res.ok) {
@@ -185,7 +185,7 @@ export class EdgeTool {
     try {
       res = await selectFaces(r.source, body, faces, how);
     } catch (e) {
-      res = { ok: false, reference: "", edges: [], stability: "pick", binding: null, message: String(e) };
+      res = { ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: String(e) };
     }
     if (mine !== this.seq) return;
     if (!res.ok) {
@@ -258,8 +258,8 @@ export class EdgeTool {
     const row = r.data.meta.bodies?.find((b) => b.name === ctx.body);
     if (!row) return null;
     const c = r.tracker.changes;
-    const binding = ctx.ref.binding ? { at: c.mapPos(ctx.ref.binding.at, 1), text: ctx.ref.binding.text } : null;
-    return planAppend(doc, c.mapPos(row.append_at, -1), row.indent, kind, ctx.ref.reference, valueMm, binding);
+    const bindings = ctx.ref.bindings.map((b) => ({ at: c.mapPos(b.at, 1), text: b.text }));
+    return planAppend(doc, c.mapPos(row.append_at, -1), row.indent, kind, ctx.ref.reference, valueMm, bindings);
   }
 
   /** Commit after checking that the result evaluates (no broken commits). */
@@ -285,7 +285,7 @@ export class EdgeTool {
     this.d.apply(changes);
     if (appended) {
       const lead = appended.insert.startsWith("\n") ? 1 : 0;
-      // A lazy binding inserted before the append point shifts it.
+      // Lazy bindings inserted before the append point shift it.
       const shift = changes.slice(1).reduce((n, c) => (c.from <= appended.from ? n + c.insert.length : n), 0);
       this.reselectAt = appended.from + shift + lead;
     } else if (op && !changes.some((c) => c.from === op.from && c.insert === "")) {

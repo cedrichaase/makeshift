@@ -255,6 +255,9 @@ pub(crate) struct Evaluator<'a> {
     /// Sketch entity id → the first name it was bound to, for printing
     /// generator references (`plate.side(r.left)`).
     pub entity_names: HashMap<u32, String>,
+    /// Sketch entity id → the entity command that made it (its trimmed
+    /// range), for naming an unnamed entity lazily (§13).
+    pub entity_stmts: HashMap<u32, TextRange>,
     /// Sketch entity id → its statement's dimensions (§13 side drags).
     pub entity_dims: HashMap<u32, crate::provenance::EntityDims>,
     /// Top-level `param`s whose default is a plain number literal (and not
@@ -507,6 +510,7 @@ impl<'a> Evaluator<'a> {
             depth: 0,
             solve: None,
             entity_names: HashMap::new(),
+            entity_stmts: HashMap::new(),
             entity_dims: HashMap::new(),
             params: HashMap::new(),
             sketches: Vec::new(),
@@ -1650,7 +1654,23 @@ impl<'a> Evaluator<'a> {
                     )));
                 }
                 self.check_labels(&args)?;
-                self.entity(args)
+                let range = args.range;
+                let v = self.entity(args)?;
+                let ents = match &v {
+                    Value::Entity(e) => vec![e.id],
+                    Value::List(l) => l
+                        .iter()
+                        .filter_map(|x| match x {
+                            Value::Entity(e) => Some(e.id),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for id in ents {
+                    self.entity_stmts.insert(id, range);
+                }
+                Ok(v)
             }
             Some(SignatureKind::Feature) => {
                 if self.current_body().is_none() || self.sketch_mut().is_some() {

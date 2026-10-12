@@ -110,9 +110,9 @@ pub struct RefResult {
     pub faces: Vec<u32>,
     /// `generator`, `selector` or `pick` (spec §8).
     pub stability: String,
-    /// A binding to insert first, when the reference names an unbound
-    /// feature (spec §13 lazy naming).
-    pub binding: Option<BindingInsert>,
+    /// Bindings to insert first, in source order, when the reference
+    /// names an unbound feature or sketch entity (spec §13 lazy naming).
+    pub bindings: Vec<BindingInsert>,
     pub message: Option<String>,
 }
 
@@ -151,7 +151,7 @@ pub struct FaceInfo {
     pub sketch_on: Option<FaceRef>,
     /// No literal drives the face (`edit` is `None`) but it is planar and
     /// named: a drag appends `push <reference> by: <d>` at the end of its
-    /// body (spec §13), with the binding first if one is needed.
+    /// body (spec §13), with the bindings first if any are needed.
     pub push: Option<FaceRef>,
 }
 
@@ -166,11 +166,12 @@ pub struct PlaneFrame {
 }
 
 /// A face reference to write, e.g. `b.top`, or `cut1.end` together with the
-/// binding `cut1 = ` that has to be inserted first (spec §13 lazy naming).
+/// bindings (`cut1 = `, `rect1 = `) that have to be inserted first, in
+/// source order (spec §13 lazy naming).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FaceRef {
     pub reference: String,
-    pub binding: Option<BindingInsert>,
+    pub bindings: Vec<BindingInsert>,
 }
 
 /// One evaluated sketch block (spec §6, §13).

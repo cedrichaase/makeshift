@@ -48,10 +48,10 @@ export interface PlaneFrame {
   n: [number, number, number];
 }
 
-/** A reference naming one face, plus the lazy binding it needs (spec §13). */
+/** A reference naming one face, plus the lazy bindings it needs, in source order (spec §13). */
 export interface FaceRef {
   reference: string;
-  binding: { at: number; text: string } | null;
+  bindings: { at: number; text: string }[];
 }
 
 /** A material region of a sketch profile, in the sketch's (u, v) coordinates (mm). */

@@ -84,7 +84,7 @@ export function edgeOpAt(doc: string, pos: number): EdgeOpLine | null {
   return parseEdgeOp(doc.slice(from, nl < 0 ? doc.length : nl), from);
 }
 
-/** Append a new statement as the body's last line (spec §13), plus a lazy binding if one is needed. */
+/** Append a new statement as the body's last line (spec §13), plus the lazy bindings it needs. */
 export function planAppend(
   doc: string,
   at: number,
@@ -92,12 +92,12 @@ export function planAppend(
   kind: EdgeOpKind,
   reference: string,
   valueMm: number,
-  binding: { at: number; text: string } | null = null,
+  bindings: { at: number; text: string }[] = [],
 ): TextChange[] {
   const lead = at > 0 && doc[at - 1] !== "\n" ? "\n" : "";
   const line = `${lead}${indent}${kind} ${reference} ${LABEL[kind]}: ${formatLiteral(valueMm, 1)}\n`;
   const out: TextChange[] = [{ from: at, to: at, insert: line }];
-  if (binding) out.push({ from: binding.at, to: binding.at, insert: binding.text });
+  for (const b of bindings) out.push({ from: b.at, to: b.at, insert: b.text });
   return out;
 }
 

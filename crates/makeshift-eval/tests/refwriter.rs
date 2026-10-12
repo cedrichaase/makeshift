@@ -66,7 +66,7 @@ fn box_edge_is_edge_between_its_faces() {
     let w = write_reference(&mut k, BOX, &o, 0, &e, None).unwrap();
     assert_eq!(w.reference, "edge(b.top, b.front)");
     assert_eq!(w.stability, Stability::Generator);
-    assert_eq!(w.binding, None);
+    assert_eq!(w.bindings, []);
     assert_eq!(w.edges, e);
     // the native single-edge reference agrees
     let wr = Writer::new(&k, BOX, &o, 0, false).unwrap();
@@ -166,7 +166,9 @@ fn unbound_feature_gets_a_lazy_binding() {
     assert_eq!(entry.len(), 1, "one circular edge on the top");
     let w = write_reference(&mut k, src, &o, 0, &entry, None).unwrap();
     assert_eq!(w.reference, "edge(b.top, cut1.side(c))");
-    let b = w.binding.clone().expect("a lazy binding");
+    let [b] = &w.bindings[..] else {
+        panic!("one lazy binding: {:?}", w.bindings)
+    };
     assert_eq!(b.text, "cut1 = ");
     assert_eq!(&src[usize::from(b.at)..], "cut s depth: 5\n");
     // applying the binding gives a source where the reference resolves the same
@@ -261,7 +263,7 @@ fn sketch_plane_references() {
     let mut names: Vec<String> = (0..faces.len() as u32)
         .map(|f| {
             let (r, b) = w.sketch_plane_reference(f).expect("every box face");
-            assert_eq!(b, None);
+            assert_eq!(b, []);
             r
         })
         .collect();
@@ -283,7 +285,9 @@ fn sketch_plane_references() {
         .unwrap() as u32;
     let (r, b) = w.sketch_plane_reference(floor).unwrap();
     assert_eq!(r, "cut1.end");
-    let b = b.expect("a lazy binding");
+    let [b] = &b[..] else {
+        panic!("one lazy binding: {b:?}")
+    };
     assert_eq!(b.text, "cut1 = ");
     // applied, a sketch on it at the end of the body evaluates
     let mut applied = src.to_string();
@@ -340,4 +344,100 @@ fn same_feature_and_shared_expansions() {
     let feat = w.expand(edge, Expansion::Feature).unwrap();
     let r = write_reference(&mut k, src, &o, 0, &feat, Some(Expansion::Feature)).unwrap();
     assert!(r.reference.ends_with(".edges"), "{}", r.reference);
+}
+
+/// Applies `bindings` (byte offsets into `src`) back to front.
+fn apply_bindings(src: &str, bindings: &[makeshift_eval::refwriter::BindingInsert]) -> String {
+    let mut out = src.to_string();
+    for b in bindings.iter().rev() {
+        out.insert_str(b.at.into(), &b.text);
+    }
+    out
+}
+
+/// The top edge at the lowest x of an extruded 40 × 30 rectangle, 12 high.
+fn left_top_edge(k: &OcctKernel, o: &Outcome) -> Vec<EdgeIdx> {
+    edges_where(k, o, |a, b| {
+        near(a[0], -20.0) && near(b[0], -20.0) && near(a[2], 12.0) && near(b[2], 12.0)
+    })
+}
+
+/// An unnamed sketch entity is named lazily (spec §13), so the side it
+/// sweeps gets a name instead of a pick.
+#[test]
+fn unnamed_entity_gets_a_lazy_binding() {
+    let src = "sketch profile on: xy\n  rect at: (0, 0) size: (40, 30)\n\nbody slab\n  l = extrude profile by: 12mm\n";
+    let (mut k, o) = eval(src);
+    let e = left_top_edge(&k, &o);
+    assert_eq!(e.len(), 1);
+    let w = write_reference(&mut k, src, &o, 0, &e, None).unwrap();
+    assert_eq!(w.reference, "edge(l.end, l.side(rect1.left))");
+    assert_eq!(w.stability, Stability::Generator);
+    let [b] = &w.bindings[..] else {
+        panic!("one lazy binding: {:?}", w.bindings)
+    };
+    assert_eq!(b.text, "rect1 = ");
+    assert!(src[usize::from(b.at)..].starts_with("rect at:"));
+    let applied = apply_bindings(src, &w.bindings);
+    assert_eq!(probe(&applied, "slab", &w.reference), e);
+    // the face itself, for push and `sketch on:`
+    let faces = k.faces(o.bodies[0].shape.unwrap()).unwrap();
+    let f = (0..faces.len())
+        .find(|&f| near(faces[f].centroid[0], -20.0))
+        .unwrap() as u32;
+    let wr = Writer::new(&k, src, &o, 0, false).unwrap();
+    let (r, b) = wr.sketch_plane_reference(f).unwrap();
+    assert_eq!(r, "l.side(rect1.left)");
+    assert_eq!(b, w.bindings);
+    drop(wr);
+    let wf = write_face_reference(&mut k, src, &o, 0, &[f]).unwrap();
+    assert_eq!(wf.reference, "l.side(rect1.left)");
+    assert_eq!(wf.bindings, w.bindings);
+}
+
+/// A lone unnamed circle's side is all of `F.sides`: no binding needed.
+#[test]
+fn lone_unnamed_circle_keeps_sides() {
+    let src = "sketch s on: xy\n  circle at: (0, 0) d: 10\n\nbody rod\n  l = extrude s by: 12mm\n";
+    let (mut k, o) = eval(src);
+    let shape = o.bodies[0].shape.unwrap();
+    let infos = k.edges(shape).unwrap();
+    let top: Vec<EdgeIdx> = (0..infos.len() as EdgeIdx)
+        .filter(|&e| {
+            infos[e as usize].curve == CurveKind::Circle && near(infos[e as usize].mid[2], 12.0)
+        })
+        .collect();
+    assert_eq!(top.len(), 1);
+    let w = write_reference(&mut k, src, &o, 0, &top, None).unwrap();
+    assert_eq!(w.reference, "edge(l.end, l.sides)");
+    assert_eq!(w.bindings, []);
+}
+
+/// An unbound feature and an unnamed entity: two bindings, in source order.
+#[test]
+fn unbound_feature_and_unnamed_entity() {
+    let src =
+        "body slab\n  sketch s on: xy\n    rect at: (0, 0) size: (40, 30)\n  extrude s by: 12mm\n";
+    let (mut k, o) = eval(src);
+    let e = left_top_edge(&k, &o);
+    assert_eq!(e.len(), 1);
+    let w = write_reference(&mut k, src, &o, 0, &e, None).unwrap();
+    assert_eq!(w.reference, "edge(extrude1.end, extrude1.side(rect1.left))");
+    let texts: Vec<&str> = w.bindings.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(texts, ["rect1 = ", "extrude1 = "]);
+    let applied = apply_bindings(src, &w.bindings);
+    assert_eq!(probe(&applied, "slab", &w.reference), e);
+}
+
+/// A broadcast `at:` makes several entities with one statement: binding
+/// it can't name one of them.
+#[test]
+fn broadcast_entities_are_not_named() {
+    let src = "sketch s on: xy\n  rect at: [(0, 0), (60, 0)] size: (40, 30)\n\nbody slab\n  l = extrude s by: 12mm\n";
+    let (mut k, o) = eval(src);
+    let e = left_top_edge(&k, &o);
+    assert_eq!(e.len(), 1);
+    let w = write_reference(&mut k, src, &o, 0, &e, None).unwrap();
+    assert!(!w.reference.contains("rect1"), "{}", w.reference);
+    assert_eq!(w.bindings, []);
 }

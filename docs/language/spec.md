@@ -919,7 +919,11 @@ Editor rules:
   the formatter on the touched statements only.
 - **Lazy naming:** when a gesture needs to refer to an unnamed feature, the
   GUI first adds a binding (`cut1 = cut …`), choosing a name from the
-  feature kind.
+  feature kind. *(2026-10-12)* The same goes for an unnamed sketch entity
+  whose swept side a reference needs (`rect1 = rect …`, then
+  `edge(l.end, l.side(rect1.left))`), if a bare entity statement directly
+  in a sketch block (at top level or directly in the body) made exactly
+  that one entity. One reference may need several such bindings.
 - **Errors do not blank the viewport.** It shows the last good model,
   dimmed, with the error located in both the text and the 3D view.
 

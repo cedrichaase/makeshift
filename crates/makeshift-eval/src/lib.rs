@@ -62,6 +62,9 @@ pub struct Outcome {
     pub elapsed: Duration,
     /// Sketch entity id → name, for printing `.side(r.left)` references.
     pub entity_names: HashMap<u32, String>,
+    /// Sketch entity id → the entity command that made it (trimmed range),
+    /// for naming an unnamed entity lazily (§13, [`refwriter`]).
+    pub entity_stmts: HashMap<u32, TextRange>,
     /// Sketch entity id → what its statement wrote, for dragging the
     /// sides it sweeps (§13, [`provenance`]).
     pub entity_dims: HashMap<u32, provenance::EntityDims>,
@@ -350,6 +353,7 @@ fn run(
             warnings,
             elapsed: start.elapsed(),
             entity_names: std::mem::take(&mut ev.entity_names),
+            entity_stmts: std::mem::take(&mut ev.entity_stmts),
             entity_dims: entity_dims(&mut ev),
             ref_counts: std::mem::take(&mut ev.ref_counts),
         },

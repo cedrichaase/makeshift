@@ -7,6 +7,18 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Lazy names for sketch entities** (spec §13, design doc §3.4): selecting
+  an edge or face swept from an unnamed entity (`rect at: …` with no
+  binding) used to fall back to a `body.edge_near((x, y, z))` pick. The
+  reference writer now names the entity the way it names unbound features:
+  it writes `edge(l.end, l.side(rect1.left))` and inserts `rect1 = ` before
+  the entity's statement. A lone unnamed side is still `l.sides`, which
+  needs no binding. Entities made by a broadcast `at:`, a loop or a macro
+  can't be named this way. A reference can now need several bindings (an
+  unbound feature and an entity), so `Written`, `WrittenFaces`, the app's
+  `RefResult` and `FaceRef`, and `fmt --suggest-refs` replacements carry
+  a `bindings` list instead of one optional `binding`. The evaluator records
+  which statement made each entity (`Outcome::entity_stmts`).
 - **`push <faces> by: d`** (spec §7.1, §15.3): each planar face is swept
   along its own outward normal; a positive `by:` joins the prism, a
   negative one cuts it. The body's coplanar faces are merged afterwards,

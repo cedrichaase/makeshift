@@ -73,12 +73,9 @@ fn diagnostic(src: &str, s: &RefSuggestion) -> Diagnostic {
                 r.reference,
                 r.stability.as_str()
             );
-            if let Some(b) = &r.binding {
+            for b in &r.bindings {
                 let line = src[..usize::from(b.at)].matches('\n').count() + 1;
-                help.push_str(&format!(
-                    " and bind the feature on line {line}: `{}…`",
-                    b.text
-                ));
+                help.push_str(&format!(" and bind line {line}: `{}…`", b.text));
             }
             d.with_label("a stable reference names the same geometry")
                 .with_help(help)

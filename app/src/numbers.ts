@@ -15,6 +15,8 @@ export function pushPullValue(edit: FaceEdit, travelMm: number, gridMm: number):
   const raw = edit.value_mm + travelMm * edit.scale;
   const step = gridMm > 0 ? gridMm : 0.01;
   const snapped = round2(Math.round(raw / step) * step);
+  // A coordinate or a push's `by:` may cross zero (zero removes a push).
+  if (edit.signed) return snapped === 0 ? 0 : snapped;
   return edit.value_mm < 0 ? Math.min(-MIN_MM, snapped) : Math.max(MIN_MM, snapped);
 }
 

@@ -2,8 +2,10 @@
 
 Status: **agreed** (2026-10-11); all decisions in §13 are settled, and the
 normative parts are in the spec (§11). Implementation is tracked in
-`CHANGELOG.md`; §12 is the build order. The spec wins where the two
-disagree.
+`CHANGELOG.md`; §12 is the build order and its status. The spec wins
+where the two disagree. Two choices made while implementing on 2026-10-12
+are **pending user confirmation**: the minimal face context bar (§3.1) and
+the rotation rings on the world axes (§4.3).
 
 Builds on: spec §1 (text is the source of truth), §8 (references), §13
 (gesture → text edit), and `docs/research/ui-spike.md` (input plumbing,
@@ -123,8 +125,10 @@ own plane (`30 mm × 20 mm`, or `⌀` for a disc), **Sketch** and **Body**.
 **Changed 2026-10-11 (user):** a selected face has no context bar for now.
 Its size already shows beside its edges, double-click sketches on it, and
 selecting the body from it didn't help much yet.
-*(2026-10-12)* A face selection shows only the expansion chips of §3.3
-(Same feature, Shared), since those have no other way in.
+*(2026-10-12, pending user confirmation)* A minimal face context bar is
+back: a face selection shows only the expansion chips of §3.3 (Same
+feature, Shared), since those have no other way in. No size, **Sketch** or
+**Body** in it.
 The selection glows: an outline pass around the selection overlays, drawn
 only while something is selected.
 
@@ -282,9 +286,15 @@ fillets on edge sets the expansions can't express.
 Selecting a body (double-click a curved face or an edge) shows a **gizmo**: three axis
 arrows plus a free drag on the bed plane for moving, and three **rotation
 rings** about x, y, z through the body's centre.
-*(2026-10-12)* `rotate` turns about the world axis through the origin
-(spec §7.1), so the rings sit on those axes (centred on the axis, around
-the body) rather than at the body's centre; the ghost shows the result.
+*(2026-10-12, pending user confirmation)* `rotate` turns about the world
+axis through the origin (spec §7.1), so the rings sit on those axes
+(centred on the axis, around the body) rather than at the body's centre;
+the ghost shows the result.
+*Implemented 2026-10-12:* arrows, bed square and rings; 0.5 mm steps (Alt
+0.01 mm) and 15° detents (Alt 0.1°); the z arrow snaps onto the bed;
+double-click on a ring turns 90°; moving back to zero removes the `move`.
+Not yet: snapping to other bodies' faces, the stronger 90° detent, the
+overflow menu.
 
 - Moving appends `move by: (dx, dy, dz)` at the end of the body. Repeated
   moves edit that same trailing line, as spec §13 already does for `push`.
@@ -355,8 +365,8 @@ subtracted, an alignment helper. The viewport shows what gets printed.
 
 Two ways in:
 
-- **Double-click (double-tap) a flat face**, or select it and press
-  **Sketch** in its context bar. This enters sketch mode on that face: the
+- **Double-click (double-tap) a flat face** (the face bar's **Sketch**
+  button is gone since 2026-10-11). This enters sketch mode on that face: the
   camera turns to face it head-on and switches to an **orthographic** view,
   animated (about 0.4 s; the perspective narrows into the orthographic
   view as a dolly zoom, so the scale at the face doesn't jump). The
@@ -461,7 +471,7 @@ that is an input:
 | Corner of two chained lines | arc handle between them, label `120°` | the shared point | the far end of the second line, keeping its length |
 | A rectangle | rotation knob above its top edge | its centre | `angle:` |
 | A slot | rotation knob at one end | its midpoint | `from:` and `to:` |
-| A body | rotation rings (§4.3) | the body's centre | `rotate axis: … angle: …` |
+| A body | rotation rings (§4.3) | the world axis through the origin (2026-10-12, §4.3) | `rotate axis: … angle: …` |
 
 Detents every 15°, and stronger ones at 0°/90°/180° relative to the
 sketch axes and to the adjacent line (so square corners are easy to hit).
@@ -575,7 +585,8 @@ Which profile is written:
 - the whole sketch when every region is selected (`extrude usb by: 2`);
 - one entity's region when the region comes from one entity (`extrude
   r1 by: 2`, naming `r1` lazily);
-- otherwise `s.region_near(p)` (spec §6.4; not implemented yet, so until
+- otherwise `s.region_near(p)` (spec §6.4; in the language since
+  2026-10-12, but the viewport doesn't pick single regions yet, so until
   then the GUI offers only the first two).
 
 After the drag, the sketch closes and the new feature's cap is selected,
@@ -719,7 +730,7 @@ user changes a wall thickness without the keyboard, and it is the
 | Select | click | click | tap | tap |
 | Add to selection | Shift/Cmd-click | Shift-click | tap (additive) | tap (additive) |
 | Sketch on a face | double-click | double-click | double-tap | double-tap |
-| Body select | **Body** chip | same | same | same |
+| Body select | double-click a curved face or an edge | same | double-tap | double-tap |
 | Drag handle | drag | drag | drag (handles only) | drag |
 | Drag face directly | drag on selected face | same | **no** (orbits) | drag on selected face |
 | Draw | with a shape tool | same | with a shape tool, when no Pencil has been seen | with a shape tool |
@@ -809,17 +820,30 @@ Not designed here, but the concept keeps these cheap:
 
 Each step is usable on its own and keeps the corpus green.
 
-**Status (2026-10-11):**
-- **Done:** steps 1–4.
-- **Step 5:** finger rule, typed values in the context bar, and param-name
+**Status (2026-10-12):**
+- **Done:** steps 1–4, 7 and 8, and code to viewport (§3.5).
+- **Step 5:** finger rule, typed values in labels, and param-name
   dragging are done. Typing during a drag is open.
-- **Step 6:** rectangle and circle, region display, and extrude/cut/through
-  drag are done, and moving a whole sketch with centre snaps (face,
-  holes, other sketches' rectangles and circles; dotted guides). Snapping
-  to points and edges, line chains, arcs, slots, region picking within a
-  sketch, and Join | Cut | New body are open.
-- **Not started:** steps 7–10.
-- **Code to viewport (§3.5):** done.
+- **Step 6:** rectangle, circle and the line tool (chained lines, closing,
+  snapping to the grid and the sketch's points), region display,
+  extrude/cut/through drags, moving a whole sketch with centre snaps,
+  point drags with hints, and datum planes (xy / xz / yz) are done. Arcs,
+  slots, snapping to edges and midpoints, region picking within a sketch,
+  the corner `round:` handle, and Join | Cut | New body are open.
+- **Step 7:** rotation knobs for lines, slots and rectangles, locks (length,
+  horizontal / vertical / angle, perpendicular, corner) with `{}` for
+  expression locks, typed values that lock, hint settling after drags, and
+  the DOF display are done. Angle hints aren't settled yet; greyed-out
+  conflicting locks and the "Dimensions" toggle are open.
+- **Step 8:** body move and rotation rings are done (§4.3; ring placement
+  pending user confirmation). Snapping to other bodies' faces and the
+  overflow menu are open.
+- **Also done:** push for faces without a literal, sketch-dimension side
+  drags, Same feature / Shared (§3.3), delete with "delete dependants"
+  (§4.4), the Parameters drawer (§7.4), F2 rename, errors located in the
+  model, and body visibility (§4.5).
+- **Not started:** step 9 (the iPad layout; the Parameters drawer from it
+  is done), step 10, the long-press pick list and Copy reference.
 
 See `CHANGELOG.md`.
 

@@ -56,9 +56,10 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   writes go through a temporary file and a rename. A `•` in the toolbar and
   window title marks unsaved changes. There is no prompt about unsaved
   changes when opening another file or quitting yet.
-- **Export…** (⇧⌘E, also File → Export…) writes the model to a `.3mf` or
-  `.stl` file, like `makeshift render -o FILE`: every exported body in its
-  export orientation, at print tessellation. A file with errors is not
+- **Export…** (⇧⌘E, also File → Export…) writes the model to a `.3mf`,
+  `.stl` or `.step` file, like `makeshift render -o FILE`: every exported
+  body in its export orientation, at print tessellation (STEP from the
+  B-rep). A file with errors is not
   exported.
 - Hovering a face shows its reference in the status bar, and either "drag to
   edit" or why it is not draggable yet. Clicking a face highlights the
@@ -67,24 +68,37 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   blind cut's floor edits `depth:`, a box face edits its `size:` component
   and `at:` (inserting `at:` if missing) so the opposite face stays put, a
   cylinder's `top` / `bottom` / `side` and a sphere edit `h:` / `d:` / `r:`.
-  The number must be written as a literal right there (`by: 12mm`, not
-  `by: h` or `by: 2 * h`), and the feature must run once (not in a loop or a
-  macro called several times). A non-symmetric extrude's `.start` sits on
+  The number must be a literal or a bare `param` name (`by: 12mm` or
+  `by: h`, which edits the param's default; `by: 2 * h` is read-only), and
+  the feature must run once (not in a loop or a macro called several
+  times). A non-symmetric extrude's `.start` sits on
   its sketch plane, so dragging it makes the extrude thicker at the `.end`.
   A side swept from a sketch `rect` edits its `size:` (and `at:`), a
-  circle's side its `d:` / `r:`. Any other planar face appends
+  circle's side its `d:` / `r:`, a `line`'s side its two points. Any other
+  planar face appends
   `push <ref> by: <d>` to its body; dragging it again edits that push (0
   removes it). A selected body (double-click an edge or a curved face) shows
   a gizmo: arrows and a bed square append or edit a trailing `move by:`,
-  rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°).
+  rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°; the
+  rings sit on the world axes through the origin, which `rotate` turns
+  about).
+- Selecting faces shows **Same feature** / **Shared** chips; edges show the
+  fillet/chamfer bar with **Loop**, **Parallel** and **Same feature**.
+- Sketch tools (strip on the viewport): Select (V), Line (L), Rectangle
+  (R), Circle (C), and xy / xz / yz datum planes. With Select, a picked
+  line, arc or slot shows point handles, a rotation knob, and length /
+  angle / corner labels with locks; a constrained sketch shows its degrees
+  of freedom.
 - On an evaluation error the last good model stays, dimmed, and the error is
-  underlined in the editor with its message at the end of the line.
+  underlined in the editor with its message at the end of the line. Errors
+  in independent top-level statements are all reported.
 - Viewport input (Pointer Events throughout):
   - mouse: left-drag = orbit, or push/pull when it starts on an editable
     face; right/middle-drag or shift+drag = pan; wheel = zoom to cursor;
     click = select a face
   - trackpad: two-finger scroll = orbit, shift+scroll = pan, pinch = zoom
-  - touch: one finger = orbit / push-pull, two fingers = pinch-zoom and pan
+  - touch: one finger = orbit (fingers drag handles, never faces), two
+    fingers = pinch-zoom and pan
   - pen: like a finger; hovering highlights faces and the status bar shows
     pressure and tilt
   - push/pull snaps the value to 0.5 mm; hold Option/Alt for 0.01 mm. Esc
@@ -121,25 +135,37 @@ triangles) to stderr and quits.
 
 | Path | What |
 |---|---|
-| `src/main.ts` | wiring: edit → debounce → render → viewport; toolbar |
+| `src/main.ts` | wiring: edit → debounce → render → viewport; toolbar; `MAKESHIFT_BENCH` modes |
 | `src/editor.ts` | CodeMirror setup, change tracking, viewport-driven edits |
 | `src/shift-lang.ts` | `.shift` highlighting (StreamLanguage) |
 | `src/viewport.ts` | three.js scene, input, picking, push/pull |
-| `src/camera-rig.ts` | Z-up orbit/pan/zoom-to-cursor math |
+| `src/camera-rig.ts` | Z-up orbit/pan/zoom-to-cursor math, perspective ↔ orthographic |
 | `src/mesh.ts` | binary mesh payload decoder |
 | `src/bridge.ts` | Tauri `invoke` wrappers |
+| `src/selection.ts` | selection model (faces, edges, bodies) |
+| `src/face-push.ts`, `src/prism.ts`, `src/preview-loop.ts` | push/pull text plans (literal, param, sketch dimension, `push`), the prism ghost, preview-then-commit |
+| `src/edge-tool.ts`, `src/edge-ops.ts` | fillet/chamfer handle and context bar; Loop, Parallel, Same feature, Shared |
+| `src/body-gizmo.ts`, `src/body-ops.ts` | body move/rotate gizmo and its `move` / `rotate` text plans |
+| `src/sketch-tool.ts`, `src/sketch-text.ts` | sketching on faces, the bed and datum planes; extrude/cut from a sketch |
+| `src/sketch-edit.ts`, `src/sketch-lines.ts` | line tool, point drags, rotation knobs, locks, hint settling |
+| `src/sketch-snap.ts`, `src/sketch-dims.ts` | moving a sketch with centre snaps; typing its size |
+| `src/face-dims.ts`, `src/measure.ts`, `src/numbers.ts` | face and edge sizes, value rounding |
+| `src/visibility.ts`, `src/bodies-menu.ts` | showing and hiding bodies |
 | `src/edit-services.ts` | wrappers of the text-only editor commands (`src-tauri/src/edit.rs`) |
 | `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
 | `src/customizer.ts` | the Parameters drawer |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
-| `src-tauri/src/edit.rs` | rename, delete, range formatting and params on the syntax tree (UTF-16 offsets) |
+| `src/selftest-lines.ts` | the `selftest-lines` bench mode |
+| `src/examples.ts` | example picker sources (demos and the corpus) |
 | `src/bench.ts` | spike measurements |
 | `src/pointer-log.ts` | logs pen/touch Pointer Events (pressure, tilt, hover) |
 | `scripts/with-xcode.sh` | runs iOS tooling against full Xcode without xcode-select |
 | `src-tauri/gen/apple/` | generated Xcode project (`tauri ios init`) |
-| `src-tauri/src/mesh.rs` | mesh type and binary encoding |
-| `src-tauri/src/stub.rs` | stub renderer + fake face → source-span map |
 | `src-tauri/src/lib.rs` | Tauri commands |
+| `src-tauri/src/model.rs` | the renderer: `makeshift-eval` on OCCT → mesh, face/edge tables, sketch rows, reference commands |
+| `src-tauri/src/edit.rs` | rename, delete, range formatting and params on the syntax tree (UTF-16 offsets) |
+| `src-tauri/src/files.rs`, `src-tauri/src/export.rs` | New / Open / Save; Export to `.3mf`, `.stl` or `.step` |
+| `src-tauri/src/mesh.rs`, `src-tauri/src/bench_mesh.rs` | mesh type and binary encoding; the benchmarks' synthetic torus |
 
 ## iPadOS (simulator)
 
@@ -176,7 +202,11 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   drags its handle, checks the appended `fillet`, toggles to `chamfer`,
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), `selftest-move` (drags a sketch onto a face's
-  centre and another onto its centre line), `selftest-visibility` (example
+  centre and another onto its centre line), `selftest-lines` (draws and
+  closes a triangle with the line tool, locks, drags and rotates, unlocks,
+  draws on xz), `selftest-push` (pushes a chamfer face and re-pushes it,
+  then moves and rotates the body with the gizmo, and undoes),
+  `selftest-visibility` (example
   13's `cells` hidden by default, shown by its gutter eye, ghosted under
   the caret, menu presets), `selftest-editor` (F2 rename and a refused
   one, a GUI edit formatted in one undo step, the Parameters slider, ⇧⌘⌫

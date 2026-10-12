@@ -15,11 +15,11 @@ Read before changing behaviour:
 
 | Path | What |
 |---|---|
-| `crates/makeshift-syntax` | lexer, lossless rowan syntax tree, parser with error recovery, typed AST, label signature table (`signatures.rs`) |
-| `crates/makeshift-fmt` | canonical formatter (spec §12) |
-| `crates/makeshift-eval` | evaluator: values and units, scopes and macros, sketches and profiles, constraint solver, features, references → `Kernel` calls. Kernel-independent |
-| `crates/makeshift-kernel` | `Kernel` trait, OCCT backend (C++ facade in `cpp/`, bridged with `cxx`), history-based naming (`naming.rs`), mesh and STL/3MF export |
-| `crates/makeshift-cli` | `makeshift` binary: `fmt`, `check`, `render` |
+| `crates/makeshift-syntax` | lexer, lossless rowan syntax tree, parser with error recovery, typed AST, label signature table (`signatures.rs`); editor services on the tree: name resolution for rename (`names.rs`), delete a statement / delete dependants (`stmt_edit.rs`), params with doc comments for the customizer (`params.rs`) |
+| `crates/makeshift-fmt` | canonical formatter (spec §12), and range formatting of only the statements an edit touched (`range.rs`, `format_ranges`) |
+| `crates/makeshift-eval` | evaluator: values and units, scopes and macros, sketches and profiles, constraint solver, features, references → `Kernel` calls. Also `text.rs` (bundled fonts), `offset.rs` (`offset` entity), `locks.rs` (which constraints are GUI locks), `provenance.rs` / `refwriter.rs` (face table and reference writing for the GUI), `suggest.rs` (`fmt --suggest-refs`), `Session` (§8.1 stability warning). Kernel-independent |
+| `crates/makeshift-kernel` | `Kernel` trait, OCCT backend (C++ facade in `cpp/`, bridged with `cxx`), history-based naming (`naming.rs`), mesh and STL/3MF export, STEP from the B-rep (`write_step`) |
+| `crates/makeshift-cli` | `makeshift` binary: `fmt` (also `--suggest-refs [--write]`, which evaluates), `check`, `render` (`.3mf`, `.stl`, `.step`) |
 | `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace; it renders with `makeshift-eval` (`model.rs`, macOS only) |
 | `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
@@ -38,10 +38,13 @@ cargo run -p makeshift-cli -- fmt --check examples
 cargo run -p makeshift-cli -- check examples
 cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/spacer.3mf
 cargo run --release -p makeshift-cli -- render examples/04_enclosure.shift --out-dir /tmp -D wall=3mm
+cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/spacer.step
+cargo run -p makeshift-cli -- fmt --suggest-refs FILE.shift   # stable refs for face_near/edge_near picks
 
 cd app && npm install && npm run tauri dev        # desktop app
 npm --prefix app test                             # frontend unit tests
 (cd app/src-tauri && cargo test)                  # app Rust side
+MAKESHIFT_BENCH=selftest-push <app binary>        # end-to-end selftests, see app/README.md
 app/scripts/with-xcode.sh npx tauri ios build --target aarch64-sim --ci   # iPad simulator, see app/README.md
 ```
 
@@ -61,6 +64,10 @@ app/scripts/with-xcode.sh npx tauri ios build --target aarch64-sim --ci   # iPad
     can't find the library then.
   - On iOS, app logs go to `tmp/makeshift.log` in the app container,
     because stderr doesn't reach the simulator console.
+- **Parallel worktrees sharing one `CARGO_TARGET_DIR`** overwrite each
+  other's artefacts unless each sets `__CARGO_DEFAULT_LIB_METADATA=<unique>`.
+  They also fill the disk quickly (each app library is about 380 MB), so
+  check `df -h` and clean up targets you no longer need.
 
 ## Machine
 

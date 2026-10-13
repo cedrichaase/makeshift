@@ -9,6 +9,10 @@
 //
 // The list is computed after each document render, at the lowest priority
 // (a render cancels it), so the toolbar badge shows how many there are.
+//
+// Easter egg: with `Clippy=1` in `makeshift.ini` (`easter_eggs.rs`) the same
+// panel is told by a paperclip in a speech balloon. Only the look and the
+// wording change; what it lists, when, and what its buttons do stay the same.
 
 import { invoke } from "@tauri-apps/api/core";
 import { inTauri } from "./bridge";
@@ -80,6 +84,33 @@ export function effect(i: IntentRow): string {
   return parts.join(" · ");
 }
 
+/** A title as Clippy says it. Pure, for testing. */
+export function clippyLine(title: string): string {
+  const t = title.replace(/\.$/, "");
+  return `It looks like you're trying to ${t.charAt(0).toLowerCase()}${t.slice(1)}.`;
+}
+
+/** How the panel looks: the plain drawer, or the easter egg. */
+export type Look = "panel" | "clippy";
+
+// An original paperclip (not Microsoft's artwork): wire, eyes, brows.
+const CLIPPY_SVG = `<svg viewBox="0 0 60 120" aria-hidden="true">
+  <g class="clippy-wire" fill="none" stroke-linecap="round">
+    <path class="shade" d="M30 44 L30 96 A8 8 0 0 0 46 96 L46 24 A16 16 0 0 0 14 24 L14 100 A12 12 0 0 0 38 100 L38 40" />
+    <path class="shine" d="M30 44 L30 96 A8 8 0 0 0 46 96 L46 24 A16 16 0 0 0 14 24 L14 100 A12 12 0 0 0 38 100 L38 40" />
+  </g>
+  <g class="clippy-brows" fill="none" stroke-linecap="round">
+    <path class="halo" d="M13 21 Q19 16 25 20 M34 19 Q41 15 47 20" />
+    <path d="M13 21 Q19 16 25 20 M34 19 Q41 15 47 20" />
+  </g>
+  <g class="clippy-eyes">
+    <ellipse cx="19" cy="31" rx="6.5" ry="7.5" />
+    <ellipse cx="40" cy="30" rx="6.5" ry="7.5" />
+    <circle class="pupil" cx="17" cy="29" r="2.8" />
+    <circle class="pupil" cx="38" cy="28" r="2.8" />
+  </g>
+</svg>`;
+
 export interface IntentsDeps {
   container: HTMLElement;
   toggle: HTMLElement;
@@ -107,6 +138,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""):
 export class IntentsPanel {
   readonly panel: HTMLElement;
   private readonly badge: HTMLElement;
+  private look: Look = "panel";
+  /** Where the list goes: the panel itself, or Clippy's balloon. */
+  private body: HTMLElement;
   private result: IntentsResult = { intents: [], message: null, stale: false };
   /** The source the list belongs to. */
   private source = "";
@@ -117,6 +151,7 @@ export class IntentsPanel {
   constructor(private readonly d: IntentsDeps) {
     this.panel = el("div", "intents-panel");
     this.panel.hidden = true;
+    this.body = this.panel;
     d.container.append(this.panel);
     this.badge = el("span", "badge");
     this.badge.hidden = true;
@@ -130,6 +165,21 @@ export class IntentsPanel {
 
   get count(): number {
     return cards(this.result.intents).length;
+  }
+
+  setLook(look: Look): void {
+    this.endPreview();
+    this.look = look;
+    this.panel.classList.toggle("clippy", look === "clippy");
+    this.panel.replaceChildren();
+    this.body = this.panel;
+    if (look === "clippy") {
+      this.body = el("div", "clippy-balloon");
+      const figure = el("div", "clippy-figure");
+      figure.innerHTML = CLIPPY_SVG;
+      this.panel.append(this.body, figure);
+    }
+    if (this.isOpen) this.render();
   }
 
   setOpen(open: boolean): void {
@@ -166,17 +216,17 @@ export class IntentsPanel {
   }
 
   private render(): void {
-    this.panel.replaceChildren();
-    this.panel.append(el("div", "intents-head", "Simplify"));
+    this.body.replaceChildren();
+    if (this.look === "panel") this.body.append(el("div", "intents-head", "Simplify"));
     const list = cards(this.result.intents);
     if (!list.length) {
       const why =
         this.result.message ??
         "Nothing to simplify. Suggestions appear when what you drew lines up: a rect flush with another, lines that form a regular polygon.";
-      this.panel.append(el("div", "intents-empty", why));
+      this.body.append(el("div", "intents-empty", why));
       return;
     }
-    for (const c of list) this.panel.append(this.cardView(c));
+    for (const c of list) this.body.append(this.cardView(c));
   }
 
   private cardView(c: Card): HTMLElement {
@@ -190,8 +240,9 @@ export class IntentsPanel {
     const row = el("div", alternative ? "intent-row intent-alt" : "intent-row");
     row.dataset.id = i.id;
     const top = el("div", "intent-top");
-    const title = el("div", "intent-title", alternative ? `or: ${i.title}` : i.title);
-    const apply = el("button", "intent-apply", "Apply");
+    const said = this.look === "clippy" && !alternative ? clippyLine(i.title) : i.title;
+    const title = el("div", "intent-title", alternative ? `or: ${said}` : said);
+    const apply = el("button", "intent-apply", this.look === "clippy" ? "Do it" : "Apply");
     apply.title = `${i.title} (one undo step)`;
     apply.addEventListener("click", (e) => {
       e.stopPropagation();

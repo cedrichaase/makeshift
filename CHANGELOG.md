@@ -7,6 +7,14 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Easter egg: Clippy.** With `Clippy=1` in `makeshift.ini` in the app's
+  config directory (on macOS `~/Library/Application Support/org.makeshift.app/`),
+  the Simplify panel appears as a paperclip with a speech balloon: "It looks
+  like you're trying to make `l1`–`l8` a regular octagon." Same list, same
+  hover preview, same one-step Apply ("Do it"); only the look and wording
+  change. No UI switch; in a browser, `?clippy`. The paperclip is our own
+  drawing. `MAKESHIFT_BENCH=selftest-clippy` runs the Simplify selftest in
+  this look.
 - **Intent suggestions: `makeshift intents` and the app's Simplify panel**
   (ADR 0003). What the literals the viewport wrote probably mean, as ranked
   one-edit rewrites: a rect drawn flush with another rect's side becomes

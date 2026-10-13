@@ -434,6 +434,103 @@ button, select {
   .intent-apply { padding: 6px 14px; }
 }
 
+/* Easter egg (Clippy=1 in makeshift.ini): the same panel, as a paperclip
+   with a speech balloon. Same corner, same contents. */
+.intents-panel.clippy {
+  width: 310px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: none;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.intents-panel.clippy[hidden] { display: none; }
+.clippy-balloon {
+  position: relative;
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  margin-right: 34px;
+  padding: 8px 10px;
+  background: #ffffcc;
+  color: #111;
+  border: 1px solid #111;
+  border-radius: 10px;
+  box-shadow: 2px 3px 8px rgba(0, 0, 0, 0.45);
+  font: 12px/1.4 Tahoma, Verdana, "Segoe UI", sans-serif;
+}
+.clippy .intents-empty { color: #111; font-size: 12px; }
+.clippy .intent { border-top: 1px dotted #9a9a70; }
+.clippy .intent:first-child { border-top: none; }
+.clippy .intent-row.previewing { background: rgba(0, 0, 128, 0.08); }
+.clippy .intent-alt .intent-title { color: #444; }
+.clippy .intent-apply {
+  background: #d4d0c8;
+  color: #111;
+  border: 2px outset #f2f0ec;
+  border-radius: 0;
+  font-weight: 400;
+}
+.clippy .intent-apply:active { border-style: inset; }
+.clippy .intent-alt .intent-apply { background: #d4d0c8; color: #111; }
+.clippy .intent-chip { color: #555; border-color: #b8b890; }
+.clippy .intent-chip.exact { color: #1f6b1f; border-color: #7fb07f; }
+.clippy .intent-chip.near-miss { color: #9a4700; border-color: #d29a60; }
+.clippy .intent-code { background: #fff; color: #111; border: 1px solid #c8c8a0; }
+.clippy .intent-detail { color: #444; }
+/* the clip, and the balloon's tail pointing at it (a black triangle under
+   a yellow one, overlapping the balloon's bottom border) */
+.clippy-figure {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 128px;
+  margin-top: 4px;
+}
+.clippy-figure::before,
+.clippy-figure::after {
+  content: "";
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-left-style: solid;
+  border-left-color: transparent;
+  border-top-style: solid;
+  z-index: 1;
+}
+.clippy-figure::before { top: -5px; left: 2px; border-width: 18px 0 0 18px; border-top-color: #111; }
+.clippy-figure::after { top: -6px; left: 3px; border-width: 16px 0 0 16px; border-top-color: #ffffcc; }
+.clippy-figure svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform: rotate(-6deg);
+  filter: drop-shadow(1px 2px 2px rgba(0, 0, 0, 0.5));
+}
+.clippy-wire .shade { stroke: #5d6470; stroke-width: 5; }
+.clippy-wire .shine { stroke: #c9cfd8; stroke-width: 2.6; }
+.clippy-eyes ellipse { fill: #fff; stroke: #222; stroke-width: 1.2; }
+.clippy-eyes .pupil { fill: #111; }
+.clippy-eyes, .clippy-brows { transform-box: fill-box; transform-origin: center; }
+.clippy-brows { stroke: #222; stroke-width: 2.6; }
+.clippy-brows .halo { stroke: #c9cfd8; stroke-width: 5; }
+.clippy-eyes { animation: clippy-blink 5s infinite; }
+.clippy-brows { animation: clippy-brows 7s infinite; }
+@keyframes clippy-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97% { transform: scaleY(0.1); }
+}
+@keyframes clippy-brows {
+  0%, 60%, 76%, 100% { transform: translateY(0); }
+  64%, 72% { transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clippy-eyes, .clippy-brows { animation: none; }
+}
+
 /* Rename field (F2) */
 .rename-box {
   position: fixed;

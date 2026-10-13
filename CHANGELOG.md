@@ -7,6 +7,11 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **`scale` feature** (spec §7.1). `scale by: 2` or `scale by: (1, 1, 0.1)`
+  scales the body about the world origin, uniformly or along each axis
+  (OCCT `BRepBuilderAPI_GTransform`), which is how OpenSCAD's
+  `scale([1, 1, k]) sphere()` domes translate. References made before it
+  follow the scaled faces without a "suspicious history" warning.
 - **SVG import: the `svg` sketch entity and File → Import SVG…** (spec
   §6.3, ADR 0004). `svg "logo.svg" at: (0, 5) w: 30mm` adds the filled
   shapes of an SVG file to a sketch, so a drawing works like anything else
@@ -533,6 +538,9 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **`svg` rejected files with a DOCTYPE** ("not valid XML: XML with DTD
+  detected"), which is every file potrace writes. The pre-check for text
+  and images now parses with DTDs allowed, as usvg itself does.
 - **Regular polygons drawn at a tilt** (ADR 0003): a triangle drawn by eye
   and turned about 53° got no "make it regular" suggestion, because the fit
   only tried round rotations (multiples of 15° and of half a sector), and

@@ -27,6 +27,8 @@
 #include <GCPnts_TangentialDeflection.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
+#include <BRepBuilderAPI_GTransform.hxx>
+#include <gp_GTrsf.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -1009,11 +1011,25 @@ std::unique_ptr<Shape> chamfer(const Shape& s, rust::Slice<const uint32_t> edges
 std::unique_ptr<Shape> transform_shape(const Shape& s, uint8_t kind, V3 a, V3 b, double angle,
                                        rust::Vec<SubHist>& hist) {
   return guarded("transform", [&] {
+    // kind 3: scale about `a` by the factors in `b`
+    if (kind == 3 && !(b.x == b.y && b.y == b.z)) {
+      gp_GTrsf g;
+      g.SetValue(1, 1, b.x);
+      g.SetValue(2, 2, b.y);
+      g.SetValue(3, 3, b.z);
+      g.SetTranslationPart(gp_XYZ(a.x * (1 - b.x), a.y * (1 - b.y), a.z * (1 - b.z)));
+      BRepBuilderAPI_GTransform mk(s.shape, g, true);
+      if (!mk.IsDone()) fail("scale failed");
+      auto out = std::make_unique<Shape>(mk.Shape());
+      collect_history(mk, s, 0, *out, hist);
+      return out;
+    }
     gp_Trsf t;
     switch (kind) {
       case 0: t.SetTranslation(gp_Vec(a.x, a.y, a.z)); break;
       case 1: t.SetRotation(gp_Ax1(P(a), D(b)), angle); break;
       case 2: t.SetMirror(gp_Ax2(P(a), D(b))); break;
+      case 3: t.SetScale(P(a), b.x); break;
       default: fail("transform: unknown kind");
     }
     BRepBuilderAPI_Transform mk(s.shape, t, true);

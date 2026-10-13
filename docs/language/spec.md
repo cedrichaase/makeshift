@@ -577,6 +577,7 @@ body tray
 | `join` / `subtract` / `intersect` | body | — | — |
 | `move` | — | `by:` (vec3) | — |
 | `rotate` | — | `by:` (vec3 of angles, applied x then y then z) or `axis:` `angle:` | — |
+| `scale` | — | `by:` (a number, or a tuple of three numbers along x, y and z) | — |
 
 - **Profiles.** A *profile* subject may be:
   - a sketch
@@ -648,6 +649,13 @@ body tray
 - *(2026-10-12)* **`move`** and **`rotate`** change the model (§15.8).
   `rotate` turns about world axes through the origin, not about the body's
   centre, for `axis:` and `by:` alike.
+- *(2026-10-14)* **`scale`** scales the body about the world origin, like
+  `rotate`: `scale by: 2`, or `scale by: (1, 1, 0.1)` to flatten a sphere
+  into a dome. Factors are unitless and must be positive (`mirror`
+  reflects). Unequal factors may turn curved faces into B-splines, so a
+  flattened sphere is no longer `type: sphere`. Earlier references follow the
+  scaled faces; the normal and surface-type check of the history guard
+  does not apply across a `scale`.
 - `loft` and `sweep` come later (v0.2).
 
 ---

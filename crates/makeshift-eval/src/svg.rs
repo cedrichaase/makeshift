@@ -174,7 +174,13 @@ fn parse_cached(data: &[u8]) -> Result<Arc<Parsed>, String> {
 fn parse(data: &[u8]) -> Result<Parsed, String> {
     let text = std::str::from_utf8(data).map_err(|_| "not a UTF-8 SVG file".to_string())?;
     // what usvg would drop silently without fonts, or can't be geometry
-    let doc = usvg::roxmltree::Document::parse(text).map_err(|e| format!("not valid XML: {e}"))?;
+    // potrace and Illustrator write a DOCTYPE; usvg accepts it too
+    let opts = usvg::roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let doc = usvg::roxmltree::Document::parse_with_options(text, opts)
+        .map_err(|e| format!("not valid XML: {e}"))?;
     const SVG_NS: &str = "http://www.w3.org/2000/svg";
     for n in doc.descendants().filter(|n| n.is_element()) {
         let name = n.tag_name();
@@ -368,6 +374,20 @@ mod tests {
             (b.1[0] - 41.0).abs() < 1e-3 && (b.1[1] - 22.0).abs() < 1e-3,
             "{b:?}"
         );
+    }
+
+    #[test]
+    fn doctype_is_accepted() {
+        // potrace's header
+        let p = parsed(
+            r#"<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 20010904//EN"
+ "http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd">
+<svg version="1.0" xmlns="http://www.w3.org/2000/svg" width="10pt" height="10pt" viewBox="0 0 10 10">
+<path d="M0 0 H10 V10 H0 Z"/>
+</svg>"#,
+        );
+        assert_eq!(p.shapes.len(), 1);
     }
 
     #[test]

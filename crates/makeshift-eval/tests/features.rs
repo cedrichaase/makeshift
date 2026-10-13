@@ -299,6 +299,61 @@ fn references_after_mirror_cover_both_halves() {
     assert!(o.warnings.is_empty(), "{:?}", o.warnings);
 }
 
+// -------------------------------------------------------------- scale --
+
+#[test]
+fn scale_flattens_a_sphere_into_an_ellipsoid() {
+    let src = "body d\n  s = sphere d: 20\n  scale by: (1, 1, 0.5)\n  f = s.surface\n";
+    let (k, o) = eval(src);
+    let want = 4.0 / 3.0 * PI * 10.0 * 10.0 * 5.0;
+    assert!(
+        close(volume(&k, &o, 0), want, want * 1e-3),
+        "{}",
+        volume(&k, &o, 0)
+    );
+    let (lo, hi) = bbox(&k, &o, 0);
+    assert!(
+        close(lo[2], -5.0, 1e-3) && close(hi[2], 5.0, 1e-3),
+        "{lo:?} {hi:?}"
+    );
+    assert!(close(hi[0], 10.0, 1e-3), "{hi:?}");
+    // the sphere became a B-spline: not a suspicious history
+    assert_eq!(ref_faces(&k, &o, src, "s.surface").len(), 1);
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+}
+
+#[test]
+fn scale_uniformly_and_tilted_faces_keep_their_names() {
+    let src = "body part\n  b = box size: (10, 10, 10)\n  c = chamfer edge(b.top, b.right) d: 2\n  scale by: 2\n  f = c.faces\n  sketch s on: b.top\n    circle d: 2\n";
+    let (k, o) = eval(src);
+    assert!(close(volume(&k, &o, 0), 8.0 * (1000.0 - 20.0), 1e-6));
+    assert_eq!(o.sketches[0].frame.origin[2], 20.0);
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+
+    // unequal factors tilt the chamfer's normal; its name still follows it
+    let src = "body part\n  b = box size: (10, 10, 10)\n  c = chamfer edge(b.top, b.right) d: 2\n  scale by: (2, 1, 1)\n  f = c.faces\n";
+    let (k, o) = eval(src);
+    assert!(close(volume(&k, &o, 0), 2.0 * 980.0, 1e-6));
+    let ch = ref_faces(&k, &o, src, "c.faces");
+    assert_eq!(ch.len(), 1);
+    assert!(
+        close(ch[0].normal[0], 1.0 / 5f64.sqrt(), 1e-9),
+        "{:?}",
+        ch[0].normal
+    );
+    assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+}
+
+#[test]
+fn scale_errors() {
+    let e = eval_err("body b\n  box size: (5, 5, 5)\n  scale by: (1, 0, 1)\n");
+    assert!(e.contains("scale factors must be positive"), "{e}");
+    let e = eval_err("body b\n  box size: (5, 5, 5)\n  scale by: -1\n");
+    assert!(e.contains("use `mirror`"), "{e}");
+    let e = eval_err("body b\n  scale by: 2\n");
+    assert!(e.contains("`scale` before any material"), "{e}");
+}
+
 // ---------------------------------------------------------- cylinder --
 
 #[test]

@@ -14,9 +14,9 @@ pub mod ast;
 mod diagnostic;
 mod kind;
 pub mod lexer;
-mod parser;
 pub mod names;
 pub mod params;
+mod parser;
 pub mod signatures;
 pub mod stmt_edit;
 

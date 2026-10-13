@@ -251,15 +251,22 @@ impl Timeline {
         self.push_named(k, feature, op, line, r.shape, Some(body), named)
     }
 
-    /// Whether a `mirror` step lies after `origin`, up to `at`. Its history
-    /// maps faces to their mirror images too (spec §8), whose normals are
-    /// reflected, so the normal guard does not apply across it.
-    fn mirrored(&self, origin: usize, at: usize) -> bool {
+    /// Whether a step of one of `ops` lies after `origin`, up to `at`.
+    fn crossed(&self, origin: usize, at: usize, ops: &[&str]) -> bool {
         self.steps
             .iter()
             .take(at + 1)
             .skip(origin + 1)
-            .any(|s| s.op == "mirror")
+            .any(|s| ops.contains(&s.op.as_str()))
+    }
+
+    /// What the geometric guard ignores between `origin` and `at`: (normals,
+    /// surface kinds). A `mirror` maps faces to their mirror images too (spec
+    /// §8), whose normals are reflected; a `scale` tilts normals and may turn
+    /// analytic surfaces into B-splines.
+    fn guard_exempt(&self, origin: usize, at: usize) -> (bool, bool) {
+        let scaled = self.crossed(origin, at, &["scale"]);
+        (scaled || self.crossed(origin, at, &["mirror"]), scaled)
     }
 
     fn feature_step(&self, name: &str) -> Option<usize> {
@@ -320,17 +327,17 @@ impl Timeline {
                 });
             }
         }
-        let mirrored = self.mirrored(origin, at);
+        let (any_normal, any_kind) = self.guard_exempt(origin, at);
         let infos = k.faces(self.steps[at].shape)?;
         let mut suspicious = BTreeSet::new();
         for (i, faces) in &lineages {
             let sig = &start_sigs[*i];
             for &f in faces {
                 let fi = &infos[f as usize];
-                let normal_ok = mirrored
+                let normal_ok = any_normal
                     || sig.surface != SurfaceKind::Plane
                     || crate::mesh::dot(fi.normal, sig.normal) > 1.0 - 1e-6;
-                if fi.surface != sig.surface || !normal_ok {
+                if (fi.surface != sig.surface && !any_kind) || !normal_ok {
                     suspicious.insert(f);
                 }
             }
@@ -456,17 +463,17 @@ impl Timeline {
                 return Err(KeyError::Consumed { step: si });
             }
         }
-        let mirrored = self.mirrored(origin, at);
+        let (any_normal, any_kind) = self.guard_exempt(origin, at);
         let infos = k.faces(self.steps[at].shape)?;
         let mut suspicious = BTreeSet::new();
         for (i, faces) in lineages.iter().enumerate() {
             let sig = &start_sigs[i];
             for &f in faces {
                 let fi = &infos[f as usize];
-                let normal_ok = mirrored
+                let normal_ok = any_normal
                     || sig.surface != SurfaceKind::Plane
                     || crate::mesh::dot(fi.normal, sig.normal) > 1.0 - 1e-6;
-                if fi.surface != sig.surface || !normal_ok {
+                if (fi.surface != sig.surface && !any_kind) || !normal_ok {
                     suspicious.insert(f);
                 }
             }

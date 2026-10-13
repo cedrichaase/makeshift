@@ -28,7 +28,7 @@ import {
   type EdgeOpKind,
   type EdgeOpLine,
 } from "./edge-ops";
-import type { MeshData, Span } from "./mesh";
+import type { FaceInfo, MeshData, Span } from "./mesh";
 import type { PreviewResult } from "./preview-loop";
 import { edgeLength } from "./measure";
 import { formatLiteral } from "./numbers";
@@ -72,6 +72,8 @@ export interface EdgeToolDeps {
   restore(): void;
   status(text: string, error?: boolean): void;
   showInCode(span: Span): void;
+  /** Enter sketch mode on a flat face (design doc §5.1). */
+  sketchOn(face: FaceInfo): void;
 }
 
 type Context =
@@ -394,6 +396,9 @@ export class EdgeTool {
       return;
     }
     if (ctx.kind === "faces") {
+      // One flat face: Sketch on it (design doc §5.1).
+      const face = ctx.faces.length === 1 ? this.d.rendered()?.data.meta.faces[ctx.faces[0]] : undefined;
+      if (face?.plane) this.bar.append(button("Sketch", () => this.d.sketchOn(face), "sketch on this face (sketch mode)"));
       // Faces: widen them (design doc §3.3); Edges between turns them into edges.
       this.bar.append(
         ctx.faces.length === 1

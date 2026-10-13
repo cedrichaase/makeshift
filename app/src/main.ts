@@ -141,10 +141,6 @@ async function main(): Promise<void> {
       faceDims.onSelection(items, edgeTool.active);
       bodyGizmo.onSelection(items);
     },
-    faceDoubleClicked(face) {
-      // Double-click a face: sketch on it (design doc §5.1).
-      return sketchTool.sketchOn(face);
-    },
     pointerInfo(text) {
       $("status-pointer").textContent = text;
     },
@@ -444,7 +440,11 @@ async function main(): Promise<void> {
     },
     status: (text: string, error?: boolean) => setStatus(text, error),
   };
-  const edgeTool = new EdgeTool({ ...toolDeps, showInCode: (span) => editor.highlightFeature(span, null) });
+  const edgeTool = new EdgeTool({
+    ...toolDeps,
+    showInCode: (span) => editor.highlightFeature(span, null),
+    sketchOn: (face) => sketchTool.sketchOn(face),
+  });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
   const faceDims = new FaceDims({ viewport, container: $("viewport"), rendered: () => current });
   // Moving and rotating a selected body (design doc §4.3, spec §13).

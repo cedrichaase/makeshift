@@ -67,8 +67,6 @@ export interface ViewportCallbacks {
    * to a new render (`at` null).
    */
   selectionChanged(items: Item[], at: { x: number; y: number } | null): void;
-  /** A face was double-clicked or double-tapped; true = handled (the face stays selected). */
-  faceDoubleClicked?(face: FaceInfo, point: Vector3): boolean;
   pointerInfo(text: string): void;
   /**
    * Push/pull preview: the source with the face's literal at `valueMm`, or
@@ -1031,12 +1029,9 @@ export class Viewport {
     this.lastClick = double ? null : { t: now, x: e.clientX, y: e.clientY };
     // Taps add and remove on touch and pen; clicks replace unless Shift/Cmd/Ctrl.
     const toggle = e.pointerType !== "mouse" || e.shiftKey || e.metaKey || e.ctrlKey;
-    if (double && hit?.item.kind === "face" && hit.face && this.cb.faceDoubleClicked?.(hit.face, hit.point)) {
-      // Double-click/tap on a face: sketch on it (design doc §5.1). The
-      // first click may have toggled it off on touch; it stays selected.
-      this.selection = [hit.item];
-    } else if (double && hit?.face) {
-      // Double-click/tap elsewhere: the whole body. Undo the first click's toggle.
+    if (double && hit?.face) {
+      // Double-click/tap anywhere on a body selects it (design doc §3.1).
+      // Undo the first click's toggle.
       this.selection = [{ kind: "body", name: hit.face.body }];
     } else {
       this.selection = clickSelect(this.selection, hit?.item ?? null, toggle);

@@ -119,7 +119,7 @@ build and learn); only layout and input mapping differ (§7, §8).
 |---|---|---|---|---|
 | Face | click | tap | orange fill with a soft glowing outline; its size beside its edges | feature statement highlighted |
 | Edge | click within the edge band | tap within the (wider) edge band | thick glowing orange line; its length (⌀ for a circle) in the context bar | feature statement highlighted |
-| Body | double-click/tap a curved face or an edge | same | orange outline + tint | `body` header highlighted |
+| Body | double-click/tap anywhere on it | same | orange outline + tint | `body` header highlighted |
 | Sketch entity | click (in a sketch) | tap | orange stroke | entity line highlighted |
 | Sketch region | click inside a closed region | tap | orange hatch | `sketch` header highlighted |
 
@@ -134,6 +134,12 @@ selecting the body from it didn't help much yet.
 back: a face selection shows only the expansion chips of §3.3 (Same
 feature, Shared), since those have no other way in. No size, **Sketch** or
 **Body** in it.
+**Changed 2026-10-14 (user):** a double-click/tap anywhere on a body,
+flat faces included, selects the body, as in Shapr3D. Which of two things
+a double-click did depended on whether the face was flat, which nobody
+could guess. Sketch mode on a face moves to a **Sketch** chip, shown
+first in the bar when one flat face is selected (§5.1); it works the same
+with mouse, Pencil and finger, with no keyboard needed.
 The selection glows: an outline pass around the selection overlays, drawn
 only while something is selected.
 
@@ -297,7 +303,7 @@ fillets on edge sets the expansions can't express.
 
 ### 4.3 Bodies
 
-Selecting a body (double-click a curved face or an edge) shows a **gizmo**: three axis
+Selecting a body (double-click anywhere on it) shows a **gizmo**: three axis
 arrows plus a free drag on the bed plane for moving, and three **rotation
 rings** about x, y, z through the body's centre.
 *(2026-10-12, pending user confirmation)* `rotate` turns about the world
@@ -379,8 +385,9 @@ subtracted, an alignment helper. The viewport shows what gets printed.
 
 Two ways in:
 
-- **Double-click (double-tap) a flat face** (the face bar's **Sketch**
-  button is gone since 2026-10-11). This enters sketch mode on that face: the
+- **Select a flat face and tap Sketch** in its context bar (back since
+  2026-10-14; from 2026-10-11 a double-click on a flat face did this, and
+  double-click now selects the body, §3.1). This enters sketch mode on that face: the
   camera turns to face it head-on and switches to an **orthographic** view,
   animated (about 0.4 s; the perspective narrows into the orthographic
   view as a dolly zoom, so the scale at the face doesn't jump). The
@@ -746,8 +753,8 @@ user changes a wall thickness without the keyboard, and it is the
 | Zoom | wheel (to cursor) | pinch | pinch | — |
 | Select | click | click | tap | tap |
 | Add to selection | Shift/Cmd-click | Shift-click | tap (additive) | tap (additive) |
-| Sketch on a face | double-click | double-click | double-tap | double-tap |
-| Body select | double-click a curved face or an edge | same | double-tap | double-tap |
+| Sketch on a face | select it, **Sketch** chip | same | tap, **Sketch** chip | tap, **Sketch** chip |
+| Body select | double-click anywhere on it | same | double-tap | double-tap |
 | Drag handle | drag | drag | drag (handles only) | drag |
 | Drag face directly | drag on selected face | same | **no** (orbits) | drag on selected face |
 | Draw | with a shape tool | same | with a shape tool, when no Pencil has been seen | with a shape tool |

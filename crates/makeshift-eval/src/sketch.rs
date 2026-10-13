@@ -443,6 +443,42 @@ impl EdgeRef {
     pub fn tags(&self) -> Vec<String> {
         vec![Entity::tag(self.entity.id, &self.part)]
     }
+
+    /// The straight edge from start to end, in sketch coordinates (the
+    /// frame of `.corners`), running the way the entity's loop runs. A
+    /// rect side goes corner to corner and a polyline segment point to
+    /// point, ignoring any `round:` (§6.3). `None` for anything else.
+    pub fn line(&self) -> Option<(Vec2, Vec2)> {
+        let idx = |prefix: &str| self.part.strip_prefix(prefix)?.parse::<usize>().ok();
+        match &self.entity.props {
+            Props::Rect { corners, .. } => {
+                let k = match self.part.as_str() {
+                    "bottom" => 0,
+                    "right" => 1,
+                    "top" => 2,
+                    "left" => 3,
+                    _ => return None,
+                };
+                Some((corners[k], corners[(k + 1) % 4]))
+            }
+            Props::Polygon { corners } => {
+                let k = idx("edge")?;
+                let n = corners.len();
+                (k < n).then(|| (corners[k], corners[(k + 1) % n]))
+            }
+            Props::Polyline { points } => {
+                let k = idx("segment")?;
+                let n = points.len();
+                let count = if self.entity.closed.is_some() {
+                    n
+                } else {
+                    n - 1
+                };
+                (k < count).then(|| (points[k], points[(k + 1) % n]))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

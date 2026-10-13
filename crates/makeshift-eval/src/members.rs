@@ -569,6 +569,21 @@ impl Evaluator<'_> {
                     )),
                 }
             }
+            Value::EdgeRef(e) => {
+                let what = format!("edge `.{}` of a {}", e.part, e.entity.kind);
+                let Some((a, b)) = e.line() else {
+                    return Err(unknown(what, &[]));
+                };
+                let d = [b[0] - a[0], b[1] - a[1]];
+                Ok(match name {
+                    "start" => Value::point2(a),
+                    "end" => Value::point2(b),
+                    "mid" => Value::point2([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
+                    "length" => Value::len(d[0].hypot(d[1])),
+                    "angle" => Value::Num(Num::angle(d[1].atan2(d[0]))),
+                    _ => return Err(unknown(what, EDGE_MEMBERS)),
+                })
+            }
             Value::Edges(es) => match name {
                 "count" => Ok(Value::num(
                     self.edges_now(es, recv_range)?.edges.len() as f64
@@ -1556,6 +1571,10 @@ impl Evaluator<'_> {
         e
     }
 }
+
+/// Members of a straight entity edge (`r.bottom`, `p.edges[0]`): those of
+/// a `line` (§6.3).
+const EDGE_MEMBERS: &[&str] = &["start", "end", "mid", "length", "angle"];
 
 fn entity_members(e: &Entity) -> &'static [&'static str] {
     match e.props {

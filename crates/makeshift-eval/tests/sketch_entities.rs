@@ -310,3 +310,110 @@ body t
     let missing = src.replace("parallel(b: r, a: l)", "parallel(a: l)");
     assert!(fail(&missing).message.contains("needs `b`"));
 }
+
+// ------------------------------------------------------ entity edge members --
+
+const STAND: &str = "\
+makeshift 0.1
+
+sketch footprint on: xy
+  base = rect at: (0, -2.5) size: (50, 115)
+
+body stand
+  plate = extrude footprint by: 25
+  sketch back on: plate.end
+    rect at: base.bottom.mid size: (base.w, 35) anchor: bottom
+  extrude back by: 75
+";
+
+#[test]
+fn rect_edge_mid_places_like_the_corner() {
+    let corner = STAND.replace(
+        "rect at: base.bottom.mid size: (base.w, 35) anchor: bottom",
+        "rect at: base.corners[0] size: (base.w, 35) anchor: bottom_left",
+    );
+    let shape = |src: &str| {
+        let (k, o) = eval(src);
+        let b = o.bodies.iter().find(|b| b.name == "stand").expect("body");
+        let s = b.shape.expect("material");
+        assert!(k.is_valid(s).unwrap());
+        let m = k.mesh(s, 0.1).unwrap();
+        (k.volume(s).unwrap(), k.bbox(s).unwrap(), m)
+    };
+    let (v1, bb1, m1) = shape(STAND);
+    let (v2, bb2, m2) = shape(&corner);
+    close(v1, 50.0 * 115.0 * 25.0 + 50.0 * 35.0 * 75.0, 1e-6);
+    close(v1, v2, 1e-9);
+    assert_eq!(bb1, bb2);
+    assert!(
+        m1.positions == m2.positions && m1.triangles == m2.triangles,
+        "meshes differ"
+    );
+}
+
+#[test]
+fn edge_members_read_like_a_line() {
+    let src = "\
+sketch s
+  r = rect at: (0, -2.5) size: (50, 115)
+  assert r.bottom.mid == (0, -60)
+  assert r.bottom.start == r.corners[0] and r.bottom.end == r.corners[1]
+  assert r.top.mid == (0, 55) and r.left.mid == (-25, -2.5) and r.right.mid == (25, -2.5)
+  assert r.left.length == 115 and r.bottom.length == 50
+  assert r.right.angle == 90deg and r.top.angle == 180deg
+  q = rect at: (0, 0) size: (20, 10) round: 2
+  assert q.bottom.start == (-10, -5) and q.bottom.mid == (0, -5)
+  p = polygon sides: 4 at: (0, 0) d: 20
+  assert p.edges[0].start == p.corners[0] and p.edges[0].end == p.corners[1]
+  assert p.edges.mid[2] == p.edges[2].mid
+  l = polyline points: [(30, 0), (50, 0), (50, 10)] closed: true round: 2
+  assert l.segments[1].mid == (50, 5) and l.segments[0].length == 20
+  assert l.segments[2].end == (30, 0)
+  point at: r.bottom.mid
+body b
+  extrude s by: 1
+";
+    eval(src);
+    // a failing assert proves the asserts are checked
+    let wrong = src.replace("r.bottom.mid == (0, -60)", "r.bottom.mid == (0, -59)");
+    assert!(fail(&wrong).is_error());
+}
+
+#[test]
+fn edge_member_errors_are_diagnostics() {
+    let src = "\
+sketch s
+  r = rect at: (0, 0) size: (50, 10)
+  point at: r.bottom.middle
+";
+    let d = fail(src);
+    assert!(
+        d.message
+            .contains("edge `.bottom` of a rect has no member `.middle`"),
+        "{}",
+        d.message
+    );
+    assert_eq!(at(src, &d), "middle");
+    assert!(d.help.as_deref().unwrap_or("").contains(".mid"), "{d:?}");
+}
+
+#[test]
+fn edges_with_members_still_name_side_faces() {
+    let src = "\
+sketch footprint on: xy
+  base = rect at: (0, 0) size: (50, 20)
+
+body stand
+  plate = extrude footprint by: 10
+  assert plate.side(base.bottom).normal == -y
+  assert abs(plate.side(base.bottom).center.y + 10) < 0.001
+  sketch tab on: plate.side(base.right)
+    circle at: (0, 0) d: 4
+  cut tab depth: 2
+";
+    let (k, o) = eval(src);
+    let s = o.bodies[0].shape.expect("material");
+    // the cut lands on the side face named by `base.right`
+    let v = k.volume(s).unwrap();
+    assert!(v < 50.0 * 20.0 * 10.0 - 1.0, "{v}");
+}

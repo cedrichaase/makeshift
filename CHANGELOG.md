@@ -7,6 +7,26 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Intent suggestions: `makeshift intents` and the app's Simplify panel**
+  (ADR 0003). What the literals the viewport wrote probably mean, as ranked
+  one-edit rewrites: a rect drawn flush with another rect's side becomes
+  `rect at: rect1.bottom.mid size: (rect1.w, 35) anchor: bottom` (it then
+  follows the other rect; an unnamed one gets a lazy `rect1 = ` binding),
+  a closed chain of lines drawn on the grid becomes a regular `polygon`
+  (`polygon sides: 8 at: (0.5, 23) d: 20 across: flats angle: 22.5deg`) or
+  one closed `polyline`, and a rect sharing a corner is placed on
+  `.corners[i]`. Every suggestion is applied, formatted and re-evaluated
+  first: "exact" ones must give identical meshes, "near misses" (the
+  drawing made exact) report how far the furthest point moves and the
+  volume change. `makeshift intents FILE` lists the exact ones, `--near`
+  adds near misses, `--json` prints them for tools and LLMs, and `--apply
+  ID` writes one. In the app, a **Simplify** button shows how many there
+  are after each render (computed at the lowest priority; a render cancels
+  it); the panel previews a near miss on hover and applies one with a tap
+  as one undoable edit. Design doc principle 1 gains a fourth exception for
+  accepted intents. `makeshift_eval::intent` holds the detectors;
+  `SketchEntity` now carries its entity `id`. `MAKESHIFT_BENCH=selftest-intents`
+  checks the panel end to end.
 - **Members on sketch entity edges** (spec §6.3): a rect side
   (`base.bottom`), a polygon edge (`p.edges[0]`) or a polyline segment
   (`l.segments[1]`) now has `.start` `.end` `.mid` `.length` `.angle`, like

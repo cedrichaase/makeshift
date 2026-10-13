@@ -428,6 +428,11 @@ export class Viewport {
     return this.bodyGhost.children.length ? this.ghostBody : null;
   }
 
+  /** A candidate mesh is shown instead of the last render (read by the self-test). */
+  get isPreviewing(): boolean {
+    return this.previewing;
+  }
+
   /** Highlight what a reference in the code resolves to (empty lists clear it). */
   showReference(faces: number[], edges: number[]): void {
     if (faces.join() === this.refFaces.join() && edges.join() === this.refEdges.join()) return;

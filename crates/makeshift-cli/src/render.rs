@@ -116,7 +116,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     Ok(ok)
 }
 
-fn split_define(kv: &str) -> Result<(String, String), String> {
+pub(crate) fn split_define(kv: &str) -> Result<(String, String), String> {
     let (k, v) = kv
         .split_once('=')
         .ok_or_else(|| format!("`-D {kv}`: expected name=value"))?;

@@ -18,6 +18,7 @@ mod eval;
 pub mod fastener;
 mod features;
 pub mod geom;
+pub mod intent;
 pub mod locks;
 mod members;
 mod offset;
@@ -227,6 +228,9 @@ pub struct SketchUse {
 /// One entity of a sketch block, in sketch coordinates.
 #[derive(Clone, Debug)]
 pub struct SketchEntity {
+    /// Its id: the key of [`Outcome::entity_names`] and
+    /// [`Outcome::entity_stmts`].
+    pub id: u32,
     /// The name it is bound to in the sketch, if any.
     pub name: Option<String>,
     pub kind: &'static str,
@@ -458,6 +462,7 @@ fn sketch_entities(r: &eval::SketchRec) -> Vec<SketchEntity> {
             sketch::Item::Region(_) => None,
         })
         .map(|e| SketchEntity {
+            id: e.id,
             name: names.get(&e.id).map(|s| s.to_string()),
             kind: e.kind,
             construction: e.construction,

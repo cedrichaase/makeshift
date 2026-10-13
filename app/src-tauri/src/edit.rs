@@ -251,6 +251,51 @@ pub fn params(source: &str) -> Vec<ParamRow> {
         .collect()
 }
 
+/// One verified intent for the Simplify panel (ADR 0003): what the
+/// viewport-written literals probably mean, as an edit (UTF-16 offsets).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct IntentRow {
+    pub id: String,
+    pub kind: String,
+    /// `exact` (same shape) or `near-miss` (changes it slightly).
+    pub class: String,
+    pub score: f64,
+    pub title: String,
+    pub detail: String,
+    /// The rewritten statement as it will read.
+    pub code: String,
+    pub changes: Vec<Change>,
+    /// The source the intent is about, for highlighting.
+    pub covers: Vec<[u32; 2]>,
+    /// Alternatives for the same source share a group.
+    pub group: Option<String>,
+    /// Near misses: how far the furthest drawn point moves (mm), and the
+    /// volume change (mm³).
+    pub moved: Option<f64>,
+    pub volume_change: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+pub struct IntentsResult {
+    pub intents: Vec<IntentRow>,
+    /// Why there are none (the source does not evaluate, no kernel).
+    pub message: Option<String>,
+    /// A render came in meanwhile: the result was dropped.
+    pub stale: bool,
+}
+
+/// A byte-range edit as a UTF-16 change for the frontend.
+pub fn utf16_change(pos: &Offsets, range: TextRange, insert: &str) -> Change {
+    let (from, to) = pos.range16(range);
+    Change { from, to, insert: insert.to_string() }
+}
+
+/// A byte range as UTF-16 `[from, to]`.
+pub fn utf16_span(pos: &Offsets, range: TextRange) -> [u32; 2] {
+    let (from, to) = pos.range16(range);
+    [from, to]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

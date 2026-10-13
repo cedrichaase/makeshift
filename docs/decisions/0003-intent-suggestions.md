@@ -58,14 +58,19 @@ Simplify panel show the same ranked list.**
 - **Ranking: score = evidence × payoff,** hand-tuned, in (0, 1]:
   - `flush-rect` 0.9 (a side and its length: three coordinates coincide),
     `corner-rect` 0.6 (two coordinates);
-  - `regular-polygon` 0.9 × (1 − 0.5 · deviation / tolerance), where the
-    tolerance is 6 % of the size, clamped to 0.25–1.25 mm;
+  - `regular-polygon` 0.9 × (1 − 0.5 · deviation / tolerance) × min(1,
+    0.6 + 0.05 · corners) × (0.9 if the rotation is the drawing's own),
+    where the tolerance is 6 % of the size (at least ¾ of the drawing's
+    grid step), clamped to 0.25–1.25 mm. Fewer corners are less evidence,
+    and a rotation taken from the drawing is one more fitted value
+    (2026-10-14);
   - `closed-polyline` 0.4 (shorter, but states no new relationship).
   Ties go in source order, so the list is deterministic.
 - **Fitting drawn polygons:** centre, size and rotation are snapped to
   values people mean (half a step of the grid the corners lie on, so
   0.5 mm for a 1 mm grid; multiples of 15° and of half a
-  sector), even polygons are measured across flats and odd ones across
+  sector, or the drawing's own rotation to the nearest degree when it is
+  more than 2° from all of those), even polygons are measured across flats and odd ones across
   corners. Drawing on a grid scatters each corner by up to half a step,
   so all fits whose RMS deviation is within a noise band of the best are
   treated as equally likely, and the one with the roundest numbers wins

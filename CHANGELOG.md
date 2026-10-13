@@ -512,6 +512,16 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Regular polygons drawn at a tilt** (ADR 0003): a triangle drawn by eye
+  and turned about 53° got no "make it regular" suggestion, because the fit
+  only tried round rotations (multiples of 15° and of half a sector), and
+  45° or 60° moved a corner 1 mm, past the tolerance. A shape whose tilt is
+  more than 2° from every round angle now keeps it, to the nearest degree:
+  `polygon sides: 3 at: (-15.5, 2) d: 13 angle: 53deg`, corners within
+  0.45 mm. Such fits rank lower (a rotation taken from the drawing is one
+  more fitted value), and so do polygons with few corners, which are less
+  evidence; a triangle still ranks above its plain `polyline` rewrite.
+  Intent ids are now unique (a second variant on the same line gets `-2`).
 - **Regular polygons drawn on a finer grid** (ADR 0003): an octagon drawn
   on a 0.5 mm grid, 7.5 mm across flats, got no "make it regular"
   suggestion, because the fit only tried centres on a 0.5 mm grid and its

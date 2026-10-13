@@ -254,3 +254,38 @@ fn an_octagon_drawn_on_a_half_millimetre_grid() {
     assert_eq!(i.class, Class::NearMiss);
     assert!(i.volume_change.unwrap().abs() > 1.0, "{i:?}");
 }
+
+/// A triangle drawn by eye at a tilt that is no round angle (about 53°):
+/// regular to 0.4 mm, but 1 mm off at 45° or 60°.
+#[test]
+fn a_tilted_triangle() {
+    let src = "\
+makeshift 0.1
+
+sketch base on: xy
+  rect at: (-15, 0) size: (30, 30)
+
+body plate
+  p = extrude base by: 3
+  sketch sketch1 on: p.end
+    l1 = line from: (-22, 3) to: (-12, 7)
+    l2 = line from: l1.end to: (-13, -4)
+    l3 = line from: l2.end to: l1.start
+  cut sketch1 depth: through
+";
+    let found = intents(src);
+    let ids: Vec<&str> = found.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["regular-polygon@9", "closed-polyline@9"],
+        "{found:#?}"
+    );
+    let t = &found[0];
+    assert!(t.title.contains("regular triangle"), "{}", t.title);
+    assert!(t.detail.contains("turned 53°"), "{}", t.detail);
+    assert_eq!(t.code, "polygon sides: 3 at: (-15.5, 2) d: 13 angle: 53deg");
+    assert!(t.moved.unwrap() < 0.5, "{t:?}");
+    // less evidence than an octagon on a round angle
+    assert!(t.score < 0.6, "{}", t.score);
+    applies(src, t);
+}

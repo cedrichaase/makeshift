@@ -580,6 +580,7 @@ impl Kernel for OcctKernel {
                 angle,
             } => (1, origin, axis, angle),
             Transform::Mirror { origin, normal } => (2, origin, normal, 0.0),
+            Transform::Scale { origin, factors } => (3, origin, factors, 0.0),
         };
         let mut raw = Vec::new();
         let out = ffi::transform_shape(

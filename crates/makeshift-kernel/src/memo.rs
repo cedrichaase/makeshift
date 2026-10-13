@@ -193,6 +193,7 @@ impl Key {
                 angle,
             } => self.u32(1).v3(origin).v3(axis).f(angle),
             Transform::Mirror { origin, normal } => self.u32(2).v3(origin).v3(normal),
+            Transform::Scale { origin, factors } => self.u32(3).v3(origin).v3(factors),
         }
     }
 }

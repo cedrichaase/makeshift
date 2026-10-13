@@ -170,7 +170,7 @@ pub struct Region {
     pub program: Vec<RegionOp>,
 }
 
-/// A rigid transform or reflection.
+/// A rigid transform, reflection or scaling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Transform {
     Translate(Vec3),
@@ -185,6 +185,12 @@ pub enum Transform {
     Mirror {
         origin: Vec3,
         normal: Vec3,
+    },
+    /// Scaling about `origin` by `factors` along world x, y and z (all
+    /// positive). Unequal factors turn analytic surfaces into B-splines.
+    Scale {
+        origin: Vec3,
+        factors: Vec3,
     },
 }
 

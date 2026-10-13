@@ -70,6 +70,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "intersect": [],
     Feature "move": ["by"],
     Feature "rotate": ["by", "axis", "angle"],
+    Feature "scale": ["by"],
     // standard library (§6.5, §9, §10.1)
     Function "grid": ["count", "pitch", "at"],
     Function "polar": ["count", "r", "start"],

@@ -388,6 +388,7 @@ impl Evaluator<'_> {
             "hole" => self.hole(body, args),
             "mirror" => self.mirror(body, args),
             "move" | "rotate" => self.move_rotate(body, args),
+            "scale" => self.scale(body, args),
             "join" | "subtract" | "intersect" => self.body_bool(body, args),
             "push" => self.push(body, args),
             other => err(format!("unknown feature `{other}`"), args.head_range),
@@ -1353,6 +1354,45 @@ impl Evaluator<'_> {
             c.unary(res);
         }
         self.commit(body, c, op, args, vec![])
+    }
+
+    /// `scale by: k` or `by: (kx, ky, kz)`, about the world origin like
+    /// `rotate` (spec §7.1).
+    fn scale(&mut self, body: usize, args: &Args) -> EResult<Value> {
+        let Some(shape) = self.bodies[body].timeline.current() else {
+            return err("`scale` before any material", args.head_range);
+        };
+        let (v, r) = self.need(args, "by")?;
+        let factors = match v {
+            Value::Tuple(_) => {
+                let t = self.tuple_n(v, 3, r, "scale by:")?;
+                [
+                    self.to_number(&t[0], r)?,
+                    self.to_number(&t[1], r)?,
+                    self.to_number(&t[2], r)?,
+                ]
+            }
+            v => [self.to_number(v, r)?; 3],
+        };
+        if factors.iter().any(|&f| !(f > 0.0)) {
+            return err(
+                "scale factors must be positive (use `mirror` to reflect)",
+                r,
+            );
+        }
+        let mut c = self.composite(body);
+        let res = self
+            .k
+            .transform(
+                shape,
+                Transform::Scale {
+                    origin: [0.0; 3],
+                    factors,
+                },
+            )
+            .map_err(|e| self.kfail(args, &["by"], e))?;
+        c.unary(res);
+        self.commit(body, c, "scale", args, vec![])
     }
 
     fn body_bool(&mut self, body: usize, args: &Args) -> EResult<Value> {

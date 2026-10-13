@@ -81,7 +81,7 @@ export interface RefResult {
   reference: string;
   /** Global edge ids the reference resolves to (the selection after an expansion). */
   edges: number[];
-  /** Global face ids, for a face expansion (Same feature). Absent from older backends. */
+  /** Global face ids, for a face expansion (Whole feature). Absent from older backends. */
   faces?: number[];
   stability: "generator" | "selector" | "pick";
   /** Lazy bindings to insert first, in source order (spec §13). */

@@ -106,7 +106,7 @@ pub struct RefResult {
     pub reference: String,
     /// Global edge ids the reference resolves to (empty for faces).
     pub edges: Vec<u32>,
-    /// Global face ids it resolves to (`select_faces` with Same feature).
+    /// Global face ids it resolves to (`select_faces` with Whole feature).
     pub faces: Vec<u32>,
     /// `generator`, `selector` or `pick` (spec §8).
     pub stability: String,

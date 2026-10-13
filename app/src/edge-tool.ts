@@ -8,8 +8,10 @@
 //   dragging, candidate sources are rendered off-editor (latest wins) and
 //   shown as a preview; the release commits the last value that evaluated,
 //   as one undoable edit (no broken commits). Dragging to 0 removes the line.
-// - The context bar toggles Fillet | Chamfer, offers Loop / Parallel, takes a
-//   typed value, and deletes.
+// - The context bar toggles Fillet | Chamfer, offers the selection chips
+//   (Loop / Parallel / Whole feature; Whole feature / Edges between for
+//   faces), takes a typed value, and deletes. Hovering a chip previews what
+//   it would select.
 
 import { selectFaces, selectReference, type Expansion, type RefResult } from "./bridge";
 import type { ChangeTracker, TextChange } from "./editor";
@@ -35,6 +37,19 @@ import type { EdgeFrame, Viewport } from "./viewport";
 
 /** The snap for radius / distance drags; Alt gives 0.01 mm. */
 const GRID_MM = 0.5;
+
+/** How long the pointer rests on a chip before its preview is resolved. */
+const CHIP_PREVIEW_MS = 120;
+
+/** A selection chip (design doc §3.3): widens edges, or faces (`shared` gives edges). */
+type Chip = Expansion | "shared";
+
+const CHIP_LABEL: Record<Chip, string> = {
+  loop: "Loop",
+  parallel: "Parallel",
+  feature: "Whole feature",
+  shared: "Edges between",
+};
 
 export interface Rendered {
   data: MeshData;
@@ -68,7 +83,7 @@ type Context =
       ref: RefResult | null;
     }
   | { kind: "op"; body: string }
-  /** Faces: only the Same feature / Shared chips (design doc §3.3). */
+  /** Faces: only the Whole feature / Edges between chips (design doc §3.3). */
   | { kind: "faces"; body: string; faces: number[]; ref?: string };
 
 export class EdgeTool {
@@ -84,6 +99,11 @@ export class EdgeTool {
   private reselectAt: number | null = null;
   private dragging = false;
   private seq = 0;
+  /** Chip results for the source they were resolved against; hover and click share them. */
+  private chipSource = "";
+  private chipResults = new Map<string, Promise<RefResult>>();
+  /** The chip under the pointer, while its preview is pending or shown. */
+  private hoverChip: string | null = null;
 
   constructor(d: EdgeToolDeps) {
     this.d = d;
@@ -145,15 +165,15 @@ export class EdgeTool {
     if (faces.length) this.d.viewport.setSelection(faces.map((f) => ({ kind: "face", id: f.id })));
   }
 
-  private async resolve(r: Rendered, body: string, edges: number[], expand: Expansion | null = null): Promise<void> {
+  private async resolve(r: Rendered, body: string, edges: number[]): Promise<void> {
     const mine = ++this.seq;
     let res: RefResult;
     try {
-      res = await selectReference(r.source, body, edges, expand, null);
+      res = await selectReference(r.source, body, edges, null, null);
     } catch (e) {
       res = { ok: false, reference: "", edges, stability: "pick", bindings: [], message: String(e) };
     }
-    if (!res.ok && !expand && edges.length === 1) {
+    if (!res.ok && edges.length === 1) {
       // Outside Tauri or on failure: the render's own single-edge reference.
       const own = r.data.meta.edges?.[edges[0]]?.reference;
       if (own) res = { ok: true, reference: own, edges, stability: "generator", bindings: [], message: null };
@@ -163,11 +183,6 @@ export class EdgeTool {
       this.d.status(`no reference for this selection: ${res.message ?? "unknown"}`, true);
       return;
     }
-    if (expand) {
-      this.expanded = res;
-      this.d.viewport.setSelection(res.edges.map((id) => ({ kind: "edge", id })));
-      return;
-    }
     if (this.ctx?.kind === "edges" && sameSet(this.ctx.edges, edges)) {
       this.ctx.ref = res;
       this.render();
@@ -175,34 +190,87 @@ export class EdgeTool {
   }
 
   /**
-   * Same feature / Shared for selected faces (design doc §3.3): the faces of
-   * the feature, shown with their reference, or the edges between two face
-   * sets, which then get the fillet/chamfer bar with that reference.
+   * What a chip gives for the current selection (design doc §3.3), resolved
+   * once per source and selection: Whole feature on a face gives the faces of
+   * its feature, every other chip gives edges (Edges between: the edges
+   * between two face sets).
    */
-  private async widenFaces(r: Rendered, body: string, faces: number[], how: "feature" | "shared"): Promise<void> {
-    const mine = ++this.seq;
-    let res: RefResult;
-    try {
-      res = await selectFaces(r.source, body, faces, how);
-    } catch (e) {
-      res = { ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: String(e) };
+  private chipResult(r: Rendered, body: string, ids: number[], faces: boolean, chip: Chip): Promise<RefResult> {
+    if (r.source !== this.chipSource) {
+      this.chipSource = r.source;
+      this.chipResults.clear();
     }
+    const key = chipKey(body, ids, faces, chip);
+    let res = this.chipResults.get(key);
+    if (!res) {
+      const ask =
+        faces && (chip === "feature" || chip === "shared")
+          ? selectFaces(r.source, body, ids, chip)
+          : selectReference(r.source, body, ids, chip as Expansion, null);
+      res = ask.catch((e): RefResult => ({ ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: String(e) }));
+      this.chipResults.set(key, res);
+    }
+    return res;
+  }
+
+  /**
+   * Apply a chip: select what it gives. Faces show their reference in the
+   * bar; edges get the fillet/chamfer bar with that reference.
+   */
+  private async applyChip(r: Rendered, body: string, ids: number[], faces: boolean, chip: Chip): Promise<void> {
+    const mine = ++this.seq;
+    const res = await this.chipResult(r, body, ids, faces, chip);
     if (mine !== this.seq) return;
     if (!res.ok) {
-      this.d.status(`${how === "feature" ? "Same feature" : "Shared"}: ${res.message ?? "no reference"}`, true);
+      this.d.status(`${CHIP_LABEL[chip]}: ${res.message ?? "no reference"}`, true);
       return;
     }
-    if (how === "shared") {
+    if (!(faces && chip === "feature")) {
       this.expanded = res;
       this.d.viewport.setSelection(res.edges.map((id) => ({ kind: "edge", id })));
       return;
     }
-    const ids = res.faces ?? [];
-    this.d.viewport.setSelection(ids.map((id) => ({ kind: "face", id })));
-    if (this.ctx?.kind === "faces" && sameSet(this.ctx.faces, ids)) {
+    const got = res.faces ?? [];
+    this.d.viewport.setSelection(got.map((id) => ({ kind: "face", id })));
+    if (this.ctx?.kind === "faces" && sameSet(this.ctx.faces, got)) {
       this.ctx.ref = res.reference;
       this.render();
     }
+  }
+
+  /** A chip button: click applies it, resting the pointer on it previews it. */
+  private chip(chip: Chip, title: string, body: string, ids: number[], faces: boolean, hint: HTMLElement): HTMLButtonElement {
+    const r = this.d.rendered();
+    const b = button(CHIP_LABEL[chip], () => r && void this.applyChip(r, body, ids, faces, chip), title);
+    const key = chipKey(body, ids, faces, chip);
+    b.addEventListener("pointerenter", () => {
+      if (!r) return;
+      this.hoverChip = key;
+      setTimeout(async () => {
+        if (this.hoverChip !== key) return;
+        const res = await this.chipResult(r, body, ids, faces, chip);
+        if (this.hoverChip !== key) return;
+        if (!res.ok) {
+          hint.textContent = `no reference: ${res.message ?? "unknown"}`;
+          return;
+        }
+        const gotFaces = faces && chip === "feature" ? (res.faces ?? []) : [];
+        const gotEdges = gotFaces.length ? [] : res.edges;
+        this.d.viewport.showChipPreview(gotFaces, gotEdges);
+        hint.textContent = gotFaces.length ? `${count(gotFaces.length, "face")} · ${res.reference}` : `${count(gotEdges.length, "edge")} · ${res.reference}`;
+      }, CHIP_PREVIEW_MS);
+    });
+    b.addEventListener("pointerleave", () => {
+      if (this.hoverChip !== key) return;
+      this.endChipPreview();
+      hint.textContent = "";
+    });
+    return b;
+  }
+
+  private endChipPreview(): void {
+    this.hoverChip = null;
+    this.d.viewport.showChipPreview([], []);
   }
 
   /** The fillet/chamfer statement the current context edits, if it exists (live document). */
@@ -317,29 +385,28 @@ export class EdgeTool {
   private render(): void {
     const ctx = this.ctx;
     this.bar.replaceChildren();
+    // The chip under the pointer goes away with the bar it was in.
+    this.endChipPreview();
+    const hint = el("span", "chip-hint");
     if (!ctx) {
       this.bar.hidden = true;
       this.handle.hidden = true;
       return;
     }
     if (ctx.kind === "faces") {
-      // Faces: widen them (design doc §3.3); Shared turns them into edges.
-      const r = this.d.rendered();
-      if (ctx.faces.length === 1) {
-        const b = button("Same feature", () => r && void this.widenFaces(r, ctx.body, ctx.faces, "feature"));
-        b.title = "all faces of this feature (e.g. boss.sides)";
-        this.bar.append(b);
-      } else {
-        const b = button("Shared", () => r && void this.widenFaces(r, ctx.body, ctx.faces, "shared"));
-        b.title = "the edges between these faces (edge(a, b)), to fillet or chamfer";
-        this.bar.append(b);
-      }
+      // Faces: widen them (design doc §3.3); Edges between turns them into edges.
+      this.bar.append(
+        ctx.faces.length === 1
+          ? this.chip("feature", "select every face of this feature (e.g. boss.sides)", ctx.body, ctx.faces, true, hint)
+          : this.chip("shared", "select the edges where these faces meet (edge(a, b)), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
+      );
       if (ctx.ref) {
         const ref = el("span", "ref");
         ref.textContent = ctx.ref;
         ref.title = "the reference these faces have in code (spec §8)";
         this.bar.append(ref);
       }
+      this.bar.append(hint);
       this.bar.hidden = false;
       this.handle.hidden = true;
       return;
@@ -396,19 +463,12 @@ export class EdgeTool {
         this.bar.append(size);
       }
       const titles = {
-        loop: "all edges of the face",
-        parallel: "all straight edges of this feature parallel to this one",
-        feature: "all edges of this feature (F.edges)",
+        loop: "select all edges of the face",
+        parallel: "select all straight edges of this feature parallel to this one",
+        feature: "select every edge of this feature (F.edges)",
       };
-      for (const [name, how] of [
-        ["Loop", "loop"],
-        ["Parallel", "parallel"],
-        ["Same feature", "feature"],
-      ] as const) {
-        const r = this.d.rendered();
-        const b = button(name, () => r && void this.resolve(r, ctx.body, ctx.edges, how));
-        b.title = titles[how];
-        this.bar.append(b);
+      for (const how of ["loop", "parallel", "feature"] as const) {
+        this.bar.append(this.chip(how, titles[how], ctx.body, ctx.edges, false, hint));
       }
     }
     if (op) {
@@ -419,7 +479,7 @@ export class EdgeTool {
     ref.textContent = ctx.kind === "edges" ? (ctx.ref?.reference ?? "…") : (op?.reference ?? "");
     if (ctx.kind === "edges" && ctx.ref?.stability === "pick") ref.classList.add("fragile");
     ref.title = "the reference written into the code (spec §8)";
-    this.bar.append(ref);
+    this.bar.append(ref, hint);
     this.bar.hidden = false;
 
     this.handle.hidden = !(ctx.kind === "edges" && ctx.ref && !(op && !op.value));
@@ -554,6 +614,14 @@ function round2(v: number): number {
 
 function sameSet(a: number[], b: number[]): boolean {
   return a.length === b.length && [...a].sort((x, y) => x - y).every((x, i) => x === [...b].sort((p, q) => p - q)[i]);
+}
+
+function chipKey(body: string, ids: number[], faces: boolean, chip: Chip): string {
+  return `${body}|${faces ? "f" : "e"}|${chip}|${[...ids].sort((a, b) => a - b).join(",")}`;
+}
+
+function count(n: number, what: string): string {
+  return `${n} ${what}${n === 1 ? "" : "s"}`;
 }
 
 function lineStart(doc: string, pos: number): number {

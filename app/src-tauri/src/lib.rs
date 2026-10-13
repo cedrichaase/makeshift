@@ -12,8 +12,8 @@
 //!   edge ids of a render of exactly `source`), optionally widened by an
 //!   expansion (`"loop"`, `"parallel"`), verified by re-evaluation
 //!   (`model.rs`, `makeshift_eval::refwriter`).
-//! - `select_faces(source, body, faces, expand)` → `RefResult`: Same
-//!   feature (`"feature"`) or Shared (`"shared"`) for selected faces.
+//! - `select_faces(source, body, faces, expand)` → `RefResult`: Whole
+//!   feature (`"feature"`) or Edges between (`"shared"`) for selected faces.
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
@@ -267,7 +267,7 @@ fn select_reference_now(
 }
 
 /// Widen viewport-selected faces (design doc §3.3): `expand` is `"feature"`
-/// (Same feature: the faces of one face's feature) or `"shared"` (the edges
+/// (Whole feature: the faces of one face's feature) or `"shared"` (the edges
 /// between two face sets). Waits for its turn behind [`EVAL`].
 #[tauri::command]
 async fn select_faces(source: String, body: String, faces: Vec<u32>, expand: String) -> mesh::RefResult {

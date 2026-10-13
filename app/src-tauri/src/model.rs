@@ -689,7 +689,7 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
     match expand {
         "feature" => {
             let [f] = local[..] else {
-                return Err("Same feature starts from exactly one face".into());
+                return Err("Whole feature starts from exactly one face".into());
             };
             let set = w.expand_face(f)?;
             drop(w);
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(r.edges.len(), 4);
         assert!(!select_faces(src, "t", &[side], "shared").ok);
         assert!(!select_faces(src, "t", &[side], "nope").ok);
-        // Same feature from an edge: every edge of the feature
+        // Whole feature from an edge: every edge of the feature
         let e = edge_by_ref(&meta, "edge(b.top, boss.side(r.right))").id;
         let r = select_reference(src, "t", &[e], Some("feature"), None);
         assert!(r.ok, "{:?}", r.message);

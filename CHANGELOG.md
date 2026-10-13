@@ -498,6 +498,12 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **Selection chips renamed and previewed** (design doc §3.3): **Same
+  feature** is now **Whole feature** and **Shared** is now **Edges
+  between**, named for what they select. Resting the pointer on a chip (or
+  hovering the Apple Pencil) highlights what it would select and shows the
+  count and reference in the bar (`4 edges · edge(b.top, boss.sides)`);
+  the click reuses that result. `Viewport.showChipPreview`.
 - **The app reuses unchanged work between renders** (ADR 0002). It keeps
   one kernel for its lifetime and caches every kernel op, plus validity
   checks and viewport meshes, so a re-render only redoes what the edit

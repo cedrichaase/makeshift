@@ -166,12 +166,19 @@ one short, stable reference instead of a list of picks:
 |---|---|---|---|
 | **Loop** | one edge selected | all edges of the face on the visible side | `plate.top.edges` |
 | **Parallel** | one straight edge selected | all straight edges of that feature with the same direction | `b.edges.parallel(z)` |
-| **Same feature** | one face selected | all faces of the feature | `boss.sides` / `vents.sides` |
-| **Shared** | two face sets selected | the edges between them | `edge(blk.top, pockets.sides)` |
+| **Whole feature** | one face (or edge) selected | all faces (or edges) of the feature | `boss.sides` / `vents.sides` |
+| **Edges between** | two face sets selected | the edges between them | `edge(blk.top, pockets.sides)` |
 
 The vocabulary is small on purpose: these four cover the corpus' fillets
 and chamfers (`fillet b.edges.parallel(z)`, `edge(k.bottom, k.side +
 g.sides)`). Anything subtler is written in code.
+
+Chips are named for what they select, not for the selector they write
+(they were "Same feature" and "Shared" until 2026-10-13). Resting the
+pointer on a chip previews its result before the click: the faces or edges
+light up in the hover colour, and the bar says how many and which
+reference they get (`4 edges · edge(blk.top, pockets.sides)`). On iPad a
+hovering pencil does the same; a tap applies at once.
 
 ### 3.4 How a selection becomes a reference
 
@@ -841,7 +848,7 @@ Each step is usable on its own and keeps the corpus green.
   pending user confirmation). Snapping to other bodies' faces and the
   overflow menu are open.
 - **Also done:** push for faces without a literal, sketch-dimension side
-  drags, Same feature / Shared (§3.3), delete with "delete dependants"
+  drags, Whole feature / Edges between with hover preview (§3.3), delete with "delete dependants"
   (§4.4), the Parameters drawer (§7.4), F2 rename, errors located in the
   model, and body visibility (§4.5).
 - **Not started:** step 9 (the iPad layout; the Parameters drawer from it

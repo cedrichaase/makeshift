@@ -82,8 +82,9 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°; the
   rings sit on the world axes through the origin, which `rotate` turns
   about).
-- Selecting faces shows **Same feature** / **Shared** chips; edges show the
-  fillet/chamfer bar with **Loop**, **Parallel** and **Same feature**.
+- Selecting faces shows **Whole feature** / **Edges between** chips; edges
+  show the fillet/chamfer bar with **Loop**, **Parallel** and **Whole
+  feature**. Resting the pointer on a chip previews what it selects.
 - Sketch tools (strip on the viewport): Select (V), Line (L), Rectangle
   (R), Circle (C), and xy / xz / yz datum planes. With Select, a picked
   line, arc or slot shows point handles, a rotation knob, and length /
@@ -144,7 +145,7 @@ triangles) to stderr and quits.
 | `src/bridge.ts` | Tauri `invoke` wrappers |
 | `src/selection.ts` | selection model (faces, edges, bodies) |
 | `src/face-push.ts`, `src/prism.ts`, `src/preview-loop.ts` | push/pull text plans (literal, param, sketch dimension, `push`), the prism ghost, preview-then-commit |
-| `src/edge-tool.ts`, `src/edge-ops.ts` | fillet/chamfer handle and context bar; Loop, Parallel, Same feature, Shared |
+| `src/edge-tool.ts`, `src/edge-ops.ts` | fillet/chamfer handle and context bar; Loop, Parallel, Whole feature, Edges between, with hover preview |
 | `src/body-gizmo.ts`, `src/body-ops.ts` | body move/rotate gizmo and its `move` / `rotate` text plans |
 | `src/sketch-tool.ts`, `src/sketch-text.ts` | sketching on faces, the bed and datum planes; extrude/cut from a sketch |
 | `src/sketch-edit.ts`, `src/sketch-lines.ts` | line tool, point drags, rotation knobs, locks, hint settling |

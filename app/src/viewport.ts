@@ -177,6 +177,9 @@ export class Viewport {
   /** Faces and edges a reference under the editor's caret resolves to (design doc §3.5). */
   private refFaces: number[] = [];
   private refEdges: number[] = [];
+  /** What a context-bar chip would select, while the pointer is over it. */
+  private chipFaces: number[] = [];
+  private chipEdges: number[] = [];
   /** Where the current error is, in the last good model (spec §13). */
   private readonly errorMesh: Mesh;
   private readonly errorEdges: Mesh;
@@ -346,6 +349,8 @@ export class Viewport {
     this.previewing = false;
     this.refFaces = [];
     this.refEdges = [];
+    this.chipFaces = [];
+    this.chipEdges = [];
     this.errFaces = [];
     this.errEdges = [];
     const before = this.data?.meta ?? null;
@@ -433,6 +438,18 @@ export class Viewport {
   }
 
   /**
+   * Preview what a selection chip (Loop, Whole feature, …) would select, in
+   * the hover colour, apart from the caret's reference (empty lists clear it).
+   */
+  showChipPreview(faces: number[], edges: number[]): void {
+    if (faces.join() === this.chipFaces.join() && edges.join() === this.chipEdges.join()) return;
+    this.chipFaces = faces;
+    this.chipEdges = edges;
+    this.refreshOverlays();
+    this.requestRender();
+  }
+
+  /**
    * Show where an error is (spec §13): faces and edges of the last good
    * model, in red (empty lists clear it).
    */
@@ -514,8 +531,8 @@ export class Viewport {
     this.setOverlay(this.selectMesh, faces);
     this.setEdgeOverlay(this.selectEdges, edges);
     const h = this.hovered && !this.selection.some((s) => sameItem(s, this.hovered!)) ? this.hovered : null;
-    this.setOverlay(this.hoverMesh, new Set([...(h?.kind === "face" ? [h.id] : []), ...this.refFaces]));
-    this.setEdgeOverlay(this.hoverEdges, [...(h?.kind === "edge" ? [h.id] : []), ...this.refEdges]);
+    this.setOverlay(this.hoverMesh, new Set([...(h?.kind === "face" ? [h.id] : []), ...this.refFaces, ...this.chipFaces]));
+    this.setEdgeOverlay(this.hoverEdges, [...(h?.kind === "edge" ? [h.id] : []), ...this.refEdges, ...this.chipEdges]);
     this.setOverlay(this.errorMesh, new Set(this.errFaces));
     this.setEdgeOverlay(this.errorEdges, this.errEdges);
   }

@@ -168,6 +168,16 @@ button, select {
   white-space: nowrap;
 }
 .context-bar .ref.fragile { color: #e5c07b; }
+/* What the chip under the pointer would select, in the preview's hover colour. */
+.context-bar .chip-hint {
+  color: #7fb8ff;
+  font-size: 11px;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-bar .chip-hint:empty { display: none; }
 
 .context-bar .dims { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 

@@ -218,7 +218,8 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   then edits the last body; add `MAKESHIFT_TRACE=1` to see each render's
   cache counters, cancelled ones included), `selftest-intents` (the Simplify
   panel on a viewport-drawn stand: the badge, a near miss previewed on
-  hover, two suggestions applied and undone), `selftest-progress` (example
+  hover, two suggestions applied and undone; `selftest-clippy` runs it
+  with the `Clippy=1` easter-egg look), `selftest-progress` (example
   13 at 4 × 3: the progress bar shows, only grows, and goes), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus

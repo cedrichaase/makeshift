@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cards, effect, type IntentRow } from "./intents";
+import { cards, clippyLine, effect, type IntentRow } from "./intents";
 
 const row = (id: string, over: Partial<IntentRow> = {}): IntentRow => ({
   id,
@@ -38,6 +38,17 @@ describe("Simplify cards", () => {
     );
     expect(effect(row("c", { class: "near-miss", moved: 0.4, volume_change: -1346.4 }))).toBe(
       "changes shape · moves ≤ 0.40 mm · −1,346 mm³",
+    );
+  });
+});
+
+describe("Clippy", () => {
+  it("says a title as what you are trying to do", () => {
+    expect(clippyLine("Make `l1`–`l8` a regular octagon")).toBe(
+      "It looks like you're trying to make `l1`–`l8` a regular octagon.",
+    );
+    expect(clippyLine("Anchor this rect to the bottom of `rect1`.")).toBe(
+      "It looks like you're trying to anchor this rect to the bottom of `rect1`.",
     );
   });
 });

@@ -197,6 +197,12 @@ export async function benchConfig(): Promise<string | null> {
   return new URLSearchParams(location.search).get("bench");
 }
 
+/** Easter eggs switched on in `makeshift.ini` (`easter_eggs.rs`); in a browser, by `?clippy`. */
+export async function easterEggs(): Promise<{ clippy: boolean }> {
+  if (inTauri) return invoke<{ clippy: boolean }>("easter_eggs");
+  return { clippy: new URLSearchParams(location.search).has("clippy") };
+}
+
 export async function appReady(): Promise<number> {
   return inTauri ? invoke<number>("app_ready") : performance.now();
 }

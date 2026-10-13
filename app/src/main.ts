@@ -4,6 +4,7 @@ import {
   benchConfig,
   benchMesh,
   cancelRender,
+  easterEggs,
   exportFile,
   forgetFile,
   inTauri,
@@ -486,6 +487,11 @@ async function main(): Promise<void> {
     },
     status: (t, e) => setStatus(t, e),
     opened: () => customizer.setOpen(false),
+  });
+  // easter egg: `Clippy=1` in makeshift.ini tells the same panel as a paperclip
+  const eggs = easterEggs();
+  void eggs.then((e) => {
+    if (e.clippy) intentsPanel.setLook("clippy");
   });
   // the two drawers share the corner: opening Parameters closes Simplify
   $("params").addEventListener("click", () => {
@@ -1235,10 +1241,11 @@ async function main(): Promise<void> {
     out.final_text = doc();
     log(`SELFTEST-EDITOR ${JSON.stringify(out)}`);
     await quit();
-  } else if (bench === "selftest-intents") {
+  } else if (bench === "selftest-intents" || bench === "selftest-clippy") {
     // The Simplify panel end to end (ADR 0003): a part as the viewport draws
     // it gets its intents after the render; a near miss previews on hover;
     // Apply rewrites the text in one undo step; the list follows.
+    // `selftest-clippy` runs the same with the easter-egg look.
     const settle = async (pred: () => boolean, ms = 30000) => {
       const end = Date.now() + ms;
       while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
@@ -1246,6 +1253,9 @@ async function main(): Promise<void> {
     };
     const doc = () => editor.view.state.doc.toString();
     const out: Record<string, unknown> = {};
+    await eggs;
+    intentsPanel.setLook(bench === "selftest-clippy" ? "clippy" : "panel");
+    out.look = bench === "selftest-clippy" ? "clippy" : "panel";
     const src =
       "makeshift 0.1\n\nsketch sketch1 on: xy\n  rect at: (0, -2.5) size: (50, 115)\n\nbody body1\n" +
       "  extrude1 = extrude sketch1 by: 25\n  sketch sketch2 on: extrude1.end\n" +

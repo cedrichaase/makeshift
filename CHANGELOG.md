@@ -7,6 +7,14 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Members on sketch entity edges** (spec §6.3): a rect side
+  (`base.bottom`), a polygon edge (`p.edges[0]`) or a polyline segment
+  (`l.segments[1]`) now has `.start` `.end` `.mid` `.length` `.angle`, like
+  a `line`, so `rect at: base.bottom.mid … anchor: bottom` works instead of
+  failing with `entity edge has no member .mid`. Points are in sketch
+  coordinates like `.corners`; a rect side runs corner to corner and a
+  polyline segment point to point, ignoring `round:`. Edges still name side
+  faces in `plate.side(base.bottom)`.
 - **Render progress bar in the app**: a thin line along the bottom of the
   window fills while a render runs (document renders and drag previews),
   shown only once a render takes over 150 ms so quick ones don't flash it.

@@ -357,12 +357,18 @@ and `d:` / `r:` / `w:` for single dimensions.
 | `line` | `from:` `to:` | `.start` `.end` `.mid` `.length` `.angle` |
 | `arc` | `from:` `to:` and one of `through:` / `r:`; or `at:` `r:` `start:` `end:` (angles) | `.start` `.end` `.center` `.r` |
 | `circle` | `at:` and `d:` or `r:` | `.center` `.d` `.r` |
-| `rect` | `at:` `size:` `anchor:` (default `center`) `round:` `angle:` | `.left` `.right` `.top` `.bottom` (edges), `.corners` (bl, br, tr, tl), `.center` `.w` `.h`, `.inset(d)` |
+| `rect` | `at:` `size:` `anchor:` (default `center`) `round:` `angle:` | `.left` `.right` `.top` `.bottom` (edges, each with `.start` `.end` `.mid` `.length` `.angle`), `.corners` (bl, br, tr, tl), `.center` `.w` `.h`, `.inset(d)` |
 | `slot` | `from:` `to:` `w:` | `.start` `.end` |
 | `polygon` | `sides:` `at:` `d:` `across:` (`corners` default, or `flats`) `angle:` | `.corners` `.edges` |
 | `polyline` | `points:` `closed:` `round:` | `.segments` `.points` |
 | `text` | subject string; `at:` `size:` `font:` `align:` (`left` / `center` / `right`) `valign:` (`baseline` / `center` / `top` / `bottom`) | `.bounds` |
 | `offset` | subject entity; `by:` (negative goes inward) | — |
+
+Entity edges (rect sides, polygon `.edges`, polyline `.segments`) read like
+a `line`: `.start` `.end` `.mid` `.length` `.angle`, in sketch coordinates
+like `.corners`, running counter-clockwise round a rect (`.bottom` goes from
+bottom left to bottom right). A rect side runs corner to corner and a
+polyline segment point to point, ignoring `round:` (added 2026-10-13).
 
 Every entity accepts `construction: true`, which makes it reference geometry
 only. `anchor:` takes the 9 compass points of the entity's bounds:

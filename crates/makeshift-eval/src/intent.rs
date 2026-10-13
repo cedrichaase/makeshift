@@ -514,7 +514,19 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
     } else {
         2.0 * r
     };
-    let tol = (0.06 * d_fit).clamp(0.25, 1.25);
+    // The grid the corners were drawn on (1 mm at most): a symmetric shape
+    // drawn on it has its centre and size on multiples of half a step, and
+    // each corner is off by up to half a step.
+    let pitch = drawing_grid(pts);
+    let step = pitch / 2.0;
+    let tol = (0.06 * d_fit).max(0.75 * pitch).clamp(0.25, 1.25);
+    // Flats along the axes can be drawn exactly on a grid (the corners
+    // between them can't): their distance is what was meant.
+    let measured = if flats {
+        axis_flat_widths(&ccw)
+    } else {
+        Vec::new()
+    };
     // rotations people mean: multiples of 15° and of half a sector
     let sector = 360.0 / nf;
     let theta_deg = theta.to_degrees().rem_euclid(sector);
@@ -527,17 +539,20 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
     angles.sort_by(|a, b| circ(*a, theta_deg, sector).total_cmp(&circ(*b, theta_deg, sector)));
     angles.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     angles.truncate(2);
-    let ds: Vec<f64> = (-3..=3)
-        .map(|i| (d_fit * 2.0).round() / 2.0 + i as f64 * 0.5)
+    let span = (1.5 / step).ceil() as i32;
+    let ds: Vec<f64> = (-span..=span)
+        .map(|i| ((d_fit / step).round() + i as f64) * step)
         .filter(|d| *d > 0.0)
         .collect();
-    let snap = |v: f64| [(v * 2.0).floor() / 2.0, (v * 2.0).ceil() / 2.0];
+    let snap = |v: f64| [(v / step).floor() * step, (v / step).ceil() * step];
     // Drawing on a grid scatters every corner by up to half a step, so fits
-    // whose RMS deviation is within `band` of the best are equally likely;
-    // of those, the one with the roundest numbers is what was meant.
-    let band = 0.1 + 0.005 * d_fit;
+    // whose RMS deviation is within 25 % of the best (plus 0.02 mm) are
+    // equally likely; of those, the one with the roundest numbers is what
+    // was meant. A width measured between flats along the axes is always a
+    // candidate and preferred, so a carefully drawn shape keeps its size:
+    // 7.5 across flats stays 7.5, not 8.
     let search = |xs: &[f64], ys: &[f64]| -> Option<Fit> {
-        let mut fits: Vec<(f64, f64, Fit)> = Vec::new(); // (rms, roundness, fit)
+        let mut fits: Vec<(f64, f64, bool, Fit)> = Vec::new(); // (rms, roundness, measured, fit)
         for &x in xs {
             for &y in ys {
                 for &d in &ds {
@@ -546,13 +561,16 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
                         if dev > tol {
                             continue;
                         }
+                        let is_measured = measured.iter().any(|w| (w - d).abs() < 1e-6);
                         let round = roundness(x)
                             + roundness(y)
                             + roundness(d)
-                            + if a == 0.0 { 0.0 } else { 0.01 };
+                            + if a == 0.0 { 0.0 } else { 0.01 }
+                            - if is_measured { 0.05 } else { 0.0 };
                         fits.push((
                             rms,
                             round,
+                            is_measured,
                             Fit {
                                 center: [x, y],
                                 d,
@@ -569,9 +587,9 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
         }
         let best = fits.iter().map(|f| f.0).fold(f64::INFINITY, f64::min);
         fits.into_iter()
-            .filter(|f| f.0 <= best + band)
+            .filter(|f| f.2 || f.0 <= best * 1.25 + 0.02)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)))
-            .map(|f| f.2)
+            .map(|f| f.3)
     };
     let mut out = Vec::new();
     let Some(grid) = search(&snap(c[0]), &snap(c[1])) else {
@@ -616,9 +634,45 @@ fn roundness(v: f64) -> f64 {
         0.01
     } else if m(1.0) {
         0.02
-    } else {
+    } else if m(0.5) {
         0.04
+    } else {
+        0.06
     }
+}
+
+/// The distances between opposite edges of a closed outline that both lie
+/// along the same axis (both horizontal or both vertical), rounded to
+/// 1e-6 mm.
+fn axis_flat_widths(pts: &[Vec2]) -> Vec<f64> {
+    let n = pts.len();
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..n / 2 {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let (c, d) = (pts[i + n / 2], pts[(i + n / 2 + 1) % n]);
+        let w = if (a[1] - b[1]).abs() < EPS && (c[1] - d[1]).abs() < EPS {
+            (a[1] - c[1]).abs()
+        } else if (a[0] - b[0]).abs() < EPS && (c[0] - d[0]).abs() < EPS {
+            (a[0] - c[0]).abs()
+        } else {
+            continue;
+        };
+        out.push((w * 1e6).round() / 1e6);
+    }
+    out
+}
+
+/// The coarsest step every coordinate of `pts` is a multiple of, from
+/// 1 mm down to 0.01 mm.
+fn drawing_grid(pts: &[Vec2]) -> f64 {
+    [1.0, 0.5, 0.25, 0.1, 0.05, 0.01]
+        .into_iter()
+        .find(|s| {
+            pts.iter()
+                .flatten()
+                .all(|v| (v / s - (v / s).round()).abs() < 1e-6)
+        })
+        .unwrap_or(0.01)
 }
 
 /// How far the corners of `pts` are from the nearest corners of the
@@ -1023,8 +1077,8 @@ fn verify(
     let (class, volume_change) = match c.class {
         Class::Exact if same_model => (Class::Exact, None),
         Class::Exact => return None,
-        // a near miss that turned out exact is exact
-        Class::NearMiss if same_model => (Class::Exact, None),
+        // the drawing still moves, though no body uses it (yet)
+        Class::NearMiss if same_model => (Class::NearMiss, None),
         Class::NearMiss => (
             Class::NearMiss,
             Some(total_volume(&sig) - total_volume(base)),

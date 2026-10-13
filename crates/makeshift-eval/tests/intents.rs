@@ -207,3 +207,50 @@ body b1
 ";
     assert!(intents(src).iter().all(|i| i.kind != "flush-rect"));
 }
+
+/// An octagon drawn on a 0.5 mm grid: its centre is on a quarter
+/// millimetre, which a fit snapped to 0.5 mm missed by more than the
+/// tolerance of such a small shape.
+const SMALL_OCTAGON: &str = "\
+makeshift 0.1
+
+sketch sketch1 on: xy
+  rect at: (12.5, 12.5) size: (25, 25)
+
+body body1
+  extrude1 = extrude sketch1 by: 25
+  sketch sketch2 on: extrude1.end
+    l1 = line from: (5.5, 20.5) to: (9, 20.5)
+    l2 = line from: l1.end to: (11, 18.5)
+    l3 = line from: l2.end to: (11, 15)
+    l4 = line from: l3.end to: (9, 13)
+    l5 = line from: l4.end to: (5.5, 13)
+    l6 = line from: l5.end to: (3.5, 15)
+    l7 = line from: l6.end to: (3.5, 18.5)
+    l8 = line from: l7.end to: l1.start
+";
+
+#[test]
+fn an_octagon_drawn_on_a_half_millimetre_grid() {
+    let octagon = |src: &str| {
+        intents(src)
+            .into_iter()
+            .find(|i| i.kind == "regular-polygon")
+            .unwrap_or_else(|| panic!("no regular octagon offered:\n{src}"))
+    };
+    // not used by a feature yet: the model doesn't change, the drawing does
+    let i = octagon(SMALL_OCTAGON);
+    assert_eq!(
+        i.code,
+        "polygon sides: 8 at: (7.25, 16.75) d: 7.5 across: flats angle: 22.5deg"
+    );
+    assert_eq!(i.class, Class::NearMiss);
+    assert!(i.moved.unwrap() < 0.25, "{i:?}");
+    assert_eq!(i.volume_change, None);
+    applies(SMALL_OCTAGON, &i);
+    // cut through the block: now the volume changes too
+    let cut = format!("{SMALL_OCTAGON}  cut sketch2 depth: through\n");
+    let i = octagon(&cut);
+    assert_eq!(i.class, Class::NearMiss);
+    assert!(i.volume_change.unwrap().abs() > 1.0, "{i:?}");
+}

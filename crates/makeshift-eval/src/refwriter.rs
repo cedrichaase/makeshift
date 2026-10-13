@@ -1310,6 +1310,19 @@ impl Writer<'_> {
         })
     }
 
+    /// Face edges (design doc §3.3): every edge bounding any of `faces`,
+    /// the face counterpart of Loop. Sorted.
+    pub fn boundary_edges(&self, faces: &[FaceIdx]) -> Result<Vec<EdgeIdx>, String> {
+        if faces.iter().any(|&f| f as usize >= self.faces.len()) {
+            return Err("a face is not in this body".into());
+        }
+        let edges = self.loop_of(faces);
+        if edges.is_empty() {
+            return Err("these faces have no edges".into());
+        }
+        Ok(edges)
+    }
+
     /// Shared (design doc §3.3): the edges between two face sets. Two faces
     /// are the two sets; more are split by feature, which must give two
     /// groups. Sorted.

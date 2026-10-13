@@ -13,7 +13,8 @@
 //!   expansion (`"loop"`, `"parallel"`), verified by re-evaluation
 //!   (`model.rs`, `makeshift_eval::refwriter`).
 //! - `select_faces(source, body, faces, expand)` → `RefResult`: Whole
-//!   feature (`"feature"`) or Edges between (`"shared"`) for selected faces.
+//!   feature (`"feature"`), Edges between (`"shared"`) or Face edges
+//!   (`"edges"`) for selected faces.
 //! - `intents(source)` → `IntentsResult`: the Simplify panel's verified
 //!   intent suggestions (ADR 0003, `makeshift_eval::intent`), computed as
 //!   the lowest-priority job on the engine (a render cancels it).

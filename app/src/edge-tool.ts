@@ -9,8 +9,8 @@
 //   shown as a preview; the release commits the last value that evaluated,
 //   as one undoable edit (no broken commits). Dragging to 0 removes the line.
 // - The context bar toggles Fillet | Chamfer, offers the selection chips
-//   (Loop / Parallel / Whole feature; Whole feature / Edges between for
-//   faces), takes a typed value, and deletes. Hovering a chip previews what
+//   (Loop / Parallel / Whole feature; Whole feature / Edges between / All
+//   edges for faces), takes a typed value, and deletes. Hovering a chip previews what
 //   it would select.
 
 import { selectFaces, selectReference, type Expansion, type RefResult } from "./bridge";
@@ -41,14 +41,15 @@ const GRID_MM = 0.5;
 /** How long the pointer rests on a chip before its preview is resolved. */
 const CHIP_PREVIEW_MS = 120;
 
-/** A selection chip (design doc §3.3): widens edges, or faces (`shared` gives edges). */
-type Chip = Expansion | "shared";
+/** A selection chip (design doc §3.3): widens edges, or faces (`shared` and `edges` give edges). */
+type Chip = Expansion | "shared" | "edges";
 
 const CHIP_LABEL: Record<Chip, string> = {
   loop: "Loop",
   parallel: "Parallel",
   feature: "Whole feature",
   shared: "Edges between",
+  edges: "All edges",
 };
 
 export interface Rendered {
@@ -83,7 +84,7 @@ type Context =
       ref: RefResult | null;
     }
   | { kind: "op"; body: string }
-  /** Faces: only the Whole feature / Edges between chips (design doc §3.3). */
+  /** Faces: only the Whole feature / Edges between / All edges chips (design doc §3.3). */
   | { kind: "faces"; body: string; faces: number[]; ref?: string };
 
 export class EdgeTool {
@@ -204,7 +205,7 @@ export class EdgeTool {
     let res = this.chipResults.get(key);
     if (!res) {
       const ask =
-        faces && (chip === "feature" || chip === "shared")
+        faces && chip !== "loop" && chip !== "parallel"
           ? selectFaces(r.source, body, ids, chip)
           : selectReference(r.source, body, ids, chip as Expansion, null);
       res = ask.catch((e): RefResult => ({ ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: String(e) }));
@@ -399,6 +400,7 @@ export class EdgeTool {
         ctx.faces.length === 1
           ? this.chip("feature", "select every face of this feature (e.g. boss.sides)", ctx.body, ctx.faces, true, hint)
           : this.chip("shared", "select the edges where these faces meet (edge(a, b)), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
+        this.chip("edges", "select every edge around the selected faces (b.top.edges), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
       );
       if (ctx.ref) {
         const ref = el("span", "ref");

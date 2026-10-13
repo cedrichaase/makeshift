@@ -173,8 +173,9 @@ one short, stable reference instead of a list of picks:
 | **Parallel** | one straight edge selected | all straight edges of that feature with the same direction | `b.edges.parallel(z)` |
 | **Whole feature** | one face (or edge) selected | all faces (or edges) of the feature | `boss.sides` / `vents.sides` |
 | **Edges between** | two face sets selected | the edges between them | `edge(blk.top, pockets.sides)` |
+| **All edges** | faces selected | every edge around them (Loop, from a face) | `plate.top.edges` |
 
-The vocabulary is small on purpose: these four cover the corpus' fillets
+The vocabulary is small on purpose: these five cover the corpus' fillets
 and chamfers (`fillet b.edges.parallel(z)`, `edge(k.bottom, k.side +
 g.sides)`). Anything subtler is written in code.
 

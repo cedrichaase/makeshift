@@ -4,10 +4,12 @@
 //! makeshift fmt [--check] [--stdout] FILES...
 //! makeshift fmt --suggest-refs [--write] FILES...
 //! makeshift check FILES...
+//! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! ```
 
 mod check;
+mod intents;
 mod render;
 mod report;
 mod suggest;
@@ -32,6 +34,13 @@ Usage:
       the same faces or edges. With --write, apply them and format.
   makeshift check FILES...
       Report syntax errors and undefined names.
+  makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
+      Evaluate FILE and list what its literals probably mean, best first:
+      rewrites that state the relationship (a rect flush with another one,
+      eight lines that are an octagon), each verified by evaluation. By
+      default only rewrites that keep the shape exactly; --near also lists
+      shapes drawn by eye made exact (they change the shape slightly).
+      --apply ID writes one into FILE.
   makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
       Evaluate FILE and write its exports (spec §11). With -o, every
       exported body goes into OUT (.3mf, .stl or .step); otherwise each `export`
@@ -51,6 +60,7 @@ fn main() -> ExitCode {
     let result = match cmd.as_str() {
         "fmt" => fmt(rest, &mut reporter),
         "check" => check(rest, &mut reporter),
+        "intents" => intents::intents(rest, &mut reporter),
         "render" => render::render(rest, &mut reporter),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

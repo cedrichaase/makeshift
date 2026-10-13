@@ -155,6 +155,7 @@ triangles) to stderr and quits.
 | `src/edit-services.ts` | wrappers of the text-only editor commands (`src-tauri/src/edit.rs`) |
 | `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
 | `src/customizer.ts` | the Parameters drawer |
+| `src/intents.ts` | the Simplify panel: verified intent suggestions (ADR 0003) |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
 | `src/selftest-lines.ts` | the `selftest-lines` bench mode |
 | `src/examples.ts` | example picker sources (demos and the corpus) |
@@ -214,7 +215,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   delete with the error shown in red and "delete dependants"),
   `selftest-cancel` (example 13 at 4 × 3: types during the first render,
   then edits the last body; add `MAKESHIFT_TRACE=1` to see each render's
-  cache counters, cancelled ones included), `selftest-progress` (example
+  cache counters, cancelled ones included), `selftest-intents` (the Simplify
+  panel on a viewport-drawn stand: the badge, a near miss previewed on
+  hover, two suggestions applied and undone), `selftest-progress` (example
   13 at 4 × 3: the progress bar shows, only grows, and goes), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus

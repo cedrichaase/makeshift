@@ -27,6 +27,7 @@ use crate::mesh::{
     BindingInsert, BodyRow, DiagInfo, EdgeRow, FaceEdit, FaceInfo, FaceRef, Insert, LinkedEdit, Mesh, Meta, NumSpan,
     PlaneFrame, PointEdit, Radial, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
+use crate::edit;
 use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow};
 use makeshift_eval::sketch::Props;
 
@@ -867,6 +868,46 @@ impl Utf16 {
     }
 }
 
+/// The `intents` command (ADR 0003): the verified intents of `source`,
+/// best first. `cancel` stops it when a render comes in (it is the
+/// lowest-priority job on the engine); the result then says `stale`.
+pub fn intents_with(k: &mut Engine, source: &str, cancel: &Cancel) -> edit::IntentsResult {
+    use makeshift_eval::intent::{IntentOptions, intents};
+    k.inner_mut().set_cancel(cancel.clone());
+    let r = intents(k, source, &Options::default(), &IntentOptions::default());
+    if cancel.is_cancelled() {
+        return edit::IntentsResult { stale: true, ..Default::default() };
+    }
+    let found = match r {
+        Ok(f) => f,
+        Err(f) => {
+            return edit::IntentsResult {
+                message: Some(format!("the source does not evaluate: {}", f.to_string().trim_end())),
+                ..Default::default()
+            };
+        }
+    };
+    let pos = edit::Offsets::new(source);
+    let intents = found
+        .into_iter()
+        .map(|i| edit::IntentRow {
+            id: i.id,
+            kind: i.kind.to_string(),
+            class: i.class.as_str().to_string(),
+            score: i.score,
+            title: i.title,
+            detail: i.detail,
+            code: i.code,
+            changes: i.edits.iter().map(|e| edit::utf16_change(&pos, e.range, &e.insert)).collect(),
+            covers: i.covers.iter().map(|c| edit::utf16_span(&pos, *c)).collect(),
+            group: i.group,
+            moved: i.moved,
+            volume_change: i.volume_change,
+        })
+        .collect();
+    edit::IntentsResult { intents, ..Default::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1518,5 +1559,35 @@ mod tests {
         assert_eq!(at.len(), 2);
         assert!(at[0].0.starts_with("rect at:") && at[0].1 == "rect1 = ", "{at:?}");
         assert!(at[1].0.starts_with("extrude s") && at[1].1 == "extrude1 = ", "{at:?}");
+    }
+
+    #[test]
+    fn intents_come_ranked_with_utf16_changes() {
+        // a non-ASCII comment before everything: offsets must be UTF-16
+        let src = "# ä😀\nsketch s1 on: xy\n  rect at: (0, -2.5) size: (50, 115)\n\nbody b\n  e = extrude s1 by: 25\n  sketch s3 on: e.end\n    rect at: (0, -42.5) size: (50, 35)\n  extrude s3 by: 75\n";
+        let res = intents_with(&mut new_engine(), src, &Cancel::new());
+        assert!(res.message.is_none() && !res.stale, "{res:?}");
+        assert_eq!(res.intents.len(), 1, "{res:?}");
+        let i = &res.intents[0];
+        assert_eq!(i.kind, "flush-rect");
+        assert_eq!(i.class, "exact");
+        // apply the UTF-16 changes the way the frontend does
+        let mut u: Vec<u16> = src.encode_utf16().collect();
+        let mut changes = i.changes.clone();
+        changes.sort_by_key(|c| std::cmp::Reverse(c.from));
+        for c in &changes {
+            u.splice(c.from as usize..c.to as usize, c.insert.encode_utf16());
+        }
+        let out = String::from_utf16(&u).unwrap();
+        assert!(out.contains("  rect1 = rect at: (0, -2.5) size: (50, 115)\n"), "{out}");
+        assert!(out.contains("    rect at: rect1.bottom.mid size: (rect1.w, 35) anchor: bottom\n"), "{out}");
+    }
+
+    #[test]
+    fn cancelled_intents_are_stale() {
+        let src = "sketch s on: xy\n  rect at: (0, 0) size: (10, 10)\n\nbody b\n  extrude s by: 2\n";
+        let c = Cancel::new();
+        c.cancel();
+        assert!(intents_with(&mut new_engine(), src, &c).stale);
     }
 }

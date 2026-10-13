@@ -70,7 +70,7 @@ build and learn); only layout and input mapping differ (§7, §8).
 ## 2. Principles
 
 1. **The GUI writes literals and appends features; it writes
-   relationships only in three fixed forms.** A gesture may: change a
+   relationships only in four fixed forms.** A gesture may: change a
    numeric literal, change a point literal, toggle a `~` hint, change a
    command name (`fillet` ↔ `chamfer`), append a statement, delete a
    statement it can identify. It never writes `param`, `def`, `for`, `if`,
@@ -80,6 +80,11 @@ build and learn); only layout and input mapping differ (§7, §8).
      written `from: l1.end` (§5.2);
    - **locks**: a small, fixed vocabulary of `constrain` lines that pin one
      dimension to its current value (§5.6).
+   - **accepted intents**: a rewrite from the Simplify panel that states
+     what drawn literals probably mean (a rect anchored on another's
+     `.mid`, eight lines made a regular `polygon`), verified by
+     re-evaluation and applied only when the user taps it (ADR 0003,
+     added 2026-10-13). The GUI never writes one on its own.
 2. **Respect what the code says.** If a value is driven by an expression,
    the GUI does not overwrite it. It shows why the handle is read-only
    (`driven by wall * 2`) and offers "Show in code". Dragging a sketch point
@@ -436,9 +441,12 @@ circle to a face's centre writes the current coordinates, not
 `plate.top.center`. That keeps the GUI simple and predictable, and it
 matches the "rough sketch" purpose. The cost: if the face changes later,
 the circle doesn't follow. That is the moment to turn the value into a
-relationship in code. The editor can help there (a code action "Make
-relative to face centre" on a sketch literal) without the viewport ever
-writing the relationship itself.
+relationship in code. The **Simplify panel** helps there (ADR 0003): after
+each render it lists what the drawn literals probably mean (a rect flush
+with another, lines that form a regular polygon), each verified by
+re-evaluation, and one tap writes it. "Same shape" suggestions keep the
+model identical; "changes shape" ones say how far the drawing moves and
+preview the result on hover.
 
 Every shape being drawn has **live dimension labels** (w × h, ⌀, length).
 Each label is an input (§6).

@@ -14,6 +14,9 @@
 //!   (`model.rs`, `makeshift_eval::refwriter`).
 //! - `select_faces(source, body, faces, expand)` → `RefResult`: Same
 //!   feature (`"feature"`) or Shared (`"shared"`) for selected faces.
+//! - `intents(source)` → `IntentsResult`: the Simplify panel's verified
+//!   intent suggestions (ADR 0003, `makeshift_eval::intent`), computed as
+//!   the lowest-priority job on the engine (a render cancels it).
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
@@ -297,6 +300,54 @@ fn select_faces_now(_source: &str, _body: &str, _faces: &[u32], _expand: &str) -
     }
 }
 
+/// The Simplify panel's intents (ADR 0003): what the viewport-written
+/// literals of `source` probably mean, verified by re-evaluation. The
+/// lowest-priority job on the engine: it is skipped if a render was
+/// requested since, and a render requested while it runs cancels it
+/// (`stale` in the result).
+#[tauri::command]
+async fn intents(source: String) -> edit::IntentsResult {
+    let generation = renders().latest;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        let cancel = {
+            let mut r = renders();
+            if r.latest != generation {
+                return edit::IntentsResult { stale: true, ..Default::default() };
+            }
+            let c = Cancel::new();
+            r.running = Some((generation, c.clone()));
+            c
+        };
+        let res = intents_now(&source, &cancel);
+        let mut r = renders();
+        if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
+            r.running = None;
+        }
+        res
+    })
+    .await
+    .unwrap_or_else(|e| edit::IntentsResult {
+        message: Some(format!("intents worker failed: {e}")),
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+fn intents_now(source: &str, cancel: &Cancel) -> edit::IntentsResult {
+    let (source, cancel) = (source.to_owned(), cancel.clone());
+    model::on_engine(move |k| model::intents_with(k, &source, &cancel))
+        .unwrap_or_else(|e| edit::IntentsResult { message: Some(e), ..Default::default() })
+}
+
+#[cfg(target_os = "ios")]
+fn intents_now(_source: &str, _cancel: &Cancel) -> edit::IntentsResult {
+    edit::IntentsResult {
+        message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
+        ..Default::default()
+    }
+}
+
 // --- text-only editor services (spec §13), off the main thread ----------
 
 #[tauri::command]
@@ -411,6 +462,7 @@ pub fn run() {
             cancel_render,
             select_reference,
             select_faces,
+            intents,
             files::new_file,
             files::open_file,
             files::save_file,

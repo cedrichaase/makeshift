@@ -30,6 +30,7 @@ import {
 import { startRename } from "./rename";
 import { DeleteFlow } from "./delete-feature";
 import { Customizer } from "./customizer";
+import { IntentsPanel, fetchIntents } from "./intents";
 import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
@@ -214,6 +215,8 @@ async function main(): Promise<void> {
       exampleSwitched = false;
       if (current) editor.untrack(current.tracker);
       current = { data, tracker, source };
+      // likely intents in what was drawn, at the lowest priority (ADR 0003)
+      void intentsPanel.refresh(source);
       visibility.rendered(data.meta);
       viewport.setMesh(data, { fit, hidden: visibility.hidden(data.meta) });
       applyVisibility();
@@ -258,6 +261,7 @@ async function main(): Promise<void> {
     clearTimeout(timer);
     timer = setTimeout(doRender, immediate ? 0 : DEBOUNCE_MS);
     // text-only services: the params drawer and uses of deleted names
+    intentsPanel.invalidate();
     clearTimeout(textTimer);
     textTimer = setTimeout(() => {
       void customizer.refresh();
@@ -466,6 +470,26 @@ async function main(): Promise<void> {
       if (current) viewport.setMesh(current.data, { fit: false });
     },
     status: (t, e) => setStatus(t, e),
+  });
+
+  // --- the Simplify panel (ADR 0003) ------------------------------------------
+  const intentsPanel = new IntentsPanel({
+    container: $("viewport"),
+    toggle: $("simplify"),
+    doc: () => editor.view.state.doc.toString(),
+    fetch: fetchIntents,
+    apply: (changes) => editor.applyChanges(changes),
+    highlight: (span) => editor.highlightFeature(span ? { from: span[0], to: span[1] } : null, null),
+    preview,
+    restore: () => {
+      if (current) viewport.setMesh(current.data, { fit: false });
+    },
+    status: (t, e) => setStatus(t, e),
+    opened: () => customizer.setOpen(false),
+  });
+  // the two drawers share the corner: opening Parameters closes Simplify
+  $("params").addEventListener("click", () => {
+    if (customizer.isOpen) intentsPanel.setOpen(false);
   });
 
   // --- document: which file the text belongs to, and unsaved changes ------
@@ -1210,6 +1234,68 @@ async function main(): Promise<void> {
     out.final_ok = await settle(() => current?.source === doc() && !statusRender.classList.contains("error"));
     out.final_text = doc();
     log(`SELFTEST-EDITOR ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-intents") {
+    // The Simplify panel end to end (ADR 0003): a part as the viewport draws
+    // it gets its intents after the render; a near miss previews on hover;
+    // Apply rewrites the text in one undo step; the list follows.
+    const settle = async (pred: () => boolean, ms = 30000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const out: Record<string, unknown> = {};
+    const src =
+      "makeshift 0.1\n\nsketch sketch1 on: xy\n  rect at: (0, -2.5) size: (50, 115)\n\nbody body1\n" +
+      "  extrude1 = extrude sketch1 by: 25\n  sketch sketch2 on: extrude1.end\n" +
+      "    l1 = line from: (-4, 33) to: (5, 33)\n    l2 = line from: l1.end to: (11, 27)\n" +
+      "    l3 = line from: l2.end to: (11, 18)\n    l4 = line from: l3.end to: (5, 13)\n" +
+      "    l5 = line from: l4.end to: (-3, 13)\n    l6 = line from: l5.end to: (-10, 18)\n" +
+      "    l7 = line from: l6.end to: (-10, 27)\n    l8 = line from: l7.end to: l1.start\n" +
+      "  cut sketch2 depth: through\n  sketch sketch3 on: extrude1.end\n    rect at: (0, -42.5) size: (50, 35)\n" +
+      "  extrude sketch3 by: 75\n";
+    const badge = () => document.querySelector<HTMLElement>("#simplify .badge");
+    const badgeText = () => (badge()?.hidden ? "" : (badge()?.textContent ?? ""));
+    loadDocument("stand", "", src);
+    out.rendered = await settle(() => current?.source === src);
+    out.badge = (await settle(() => badgeText() === "2")) ? "2" : badgeText();
+    $("simplify").click();
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".intents-panel .intent-row")];
+    await settle(() => rows().length > 0);
+    out.cards = document.querySelectorAll(".intents-panel .intent").length;
+    out.rows = rows().map((r) => ({
+      id: r.dataset.id,
+      title: r.querySelector(".intent-title")?.textContent,
+      chip: r.querySelector(".intent-chip")?.textContent,
+      code: r.querySelector(".intent-code")?.textContent ?? null,
+    }));
+    // hover the octagon: its lines are highlighted, the viewport previews it
+    const octagon = rows().find((r) => r.dataset.id?.startsWith("regular-polygon"))!;
+    octagon.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    out.highlighted = await settle(() => !!document.querySelector(".cm-feature"));
+    out.preview_shown = await settle(() => viewport.isPreviewing, 10000);
+    log("SELFTEST-INTENTS-READY");
+    await new Promise((r) => setTimeout(r, 4000)); // time for a screenshot
+    octagon.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+    out.restored = await settle(() => !viewport.isPreviewing, 10000);
+    // apply the flush rect: one edit, then the list has the octagon left
+    rows()[0].querySelector<HTMLButtonElement>(".intent-apply")!.click();
+    out.flush_applied = await settle(() => doc().includes("rect at: rect1.bottom.mid size: (rect1.w, 35) anchor: bottom"));
+    out.binding_added = doc().includes("  rect1 = rect at: (0, -2.5) size: (50, 115)");
+    out.badge_after = (await settle(() => current?.source === doc() && badgeText() === "1")) ? "1" : badgeText();
+    // apply the octagon
+    await settle(() => rows().length > 0 && !!rows()[0].dataset.id?.startsWith("regular-polygon"));
+    rows()[0].querySelector<HTMLButtonElement>(".intent-apply")!.click();
+    out.octagon_applied = await settle(() => doc().includes("polygon sides: 8 at: (0.5, 23) d: 20 across: flats angle: 22.5deg"));
+    out.badge_final = (await settle(() => current?.source === doc() && badgeText() === "")) ? "" : badgeText();
+    out.empty_text = await settle(() => !!document.querySelector(".intents-empty"));
+    // one undo per accepted intent
+    undo(editor.view);
+    undo(editor.view);
+    out.undone = doc() === src;
+    out.final_text = doc();
+    log(`SELFTEST-INTENTS ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

@@ -19,7 +19,7 @@ const ATOMS = new Set(["true", "false", "none"]);
 export const COMMANDS = new Set([
   "extrude", "cut", "revolve", "box", "cylinder", "sphere", "fillet", "chamfer", "shell", "hole",
   "push", "mirror", "join", "subtract", "intersect", "move", "rotate",
-  "rect", "circle", "line", "arc", "slot", "polygon", "text", "point", "path",
+  "rect", "circle", "line", "arc", "slot", "polygon", "text", "point", "path", "svg", "offset", "polyline",
 ]);
 const UNIT = /^(mm|cm|m|in|deg|rad|turn)\b/;
 

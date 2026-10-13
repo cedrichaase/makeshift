@@ -11,6 +11,7 @@ import {
   shapeLine,
   snap,
   solidFor,
+  svgStatement,
 } from "./sketch-text";
 
 describe("sketch text", () => {
@@ -60,5 +61,12 @@ describe("sketch text", () => {
     const sq: [number, number][] = [[0, 0], [10, 0], [10, 10], [0, 10]];
     expect(insidePolygon([5, 5], sq)).toBe(true);
     expect(insidePolygon([15, 5], sq)).toBe(false);
+  });
+  it("imports an SVG at its own size unless that is implausible", () => {
+    expect(svgStatement('"logo.svg"', [30, 20])).toBe('svg "logo.svg"');
+    // a 24 px icon: 6.35 mm is kept; a 1000 px poster is scaled down by its longer side
+    expect(svgStatement('"icon.svg"', [6.35, 6.35])).toBe('svg "icon.svg"');
+    expect(svgStatement('"poster.svg"', [264.6, 400])).toBe('svg "poster.svg" h: 50');
+    expect(svgStatement('"dot.svg"', [1, 0.5])).toBe('svg "dot.svg" w: 50');
   });
 });

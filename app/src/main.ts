@@ -12,6 +12,7 @@ import {
   newFile,
   onMenuFile,
   openFile,
+  pickSvg,
   quit,
   renderMesh,
   saveFile,
@@ -29,6 +30,7 @@ import {
   unresolvedUses,
 } from "./edit-services";
 import { startRename } from "./rename";
+import { svgStatement } from "./sketch-text";
 import { DeleteFlow } from "./delete-feature";
 import { Customizer } from "./customizer";
 import { IntentsPanel, fetchIntents } from "./intents";
@@ -553,6 +555,10 @@ async function main(): Promise<void> {
         select.selectedIndex = -1;
         updateTitle();
         setStatus(`saved ${f.path}`);
+      } else if (what === "import-svg") {
+        const f = await pickSvg();
+        if (!f) return;
+        setStatus(sketchTool.importEntity(svgStatement(f.literal, f.size), f.name));
       } else if (what === "export") {
         setStatus("exporting…");
         const f = await exportFile(editor.view.state.doc.toString(), suggested);
@@ -575,6 +581,7 @@ async function main(): Promise<void> {
   $("new").addEventListener("click", () => fileAction("new"));
   $("open").addEventListener("click", () => fileAction("open"));
   $("save").addEventListener("click", (e) => fileAction(e.shiftKey ? "save-as" : "save"));
+  $("import-svg").addEventListener("click", () => fileAction("import-svg"));
   $("export").addEventListener("click", () => fileAction("export"));
   await onMenuFile(fileAction);
   $("fit").addEventListener("click", () => viewport.fit());
@@ -850,6 +857,90 @@ async function main(): Promise<void> {
     out.bodies = current?.data.meta.bodies?.map((b) => b.name);
     out.changed_lines = doc().split("\n").length - original.split("\n").length;
     log(`SELFTEST-SKETCH ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-svg") {
+    // SVG import (spec §6.3) through the real UI and evaluator: example 14
+    // finds its emblem.svg; Import SVG's entity on the bed is moved and
+    // extruded into a new body; on a face in sketch mode it is cut in.
+    // The file picker is skipped: examples resolve next to the corpus.
+    const settle = async (pred: () => boolean, ms = 15000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (target: Element, type: string, p: { x: number; y: number }) =>
+      target.dispatchEvent(
+        new PointerEvent(type, { pointerId: 14, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const drag = async (target: Element, from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire(target, "pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire(target, "pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      fire(target, "pointerup", to);
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const line = (re: RegExp) => doc().split("\n").find((l) => re.test(l))?.trim();
+    const rendered = () => current?.source === doc();
+    const errors = () => current?.data.meta.diagnostics.filter((d) => d.severity === "error").map((d) => d.message) ?? ["no render"];
+    const handle = document.querySelector<HTMLElement>(".extrude-handle")!;
+    const center = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+
+    // 1. the corpus example renders, its emblem found beside it
+    editor.setText(EXAMPLES["14_coaster"]);
+    out.example_rendered = await settle(rendered, 60_000);
+    out.example_errors = errors();
+    out.example_bodies = current?.data.meta.bodies?.map((b) => b.name);
+
+    // 2. imported on the bed, moved by dragging, extruded by its arrow
+    editor.setText("makeshift 0.1\n");
+    await settle(rendered);
+    out.status_bed = sketchTool.importEntity(svgStatement('"emblem.svg"', [30, 30]), "emblem.svg");
+    out.bed_sketch = (await settle(() => /sketch sketch1 on: xy/.test(doc()) && rendered())) ? line(/svg "emblem/) : doc();
+    out.bed_regions = current?.data.meta.sketches?.find((s) => s.name === "sketch1")?.regions.length;
+    viewport.fit();
+    await new Promise((r) => setTimeout(r, 300));
+    sketchTool.setTool("select");
+    const before = doc();
+    await drag(canvas, P(0, 0, 0), P(40, 0, 0));
+    await settle(() => doc() !== before && rendered());
+    out.moved = line(/svg "emblem/);
+    out.handle = await settle(() => !handle.hidden);
+    if (out.handle) {
+      await drag(handle, center(handle), P(40, 0, 3));
+      await settle(() => /extrude sketch1/.test(doc()) && rendered());
+      out.extrude = line(/extrude sketch1/);
+    }
+    out.bed_errors = errors();
+    out.bed_bodies = current?.data.meta.bodies?.map((b) => b.name);
+
+    // 3. imported onto a face in sketch mode, then cut in by its arrow
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.source.includes("body block") && rendered());
+    const top = current?.data.meta.faces.find((f) => f.plane && f.plane.n[2] > 0.99 && Math.abs(f.plane.origin[2] - 20) < 1e-6);
+    if (top) sketchTool.sketchOn(top);
+    out.status_face = sketchTool.importEntity(svgStatement('"emblem.svg"', [30, 30]), "emblem.svg");
+    out.face_sketch = (await settle(() => /sketch sketch1 on:/.test(doc()) && rendered())) ? line(/sketch sketch1 on:/) : doc();
+    sketchTool.exitSketch();
+    // sketch mode left the camera looking straight down: tilt it, as a user would orbit
+    viewport.animateCamera({ elevation: Math.PI / 6 });
+    await new Promise((r) => setTimeout(r, 1500));
+    out.face_handle = await settle(() => !handle.hidden);
+    if (out.face_handle) {
+      await drag(handle, center(handle), P(0, 0, 18));
+      await settle(() => /cut sketch1/.test(doc()) && rendered());
+      out.cut = line(/cut sketch1/);
+    }
+    out.face_errors = errors();
+    log(`SELFTEST-SVG ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-move") {
     // Moving sketches on a face (design doc §5.3, §5.4): a rectangle dragged

@@ -19,6 +19,23 @@ export function shapeLine(s: Shape): string {
   return s.kind === "rect" ? `rect at: ${at} size: (${n(s.size[0])}, ${n(s.size[1])})` : `circle at: ${at} d: ${n(s.d)}`;
 }
 
+/** Sizes an imported drawing keeps as they are; outside this it is scaled to {@link SVG_FIT} mm. */
+const SVG_KEEP: [number, number] = [5, 200];
+const SVG_FIT = 50;
+
+/**
+ * The `svg` statement for an imported file (spec §6.3), centred on the
+ * plane's origin. It keeps the file's own size (`size`, mm) when that is a
+ * plausible part size; otherwise (an icon drawn in pixels, a poster) its
+ * longer side is scaled to 50 mm with `w:` or `h:`.
+ */
+export function svgStatement(literal: string, size: [number, number]): string {
+  const [w, h] = size;
+  const long = Math.max(w, h);
+  if (long >= SVG_KEEP[0] && long <= SVG_KEEP[1]) return `svg ${literal}`;
+  return `svg ${literal} ${w >= h ? "w" : "h"}: ${SVG_FIT}`;
+}
+
 /** `prefix1`, `prefix2`, … : the first not used as a word anywhere in `doc`. */
 export function freshName(doc: string, prefix: string): string {
   for (let i = 1; ; i++) {

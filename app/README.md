@@ -223,7 +223,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   13 at 4 × 3: the progress bar shows, only grows, and goes),
   `selftest-chips` (with a face or an edge selected, resting on Whole
   feature / Loop shows the hint and lights up what they select, read back
-  from the frame as drawn, plus the selection glow), and
+  from the frame as drawn, plus the selection glow),
+  `selftest-svg` (example 14 finds its `emblem.svg`; an imported `svg` is
+  moved and extruded from the bed, and cut into a face in sketch mode), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

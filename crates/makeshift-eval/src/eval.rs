@@ -205,6 +205,10 @@ pub struct Options {
     pub overrides: Vec<(String, String)>,
     /// Called as evaluation gets further through the source; see [`Progress`].
     pub progress: Option<Progress>,
+    /// The directory of the `.shift` file, which relative file names
+    /// (`svg "logo.svg"`, §6.3) are relative to. `None` for unsaved text:
+    /// only absolute names work then.
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// How far an evaluation has got, for a progress bar: the start of the
@@ -287,6 +291,8 @@ pub(crate) struct Evaluator<'a> {
     ref_seen: HashMap<String, usize>,
     /// The progress callback and the furthest statement start reported.
     progress: Option<(Progress, u32)>,
+    /// See [`Options::base_dir`].
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -531,6 +537,7 @@ impl<'a> Evaluator<'a> {
             ref_counts: Default::default(),
             ref_seen: HashMap::new(),
             progress: opts.progress.clone().map(|p| (p, 0)),
+            base_dir: opts.base_dir.clone(),
         }
     }
 

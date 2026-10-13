@@ -22,8 +22,12 @@ pub fn suggest_refs(files: &[Input], write: bool, reporter: &mut Reporter) -> Re
                 continue;
             }
         };
+        let opts = Options {
+            base_dir: Some(input.base_dir()),
+            ..Default::default()
+        };
         let mut k = OcctKernel::new();
-        let sugs = match suggest::suggest_refs(&mut k, &src, &Options::default()) {
+        let sugs = match suggest::suggest_refs(&mut k, &src, &opts) {
             Ok(s) => s,
             Err(f) => {
                 reporter.eval_diagnostics(&name, &src, &f.diagnostics);

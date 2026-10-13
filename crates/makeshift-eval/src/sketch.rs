@@ -264,6 +264,11 @@ pub enum Props {
         /// Ink bounds of the laid-out string.
         bounds: (Vec2, Vec2),
     },
+    /// An imported drawing (`svg`, §6.3).
+    Svg {
+        /// Bounds of its shapes as placed.
+        bounds: (Vec2, Vec2),
+    },
     /// `offset`: no members of its own (§6.3).
     Offset,
 }
@@ -282,7 +287,11 @@ pub struct Entity {
     pub open: Vec<PSeg>,
     /// The closed contours of a `text` entity; they take part in the
     /// containment classification one by one, like separate loops (§6.4).
+    /// For an `svg`, every contour of every shape.
     pub glyphs: Vec<Loop>,
+    /// An `svg`'s area: the union of its shapes, each classified on its
+    /// own. It joins the containment classification as one piece.
+    pub area: Option<Rc<RegionNode>>,
     pub props: Props,
     /// Where the entity's position is written, for moving its sketch from
     /// the viewport (design doc §5.4): `None` when no entity statement
@@ -392,7 +401,7 @@ impl Entity {
     }
 
     pub fn bounds(&self) -> (Vec2, Vec2) {
-        if let Props::Text { bounds } = self.props {
+        if let Props::Text { bounds } | Props::Svg { bounds } = self.props {
             return bounds;
         }
         bounds_of(&self.samples())
@@ -405,6 +414,9 @@ impl Entity {
 
     /// Even-odd containment over the entity's loops.
     fn contains(&self, p: Vec2) -> bool {
+        if let Some(a) = &self.area {
+            return a.contains(p);
+        }
         match &self.closed {
             Some(l) => point_in(&l.samples(), p),
             None => {
@@ -495,10 +507,13 @@ pub enum RegionNode {
     /// Loops classified by containment among themselves (§6.4): the
     /// result of `s.only(...)` and `s.region_near(p)`.
     Profile(Classified),
+    /// The union of profiles each classified on its own: the shapes of an
+    /// `svg` (§6.3).
+    Layers(Vec<Classified>),
 }
 
 /// Pieces of a profile with their containment depth among each other.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Classified {
     pieces: Vec<Piece>,
     depth: Vec<usize>,
@@ -508,6 +523,14 @@ impl Classified {
     fn new(pieces: Vec<Piece>) -> Classified {
         let depth = depths(&pieces);
         Classified { pieces, depth }
+    }
+
+    fn positive_samples(&self, out: &mut Vec<Vec2>) {
+        for (i, pc) in self.pieces.iter().enumerate() {
+            if self.depth[i].is_multiple_of(2) {
+                out.extend(pc.samples());
+            }
+        }
     }
 
     /// Material where the deepest loop around `p` has even depth.
@@ -556,6 +579,7 @@ impl RegionNode {
                 RegionKind::Intersection => a.contains(p) && b.contains(p),
             },
             RegionNode::Profile(c) => c.contains(p),
+            RegionNode::Layers(cs) => cs.iter().any(|c| c.contains(p)),
         }
     }
 
@@ -567,13 +591,8 @@ impl RegionNode {
                 a.positive_samples(out);
                 b.positive_samples(out);
             }
-            RegionNode::Profile(c) => {
-                for (i, pc) in c.pieces.iter().enumerate() {
-                    if c.depth[i] % 2 == 0 {
-                        out.extend(pc.samples());
-                    }
-                }
-            }
+            RegionNode::Profile(c) => c.positive_samples(out),
+            RegionNode::Layers(cs) => cs.iter().for_each(|c| c.positive_samples(out)),
         }
     }
 }
@@ -747,6 +766,7 @@ fn entity(
         closed,
         open,
         glyphs: Vec::new(),
+        area: None,
         props,
         place: None,
         size: None,
@@ -760,6 +780,20 @@ fn entity(
 pub fn text(id: u32, frame: Frame, glyphs: Vec<Loop>, bounds: (Vec2, Vec2)) -> Entity {
     let mut e = entity(id, "text", frame, None, vec![], Props::Text { bounds });
     e.glyphs = glyphs;
+    e
+}
+
+/// An `svg` entity from shapes already placed in sketch coordinates: each
+/// shape's contours are classified by containment among themselves, and
+/// the shapes are unioned (§6.3).
+pub fn svg(id: u32, frame: Frame, shapes: Vec<Vec<Loop>>, bounds: (Vec2, Vec2)) -> Entity {
+    let mut e = entity(id, "svg", frame, None, vec![], Props::Svg { bounds });
+    e.glyphs = shapes.iter().flatten().cloned().collect();
+    let layers = shapes
+        .into_iter()
+        .map(|s| Classified::new(s.into_iter().map(Piece::Loop).collect()))
+        .collect();
+    e.area = Some(Rc::new(RegionNode::Layers(layers)));
     e
 }
 
@@ -1160,7 +1194,7 @@ pub fn offset(id: u32, frame: Frame, subject: &Entity, d: f64) -> Result<Entity,
                 subject.kind
             )
         } else {
-            "unsupported: `offset` of text".into()
+            format!("unsupported: `offset` of {}", subject.kind)
         });
     };
     let l = crate::offset::offset_loop(l, d, id)?;
@@ -1330,6 +1364,9 @@ fn emit(
     prog: &mut Vec<RegionOp>,
 ) -> Result<(), String> {
     match node {
+        RegionNode::Leaf(e) if e.area.is_some() => {
+            emit(e.area.as_ref().expect("area"), loops, prog)?;
+        }
         RegionNode::Leaf(e) if e.closed.is_none() && !e.glyphs.is_empty() => {
             // text: its own contours, classified by containment, as one operand
             let pieces = e.glyphs.iter().cloned().map(Piece::Loop).collect();
@@ -1359,6 +1396,28 @@ fn emit(
                 op => op,
             }));
         }
+        RegionNode::Layers(cs) => {
+            // each classified on its own; shapes apart from every earlier
+            // one need no boolean
+            let mut boxes: Vec<(Vec2, Vec2)> = Vec::new();
+            for c in cs {
+                let mut pts = Vec::new();
+                c.positive_samples(&mut pts);
+                let b = bounds_of(&pts);
+                let apart = boxes
+                    .iter()
+                    .all(|q| (0..2).any(|k| b.1[k] < q.0[k] - 1e-9 || q.1[k] < b.0[k] - 1e-9));
+                emit(&RegionNode::Profile(c.clone()), loops, prog)?;
+                if !boxes.is_empty() {
+                    prog.push(if apart {
+                        RegionOp::Disjoint
+                    } else {
+                        RegionOp::Union
+                    });
+                }
+                boxes.push(b);
+            }
+        }
         RegionNode::Op(k, a, b) => {
             emit(a, loops, prog)?;
             emit(b, loops, prog)?;
@@ -1386,7 +1445,9 @@ fn pieces_of(items: &[Item]) -> Result<Vec<Piece>, String> {
     for it in items {
         match it {
             Item::Entity(e) => {
-                if let Some(l) = &e.closed {
+                if let Some(a) = &e.area {
+                    pieces.push(Piece::Region(a.clone()));
+                } else if let Some(l) = &e.closed {
                     pieces.push(Piece::Loop(l.clone()));
                 } else if !e.glyphs.is_empty() {
                     pieces.extend(e.glyphs.iter().cloned().map(Piece::Loop));

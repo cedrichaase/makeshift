@@ -1,0 +1,32 @@
+makeshift 0.1
+
+# Coaster and plaque with an emblem imported from an SVG file (emblem.svg,
+# next to this file). The drawing behaves like any sketch entity: engraved
+# into the coaster's top face, raised from the plaque's.
+# Shows: `svg` import in sketches on faces, scaling with `w:`, cut and extrude.
+
+## Width of the emblem
+param emblem_w = 30mm min: 10mm max: 40mm
+## How deep the emblem is engraved into the coaster
+param depth = 0.8mm min: 0.2mm max: 2mm
+
+sketch disc
+  outline = circle at: (0, 0) d: 50
+
+body coaster
+  base = extrude disc by: 4
+  sketch emblem on: base.end
+    logo = svg "emblem.svg" at: (0, 0) w: emblem_w
+  cut emblem depth: depth
+  chamfer edge(base.end, base.side(outline)) d: 0.6
+
+sketch plaque_outline
+  plate = rect at: (60, 0) size: (44, 44) round: 4
+
+body plaque
+  slab = extrude plaque_outline by: 2
+  sketch relief on: slab.end
+    svg "emblem.svg" at: (60, 0) w: emblem_w
+  extrude relief by: 1.2
+
+export [coaster, plaque] file: "coaster.3mf"

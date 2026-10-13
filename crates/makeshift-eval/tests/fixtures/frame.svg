@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm" viewBox="0 0 20 10">
+  <!-- a 20 × 10 frame with a 10 × 4 window: 160 mm² -->
+  <path d="M0 0 H20 V10 H0 Z M5 3 H15 V7 H5 Z"/>
+</svg>

@@ -10,12 +10,39 @@ use std::sync::Mutex;
 /// The file the editor's text belongs to (`None`: an example or a new text).
 static CURRENT: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// The editor's text is a bundled example (what it shows at start).
+static EXAMPLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The corpus the bundled examples come from, for the files they name
+/// (`examples/emblem.svg`). Only there when the app runs from the repo.
+const EXAMPLES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+
 /// The current document's path, if it is a file.
 pub fn current_path() -> Option<PathBuf> {
     CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The directory relative file names in the source (`svg "logo.svg"`) are
+/// relative to: the current document's, or the corpus for an example.
+/// `None` for a new text that is not a file yet.
+pub fn base_dir() -> Option<PathBuf> {
+    match current_path() {
+        Some(p) => p.parent().map(Path::to_path_buf),
+        None if EXAMPLE.load(std::sync::atomic::Ordering::Relaxed) => {
+            Some(PathBuf::from(EXAMPLES_DIR)).filter(|d| d.is_dir())
+        }
+        None => None,
+    }
+}
+
+/// Options for evaluating the editor's text: relative file names resolve
+/// next to the current document.
+pub fn eval_options() -> makeshift_eval::Options {
+    makeshift_eval::Options { base_dir: base_dir(), ..Default::default() }
+}
+
 fn set_current(p: Option<PathBuf>) {
+    EXAMPLE.store(false, std::sync::atomic::Ordering::Relaxed);
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = p;
 }
 
@@ -91,6 +118,52 @@ pub async fn save_file(
     Ok(Some(SavedFile { path: path.display().to_string(), name: name_of(&path) }))
 }
 
+/// An SVG file picked for import, as the `svg` entity should name it.
+#[derive(Debug, serde::Serialize)]
+pub struct PickedSvg {
+    /// The file name as a string literal: relative to the document when the
+    /// file is in its directory or below, otherwise absolute.
+    pub literal: String,
+    pub name: String,
+    /// Width and height (mm) of its filled shapes at the file's own size.
+    pub size: (f64, f64),
+}
+
+/// File → Import SVG…: a native file picker for an `.svg`. `Ok(None)` when
+/// the user cancels. The file must import (it has filled shapes), so a bad
+/// file is reported here rather than as an error in the new text.
+#[tauri::command]
+pub async fn pick_svg(app: tauri::AppHandle) -> Result<Option<PickedSvg>, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let mut dialog = app.dialog().file().set_title("Import an SVG drawing").add_filter("SVG", &["svg"]);
+        if let Some(dir) = base_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(picked) = dialog.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| format!("cannot open this file: {e}"))?;
+        let size = makeshift_eval::svg::natural_size(&path)?;
+        Ok(Some(PickedSvg { literal: svg_literal(&path, base_dir().as_deref()), name: name_of(&path), size }))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("unsupported: importing files on iPadOS is not implemented yet".into())
+    }
+}
+
+/// How the source names `path`: relative to `base` when it is inside it
+/// (with `/` separators), otherwise absolute.
+pub fn svg_literal(path: &Path, base: Option<&Path>) -> String {
+    let rel = base.and_then(|b| path.strip_prefix(b).ok()).map(|r| {
+        r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+    });
+    makeshift_eval::svg::string_literal(&rel.unwrap_or_else(|| path.display().to_string()))
+}
+
 /// File → New: the text of a new, empty document, which is only the
 /// version header. It is not a file yet, so Save asks where.
 #[tauri::command]
@@ -107,6 +180,7 @@ pub fn new_source() -> String {
 #[tauri::command]
 pub fn forget_file() {
     set_current(None);
+    EXAMPLE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(desktop)]
@@ -163,10 +237,9 @@ pub fn write_source(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The platform's default menu, with New (⌘N), Open… (⌘O), Save (⌘S), Save
-/// As… (⇧⌘S) and Export… (⇧⌘E) at the top of the File menu. Choosing one
-/// emits `menu-file` with the item id (`new`, `open`, `save`, `save-as`,
-/// `export`); the
-/// frontend does the rest.
+/// As… (⇧⌘S), Import SVG… (⇧⌘I) and Export… (⇧⌘E) at the top of the File
+/// menu. Choosing one emits `menu-file` with the item id (`new`, `open`,
+/// `save`, `save-as`, `import-svg`, `export`); the frontend does the rest.
 #[cfg(desktop)]
 pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
@@ -175,6 +248,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
     let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
     let save_as = MenuItem::with_id(app, "save-as", "Save As…", true, Some("CmdOrCtrl+Shift+S"))?;
+    let import_svg = MenuItem::with_id(app, "import-svg", "Import SVG…", true, Some("CmdOrCtrl+Shift+I"))?;
     let export = MenuItem::with_id(app, "export", "Export…", true, Some("CmdOrCtrl+Shift+E"))?;
     let file = menu.items()?.into_iter().find_map(|item| match item {
         MenuItemKind::Submenu(s) if s.text().is_ok_and(|t| t == "File") => Some(s),
@@ -184,6 +258,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         Some(file) => {
             file.prepend(&PredefinedMenuItem::separator(app)?)?;
             file.prepend(&export)?;
+            file.prepend(&import_svg)?;
             file.prepend(&PredefinedMenuItem::separator(app)?)?;
             file.prepend(&save_as)?;
             file.prepend(&save)?;
@@ -191,7 +266,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             file.prepend(&new)?;
         }
         // no File menu on this platform's default: add one after the app menu
-        None => menu.insert(&Submenu::with_items(app, "File", true, &[&new, &open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &export])?, 1)?,
+        None => menu.insert(&Submenu::with_items(app, "File", true, &[&new, &open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &import_svg, &export])?, 1)?,
     }
     Ok(menu)
 }
@@ -201,7 +276,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 pub fn on_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     use tauri::Emitter;
     let id = event.id().as_ref();
-    if matches!(id, "new" | "open" | "save" | "save-as" | "export") {
+    if matches!(id, "new" | "open" | "save" | "save-as" | "import-svg" | "export") {
         let _ = app.emit("menu-file", id);
     }
 }
@@ -214,6 +289,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("makeshift-files-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn svg_literal_is_relative_inside_the_document_dir() {
+        let base = Path::new("/work/parts");
+        assert_eq!(svg_literal(Path::new("/work/parts/art/logo.svg"), Some(base)), "\"art/logo.svg\"");
+        assert_eq!(svg_literal(Path::new("/work/other/logo.svg"), Some(base)), "\"/work/other/logo.svg\"");
+        assert_eq!(svg_literal(Path::new("/tmp/{a}.svg"), None), "\"/tmp/{{a}}.svg\"");
     }
 
     #[test]

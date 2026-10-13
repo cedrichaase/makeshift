@@ -6,6 +6,7 @@ use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, LabelSource, Lit};
 use crate::provenance::EntityDims;
 use crate::sketch::{self, Entity, NumLit, PointCtl, PointLit, RotLit, SizeLit};
+use crate::svg;
 use crate::text;
 use crate::value::Value;
 use makeshift_syntax::SyntaxKind;
@@ -62,7 +63,7 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
     if args.get("at").is_none()
         && matches!(
             args.head.as_str(),
-            "point" | "circle" | "rect" | "polygon" | "text"
+            "point" | "circle" | "rect" | "polygon" | "text" | "svg"
         )
     {
         let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
@@ -300,7 +301,9 @@ impl Evaluator<'_> {
             }
             let id = s.ids.fresh();
             let mut ne = sketch::offset(id, frame, &e, d).map_err(|m| {
-                let r = if m.contains("needs a closed entity") || m.contains("of text") {
+                let r = if m.contains("needs a closed entity")
+                    || m.contains("unsupported: `offset` of")
+                {
                     sr
                 } else {
                     dr
@@ -322,6 +325,87 @@ impl Evaluator<'_> {
             }
             v => one(self, v),
         }
+    }
+
+    /// `anchor:`, one of the 9 compass points (default `center`).
+    fn anchor_label(&self, args: &Args) -> EResult<Vec2> {
+        let Some((v, r)) = args.get("anchor") else {
+            return Ok([0.0, 0.0]);
+        };
+        let s = self.to_symbol(
+            v,
+            r,
+            &[
+                "center",
+                "top",
+                "bottom",
+                "left",
+                "right",
+                "top_left",
+                "top_right",
+                "bottom_left",
+                "bottom_right",
+            ],
+        )?;
+        anchor2(s).ok_or_else(|| Box::new(Diagnostic::error(format!("unknown anchor `{s}`"), r)))
+    }
+
+    /// `svg "file.svg"` (§6.3): the file's filled shapes, scaled by `w:` or
+    /// `h:`, with the `anchor:` point of their bounds at `at:`.
+    fn svg_entity(
+        &mut self,
+        args: &Args,
+        id: u32,
+        frame: crate::geom::Frame,
+        at: Vec2,
+    ) -> EResult<Entity> {
+        let (sv, sr) = args.subject.as_ref().ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                "`svg` needs a file name, as in `svg \"logo.svg\"`",
+                args.head_range,
+            ))
+        })?;
+        let Value::Str(file) = sv else {
+            return err(
+                format!(
+                    "`svg` expected a file name string, found {}",
+                    sv.type_name()
+                ),
+                *sr,
+            );
+        };
+        let len = |s: &Self, name: &str| -> EResult<Option<f64>> {
+            match args.get(name) {
+                Some((v, r)) => Ok(Some(s.to_length(v, r)?)),
+                None => Ok(None),
+            }
+        };
+        let place = svg::Place {
+            at,
+            anchor: self.anchor_label(args)?,
+            w: len(self, "w")?,
+            h: len(self, "h")?,
+            angle: match args.get("angle") {
+                Some((v, r)) => self.to_angle(v, r)?,
+                None => 0.0,
+            },
+        };
+        let path = svg::resolve(file, self.base_dir.as_deref())
+            .map_err(|m| Box::new(Diagnostic::error(m, *sr)))?;
+        let d = svg::import(id, &path, place).map_err(|m| {
+            let r = if m.contains("`w:`") || m.contains("`h:`") || m.contains("to scale") {
+                args.get("w")
+                    .or(args.get("h"))
+                    .map_or(args.range, |(_, r)| r)
+            } else {
+                *sr
+            };
+            Box::new(Diagnostic::error(m, r))
+        })?;
+        for w in d.warnings {
+            self.warn(Diagnostic::warning(w, *sr));
+        }
+        Ok(sketch::svg(id, frame, d.shapes, d.bounds))
     }
 
     fn one_entity(
@@ -406,27 +490,7 @@ impl Evaluator<'_> {
                     .ok_or_else(|| size_err("`rect` needs `size:`".into()))?;
                 let st = self.tuple_n(sv, 2, sr, "size:")?;
                 let size = [self.to_length(&st[0], sr)?, self.to_length(&st[1], sr)?];
-                let anchor = match args.get("anchor") {
-                    Some((v, r)) => {
-                        let s = self.to_symbol(
-                            v,
-                            r,
-                            &[
-                                "center",
-                                "top",
-                                "bottom",
-                                "left",
-                                "right",
-                                "top_left",
-                                "top_right",
-                                "bottom_left",
-                                "bottom_right",
-                            ],
-                        )?;
-                        anchor2(s).ok_or_else(|| size_err(format!("unknown anchor `{s}`")))?
-                    }
-                    None => [0.0, 0.0],
-                };
+                let anchor = self.anchor_label(args)?;
                 let round = len(self, "round")?.unwrap_or(0.0);
                 let angle = ang(self, "angle")?.unwrap_or(0.0);
                 sketch::rect(
@@ -556,6 +620,7 @@ impl Evaluator<'_> {
                 })?;
                 sketch::text(id, frame, l.glyphs, l.bounds)
             }
+            "svg" => self.svg_entity(args, id, frame, at_pt.unwrap_or([0.0, 0.0]))?,
             other => return err(format!("unknown entity `{other}`"), args.head_range),
         };
         Ok(e)

@@ -122,22 +122,17 @@ pub fn layout(
             (pen[0] + pos.x_offset) as f64 + dx,
             (pen[1] + pos.y_offset) as f64 + dy,
         ];
-        let mut ob = Outline {
-            map: |x: f32, y: f32| {
+        let mut ob = Outline::new(
+            |x: f32, y: f32| {
                 [
                     at[0] + (origin[0] + x as f64) * k,
                     at[1] + (origin[1] + y as f64) * k,
                 ]
             },
-            tag: Entity::tag(id, &format!("glyph{i}")),
-            start: [0.0; 2],
-            cur: [0.0; 2],
-            segs: Vec::new(),
-            loops: Vec::new(),
-        };
+            Entity::tag(id, &format!("glyph{i}")),
+        );
         face.outline_glyph(GlyphId(info.glyph_id as u16), &mut ob);
-        ob.finish();
-        glyphs.extend(ob.loops);
+        glyphs.extend(ob.into_loops());
         pen[0] += pos.x_advance;
         pen[1] += pos.y_advance;
     }
@@ -149,9 +144,10 @@ pub fn layout(
     Ok(Layout { glyphs, bounds })
 }
 
-/// Collects one glyph's contours as sketch loops. TrueType quadratics are
-/// raised to cubics exactly.
-struct Outline<F: Fn(f32, f32) -> Vec2> {
+/// Collects one glyph's contours as sketch loops (also an `svg` shape's,
+/// see [`crate::svg`]). Quadratics are raised to cubics exactly; an open
+/// contour is closed with a line.
+pub(crate) struct Outline<F: Fn(f32, f32) -> Vec2> {
     map: F,
     tag: String,
     start: Vec2,
@@ -161,6 +157,25 @@ struct Outline<F: Fn(f32, f32) -> Vec2> {
 }
 
 impl<F: Fn(f32, f32) -> Vec2> Outline<F> {
+    /// `map` takes outline coordinates to sketch coordinates; every
+    /// segment gets `tag`.
+    pub(crate) fn new(map: F, tag: String) -> Self {
+        Outline {
+            map,
+            tag,
+            start: [0.0; 2],
+            cur: [0.0; 2],
+            segs: Vec::new(),
+            loops: Vec::new(),
+        }
+    }
+
+    /// The closed loops, after closing the last contour.
+    pub(crate) fn into_loops(mut self) -> Vec<Loop> {
+        self.finish();
+        self.loops
+    }
+
     fn line(&mut self, b: Vec2) {
         if dist(self.cur, b) > 1e-9 {
             self.segs.push(PSeg::Line {

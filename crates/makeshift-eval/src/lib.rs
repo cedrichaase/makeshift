@@ -28,6 +28,7 @@ pub mod render;
 pub mod sketch;
 pub mod solver;
 pub mod suggest;
+pub mod svg;
 pub mod text;
 pub mod value;
 
@@ -85,6 +86,9 @@ pub struct Outcome {
     /// Compare two evaluations with [`stability_warnings`], or let a
     /// [`Session`] do it.
     pub ref_counts: BTreeMap<String, RefCount>,
+    /// [`Options::base_dir`] of the evaluation, for evaluating variants of
+    /// the same source (the reference writer's checks).
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// Whether a reference is a face or an edge set.
@@ -362,6 +366,7 @@ fn run(
             entity_stmts: std::mem::take(&mut ev.entity_stmts),
             entity_dims: entity_dims(&mut ev),
             ref_counts: std::mem::take(&mut ev.ref_counts),
+            base_dir: opts.base_dir.clone(),
         },
         std::mem::take(&mut ev.probe_results),
     ))
@@ -467,7 +472,7 @@ fn sketch_entities(r: &eval::SketchRec) -> Vec<SketchEntity> {
             kind: e.kind,
             construction: e.construction,
             props: e.props.clone(),
-            path: if e.kind == "text" {
+            path: if !e.glyphs.is_empty() {
                 Vec::new()
             } else {
                 e.samples()

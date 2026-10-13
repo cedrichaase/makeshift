@@ -48,7 +48,7 @@ import { Viewport } from "./viewport";
 import { BodiesMenu } from "./bodies-menu";
 import { BodyVisibility } from "./visibility";
 import { RenderProgress, barView } from "./render-progress";
-import { type Camera, RenderTarget, type Scene, Vector3 } from "three/webgpu";
+import { Vector3 } from "three/webgpu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -1039,85 +1039,130 @@ async function main(): Promise<void> {
     log(`SELFTEST-CANCEL ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-chips") {
-    // Selection chips (design doc §3.3): resting the pointer on a chip shows
-    // its hint and highlights what it would select, in the frame as drawn
-    // (with a selection, through the glow pipeline).
+    // Selection chips (design doc §3.3) and the highlights, read back from the
+    // real canvas: a clicked edge and its Parallel preview (example 03), a
+    // face and its Whole feature preview, the caret's reference highlight.
     const settle = async (pred: () => boolean, ms = 8000) => {
       const end = Date.now() + ms;
       while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
       return pred();
     };
-    exampleSwitched = true;
-    editor.setText(EXAMPLES[FILLET_DEMO]);
-    await settle(() => !!current?.data.meta.edges?.length && current.source.includes("body block"));
-    const meta = current!.data.meta;
-    const vp = viewport as unknown as { scene: Scene; rig: { camera: Camera }; draw(): void };
-    // The frame, drawn offscreen the way `frame` draws it.
-    const snap = async () => {
-      await new Promise((r) => setTimeout(r, 50));
-      const rt = new RenderTarget(640, 400);
-      viewport.renderer.setRenderTarget(rt);
+    const vp = viewport as unknown as { draw(): void };
+    // Diagnostics: GPU validation errors and console output into the log.
+    const dev = (viewport.renderer.backend as unknown as { device?: EventTarget }).device;
+    dev?.addEventListener("uncapturederror", (e) => log(`GPU-ERROR ${(e as unknown as { error: { message: string } }).error.message.slice(0, 300)}`));
+    for (const k of ["warn", "error"] as const) {
+      const orig = console[k].bind(console);
+      console[k] = (...args: unknown[]) => {
+        log(`CONSOLE-${k} ${args.map(String).join(" ").slice(0, 300)}`);
+        orig(...args);
+      };
+    }
+    const size = () => `${viewport.renderer.domElement.width}x${viewport.renderer.domElement.height}`;
+    log(`SELFTEST-CHIPS start canvas ${size()} dpr ${devicePixelRatio}`);
+    // Draw, then copy the canvas texture before it is presented.
+    type Gpu = {
+      context: { getCurrentTexture(): { width: number; height: number } };
+      device: {
+        createBuffer(d: { size: number; usage: number }): { mapAsync(m: number): Promise<void>; getMappedRange(): ArrayBuffer; destroy(): void };
+        createCommandEncoder(): { copyTextureToBuffer(a: unknown, b: unknown, c: number[]): void; finish(): unknown };
+        queue: { submit(c: unknown[]): void };
+      };
+    };
+    const shot = async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      const be = viewport.renderer.backend as unknown as Gpu;
       vp.draw();
-      const px = (await viewport.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 640, 400)) as Uint8Array;
-      viewport.renderer.setRenderTarget(null);
-      rt.dispose();
-      return px;
+      const tex = be.context.getCurrentTexture();
+      const bpr = Math.ceil((tex.width * 4) / 256) * 256;
+      const buf = be.device.createBuffer({ size: bpr * tex.height, usage: 0x0008 | 0x0001 }); // COPY_DST | MAP_READ
+      const enc = be.device.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr }, [tex.width, tex.height]);
+      be.device.queue.submit([enc.finish()]);
+      await buf.mapAsync(1); // READ
+      const src = new Uint8Array(buf.getMappedRange());
+      const out = new Uint8Array(tex.width * tex.height * 4);
+      for (let y = 0; y < tex.height; y++) out.set(src.subarray(y * bpr, y * bpr + tex.width * 4), y * tex.width * 4);
+      buf.destroy();
+      return out;
     };
     const changed = (a: Uint8Array, b: Uint8Array) => {
       let n = 0;
       for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
       return n;
     };
+    const barRef = () => document.querySelector(".context-bar .ref")?.textContent ?? "…";
+    const hint = () => document.querySelector(".context-bar .chip-hint")?.textContent ?? "";
+    // Rest on a chip: what changes on the canvas, and the hint.
     const hover = async (label: string) => {
       const chip = [...document.querySelectorAll<HTMLButtonElement>(".context-bar button")].find((b) => b.textContent === label);
-      const hint = () => document.querySelector(".context-bar .chip-hint")?.textContent ?? "";
-      const before = await snap();
+      const before = await shot();
       chip?.dispatchEvent(new PointerEvent("pointerenter", { pointerId: 9, pointerType: "mouse" }));
       await settle(() => hint() !== "");
-      const during = await snap();
-      const res = { chip: !!chip, hint: hint(), pixels: changed(before, during) };
+      const res = { hint: hint(), pixels: changed(before, await shot()) };
       chip?.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 9, pointerType: "mouse" }));
       return res;
     };
+    const canvas = viewport.renderer.domElement;
+    const fire = (type: string, x: number, y: number) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, { pointerId: 9, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y, bubbles: true }),
+      );
+
+    // 0. Control: the readback sees a change of background colour.
+    const sc = (viewport as unknown as { scene: { background: { getHex(): number; setHex(h: number): void } } }).scene;
+    const bg = sc.background.getHex();
+    const c0 = await shot();
+    sc.background.setHex(0xff0000);
+    const c1 = await shot();
+    sc.background.setHex(bg);
+    const control = changed(c0, c1);
+
+    // 1. Example 03: click an edge (the bar anchors there), then Parallel.
+    exampleSwitched = true;
+    editor.setText(EXAMPLES["03_shelf_bracket"]);
+    await settle(() => !!current?.source.includes("body bracket") && !!current.data.meta.edges?.length, 20000);
+    const m3 = current!.data.meta;
+    const n3 = (f: number) => m3.faces[f]?.name ?? "";
+    const e3 = m3.edges!.find((e) => e.faces.map(n3).includes("l.end") && e.faces.map(n3).includes("l.side(foot.bottom)"));
+    viewport.animateCamera({ elevation: -0.3, azimuth: 0.6 });
+    await new Promise((r) => setTimeout(r, 1200));
+    const none = await shot();
+    const fr = e3 ? viewport.edgeFrame(e3.id) : null;
+    if (fr) {
+      const p = viewport.toClient(fr.mid);
+      fire("pointermove", p.x, p.y);
+      fire("pointerdown", p.x, p.y);
+      fire("pointerup", p.x, p.y);
+      canvas.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 9, pointerType: "mouse", clientX: p.x, clientY: p.y }));
+    }
+    await settle(() => barRef() !== "…");
+    const edge = { ref: barRef(), pixels: changed(none, await shot()) };
+    const parallel = await hover("Parallel");
+
+    // 2. The fillet demo: a face selected, then Whole feature.
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.data.meta.edges?.length && current.source.includes("body block"));
+    const meta = current!.data.meta;
     const top = meta.faces.find((f) => f.name === "b.top");
-    // The plain path (nothing selected), then the glow path: the caret's
-    // reference highlight (the same overlay) shows in both.
-    const others = meta.faces.filter((f) => f.id !== top?.id).map((f) => f.id);
-    const plain = async () => {
-      await new Promise((r) => setTimeout(r, 100));
-      const rt = new RenderTarget(640, 400);
-      viewport.renderer.setRenderTarget(rt);
-      viewport.renderer.render(vp.scene, vp.rig.camera);
-      const px = (await viewport.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 640, 400)) as Uint8Array;
-      viewport.renderer.setRenderTarget(null);
-      rt.dispose();
-      return px;
-    };
-    const refShows = async (shot: () => Promise<Uint8Array>) => {
-      viewport.showReference([], []);
-      const a = await shot();
-      viewport.showReference(others, []);
-      const b = await shot();
-      viewport.showReference([], []);
-      return changed(a, b);
-    };
+    viewport.animateCamera({ elevation: 0.5, azimuth: 0.6 });
+    await new Promise((r) => setTimeout(r, 1200));
     viewport.setSelection([]);
-    const refPlain = await refShows(plain);
+    const plain = await shot();
     viewport.setSelection(top ? [{ kind: "face", id: top.id }] : []);
-    const face = await hover("Whole feature");
-    const name = (f: number) => meta.faces[f]?.name;
-    const edge = meta.edges!.find((e) => e.faces.map(name).sort().join() === "b.front,b.top");
-    viewport.setSelection(edge ? [{ kind: "edge", id: edge.id }] : []);
-    await settle(() => (document.querySelector(".context-bar .ref")?.textContent ?? "…") !== "…");
-    const loop = await hover("Loop");
-    // The selection's outline glow is still added on top of the plain render.
-    const halo = changed(await plain(), await snap());
+    const face = { pixels: changed(plain, await shot()) };
+    const feature = await hover("Whole feature");
+
+    // 3. Nothing selected: the caret's reference highlight (the same overlay).
     viewport.setSelection([]);
-    const refPlainAgain = await refShows(plain);
-    viewport.setSelection(top ? [{ kind: "face", id: top.id }] : []);
-    const faceAgain = await hover("Whole feature");
-    const ok = [refPlain, face.pixels, loop.pixels, halo, refPlainAgain, faceAgain.pixels].every((n) => n > 100) && face.hint !== "" && loop.hint !== "";
-    log(`SELFTEST-CHIPS ${ok ? "ok" : "FAIL"} ${JSON.stringify({ refPlain, face, loop, halo, refPlainAgain, faceAgain })}`);
+    const a = await shot();
+    viewport.showReference(meta.faces.filter((f) => f.id !== top?.id).map((f) => f.id), []);
+    const reference = changed(a, await shot());
+    viewport.showReference([], []);
+
+    const out = { control, edge, parallel, face, feature, reference };
+    const ok = [control, edge.pixels, parallel.pixels, face.pixels, feature.pixels, reference].every((n) => n > 100) && parallel.hint !== "" && feature.hint !== "";
+    log(`SELFTEST-CHIPS ${ok ? "ok" : "FAIL"} canvas ${size()} ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-progress") {
     // The render progress bar on a slow render (example 13 at 4×3): it

@@ -570,6 +570,7 @@ export class Viewport {
     g.setAttribute("position", new Float32BufferAttribute(out, 3));
     target.geometry = g;
     target.visible = true;
+    renewMaterial(target);
   }
 
   /**
@@ -625,6 +626,7 @@ export class Viewport {
     g.setAttribute("position", new Float32BufferAttribute(pos, 3));
     target.geometry = g;
     target.visible = true;
+    renewMaterial(target);
   }
 
   /** Millimetres per CSS pixel at the orbit target's distance. */
@@ -1359,11 +1361,9 @@ export class Viewport {
 
   /**
    * Draw the scene into the current render target, plus a soft outline glow
-   * around the selection overlays while something is selected. The glow is
-   * added on top of the plain render: the scene drawn in a separate pass (as
-   * a `RenderPipeline` did) left out the translucent highlight overlays, so
-   * with anything selected the hover, chip previews, the caret's reference
-   * and the selection fill itself didn't show.
+   * around the selection overlays while something is selected, added on top
+   * of the plain render (one scene render; a `RenderPipeline` drew the scene
+   * a second time in its own pass).
    */
   private draw(): void {
     this.renderer.render(this.scene, this.rig.camera);
@@ -1449,6 +1449,20 @@ function meshGeometry(data: MeshData): BufferGeometry {
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
+}
+
+/**
+ * Give a highlight overlay whose geometry was just replaced a fresh material.
+ * After the geometry swaps, three's WebGPU renderer kept the overlay's old
+ * render state and drew nothing for it on the canvas: no selection fill or
+ * edge highlight, no hover, no chip preview, no caret reference (it depended
+ * on the session; measured in `selftest-chips`). A new material makes it set
+ * the overlay up afresh; shaders and pipelines come from its caches.
+ */
+function renewMaterial(target: Mesh): void {
+  const old = target.material as MeshBasicMaterial;
+  target.material = old.clone();
+  old.dispose();
 }
 
 /** The kernel's B-rep edges, or creases found in the mesh (skipped for big meshes). */

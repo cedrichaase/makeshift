@@ -524,14 +524,17 @@ yet, so changes are grouped by date until 0.1.0.
   no longer rounded to the next whole millimetre. A near miss in a sketch
   no body uses yet stays "changes shape" (it moves the drawing) instead of
   being reported as exact.
-- **Highlights while something is selected** (design doc §3.3): with a
-  selection, the viewport drew the scene in a separate pass for the outline
-  glow, and that pass left out the translucent highlight overlays. So the
-  chip hover preview showed only its hint, and the hover tint, the caret's
-  reference highlight and the selection's own fill were missing too, leaving
-  just the glow. The glow is now added on top of the normal render as a
-  full-screen quad (one scene render instead of two).
-  `MAKESHIFT_BENCH=selftest-chips` checks it from the drawn frame.
+- **Highlight overlays not drawn** (design doc §3.3): in some sessions,
+  every time, the viewport drew none of its highlights: no selection fill
+  or edge highlight, no hover tint, no chip preview (only its hint showed)
+  and no caret reference highlight. The overlays replace their geometry on
+  every change, and three's WebGPU renderer kept their old render state and
+  drew nothing for them; a fresh mesh with the same geometry drew fine. Each
+  overlay now gets a fresh material along with new geometry. The selection
+  glow is also added on top of the normal render as a full-screen quad (one
+  scene render instead of two). `MAKESHIFT_BENCH=selftest-chips` clicks an
+  edge of example 03, hovers Parallel and Whole feature, and reads the
+  highlights back from the real canvas.
 - **Planar faces of `revolve`** swept by segments perpendicular to the axis
   had no name (`rv.side(r.top)` was "never created"), and neither had the
   floors of blind, insert and counterbore holes (`h.floors`). OCCT's

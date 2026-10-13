@@ -49,8 +49,9 @@ Simplify panel show the same ranked list.**
     sorted triangles at 1e-6 mm). Accepting one never changes the model.
     A candidate that fails this is dropped.
   - **near misses** (the drawing made exact) must evaluate. They report
-    how far the furthest drawn point moves and the volume change. A near
-    miss that turns out identical is reported as exact.
+    how far the furthest drawn point moves and the volume change (none
+    when no body uses the sketch yet). Their size and centre are snapped
+    to half the step of the grid the corners were drawn on (2026-10-13).
 - **Near misses are opt-in on the command line** (`--near`), because they
   change the shape; the app always shows them, labelled "changes shape"
   with the distance and volume, and previews the new shape on hover.
@@ -62,7 +63,8 @@ Simplify panel show the same ranked list.**
   - `closed-polyline` 0.4 (shorter, but states no new relationship).
   Ties go in source order, so the list is deterministic.
 - **Fitting drawn polygons:** centre, size and rotation are snapped to
-  values people mean (0.5 mm steps, multiples of 15° and of half a
+  values people mean (half a step of the grid the corners lie on, so
+  0.5 mm for a 1 mm grid; multiples of 15° and of half a
   sector), even polygons are measured across flats and odd ones across
   corners. Drawing on a grid scatters each corner by up to half a step,
   so all fits whose RMS deviation is within a noise band of the best are

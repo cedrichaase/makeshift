@@ -504,6 +504,18 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Regular polygons drawn on a finer grid** (ADR 0003): an octagon drawn
+  on a 0.5 mm grid, 7.5 mm across flats, got no "make it regular"
+  suggestion, because the fit only tried centres on a 0.5 mm grid and its
+  centre was at (7.25, 16.75). The fit now snaps centre and size to half
+  the step of the grid the corners lie on, widens the tolerance by that
+  grid's scatter, and always considers the width between flats drawn
+  along the axes (and prefers it), so the octagon becomes `polygon sides:
+  8 at: (7.25, 16.75) d: 7.5 across: flats angle: 22.5deg`. Fits within
+  25 % of the best RMS count as equally good, so a carefully drawn size is
+  no longer rounded to the next whole millimetre. A near miss in a sketch
+  no body uses yet stays "changes shape" (it moves the drawing) instead of
+  being reported as exact.
 - **Planar faces of `revolve`** swept by segments perpendicular to the axis
   had no name (`rv.side(r.top)` was "never created"), and neither had the
   floors of blind, insert and counterbore holes (`h.floors`). OCCT's

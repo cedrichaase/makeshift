@@ -136,7 +136,15 @@ pub fn intents(
     cands.truncate(io.max_candidates);
     let mut out = Vec::new();
     for c in cands {
-        if let Some(i) = verify(k, src, opts, &base, c) {
+        if let Some(mut i) = verify(k, src, opts, &base, c) {
+            // ids are unique: a second variant of a kind on the same line
+            // (an octagon centred on an axis) gets a suffix
+            let id = i.id.clone();
+            let mut n = 1;
+            while out.iter().any(|o: &Intent| o.id == i.id) {
+                n += 1;
+                i.id = format!("{id}-{n}");
+            }
             out.push(i);
         }
     }
@@ -378,7 +386,15 @@ fn chain_candidates(ctx: &Ctx, run: &[(&SketchEntity, Vec2, Vec2, TextRange)]) -
                 title.push_str(&format!(", centred {why}"));
                 detail.push_str(&format!(", centred {why}"));
             }
-            let evidence = 1.0 - 0.5 * fit.dev / fit.tol;
+            if fit.free_angle {
+                detail.push_str(&format!(", turned {}°", num(fit.angle_deg)));
+            }
+            // Fewer corners are less evidence (three points fit a triangle
+            // far more easily than eight an octagon), and a rotation taken
+            // from the drawing is one more value fitted to it.
+            let evidence = (1.0 - 0.5 * fit.dev / fit.tol)
+                * (0.6 + 0.05 * n as f64).min(1.0)
+                * if fit.free_angle { 0.9 } else { 1.0 };
             out.push(Candidate {
                 kind: "regular-polygon",
                 class,
@@ -409,6 +425,8 @@ struct Fit {
     d: f64,
     flats: bool,
     angle_deg: f64,
+    /// The rotation is the drawing's own (to a degree), not a round angle.
+    free_angle: bool,
     /// Furthest a drawn corner is from the regular polygon's.
     dev: f64,
     /// The deviation still taken as "drawn by eye".
@@ -539,6 +557,15 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
     angles.sort_by(|a, b| circ(*a, theta_deg, sector).total_cmp(&circ(*b, theta_deg, sector)));
     angles.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     angles.truncate(2);
+    // A shape drawn at a tilt far from any round angle keeps its tilt, to
+    // the nearest degree (a triangle turned 53°); one within 2° of a round
+    // angle is that angle.
+    let nice =
+        |a: f64| a.abs() < 1e-9 || (a % 15.0).abs() < 1e-9 || (a % (sector / 2.0)).abs() < 1e-9;
+    let free = theta_deg.round().rem_euclid(sector);
+    if angles.iter().all(|a| circ(*a, theta_deg, sector) > 2.0) {
+        angles.push(free);
+    }
     let span = (1.5 / step).ceil() as i32;
     let ds: Vec<f64> = (-span..=span)
         .map(|i| ((d_fit / step).round() + i as f64) * step)
@@ -565,7 +592,13 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
                         let round = roundness(x)
                             + roundness(y)
                             + roundness(d)
-                            + if a == 0.0 { 0.0 } else { 0.01 }
+                            + if a == 0.0 {
+                                0.0
+                            } else if nice(a) {
+                                0.01
+                            } else {
+                                0.03
+                            }
                             - if is_measured { 0.05 } else { 0.0 };
                         fits.push((
                             rms,
@@ -576,6 +609,7 @@ fn regular_fits(pts: &[Vec2], anchors: &[Anchor]) -> Vec<Fit> {
                                 d,
                                 flats,
                                 angle_deg: a,
+                                free_angle: !nice(a),
                                 dev,
                                 tol,
                                 centred: None,
@@ -1322,5 +1356,18 @@ mod tests {
             [-2.0, 4.0],
         ];
         assert!(regular_fits(&pts, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_tilted_triangle_keeps_its_tilt_but_a_lopsided_one_is_not_regular() {
+        let tilted = [[-22.0, 3.0], [-12.0, 7.0], [-13.0, -4.0]];
+        let f = &regular_fits(&tilted, &[])[0];
+        assert!(f.free_angle && f.angle_deg == 53.0, "{f:?}");
+        // sides 10, 9.2 and 6.7
+        let lopsided = [[0.0, 0.0], [10.0, 0.0], [3.0, 6.0]];
+        assert!(regular_fits(&lopsided, &[]).is_empty());
+        // within 2° of a round angle: the round angle, not the drawn one
+        let near_round = [[0.0, 0.0], [10.0, 0.0], [5.0, 9.0]];
+        assert!(regular_fits(&near_round, &[]).iter().all(|f| !f.free_angle));
     }
 }

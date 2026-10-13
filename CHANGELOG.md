@@ -28,6 +28,14 @@ yet, so changes are grouped by date until 0.1.0.
   (the CLI and the app set it from the file; `Outcome::base_dir` keeps it
   for the reference writer). New example `14_coaster` with
   `examples/emblem.svg`.
+- **Easter egg: Clippy.** With `Clippy=1` in `makeshift.ini` in the app's
+  config directory (on macOS `~/Library/Application Support/org.makeshift.app/`),
+  the Simplify panel appears as a paperclip with a speech balloon: "It looks
+  like you're trying to make `l1`–`l8` a regular octagon." Same list, same
+  hover preview, same one-step Apply ("Do it"); only the look and wording
+  change. No UI switch; in a browser, `?clippy`. The paperclip is our own
+  drawing. `MAKESHIFT_BENCH=selftest-clippy` runs the Simplify selftest in
+  this look.
 - **Intent suggestions: `makeshift intents` and the app's Simplify panel**
   (ADR 0003). What the literals the viewport wrote probably mean, as ranked
   one-edit rewrites: a rect drawn flush with another rect's side becomes
@@ -525,6 +533,16 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Regular polygons drawn at a tilt** (ADR 0003): a triangle drawn by eye
+  and turned about 53° got no "make it regular" suggestion, because the fit
+  only tried round rotations (multiples of 15° and of half a sector), and
+  45° or 60° moved a corner 1 mm, past the tolerance. A shape whose tilt is
+  more than 2° from every round angle now keeps it, to the nearest degree:
+  `polygon sides: 3 at: (-15.5, 2) d: 13 angle: 53deg`, corners within
+  0.45 mm. Such fits rank lower (a rotation taken from the drawing is one
+  more fitted value), and so do polygons with few corners, which are less
+  evidence; a triangle still ranks above its plain `polyline` rewrite.
+  Intent ids are now unique (a second variant on the same line gets `-2`).
 - **Regular polygons drawn on a finer grid** (ADR 0003): an octagon drawn
   on a 0.5 mm grid, 7.5 mm across flats, got no "make it regular"
   suggestion, because the fit only tried centres on a 0.5 mm grid and its
@@ -537,6 +555,14 @@ yet, so changes are grouped by date until 0.1.0.
   no longer rounded to the next whole millimetre. A near miss in a sketch
   no body uses yet stays "changes shape" (it moves the drawing) instead of
   being reported as exact.
+- **Highlights while something is selected** (design doc §3.3): with a
+  selection, the viewport drew the scene in a separate pass for the outline
+  glow, and that pass left out the translucent highlight overlays. So the
+  chip hover preview showed only its hint, and the hover tint, the caret's
+  reference highlight and the selection's own fill were missing too, leaving
+  just the glow. The glow is now added on top of the normal render as a
+  full-screen quad (one scene render instead of two).
+  `MAKESHIFT_BENCH=selftest-chips` checks it from the drawn frame.
 - **Planar faces of `revolve`** swept by segments perpendicular to the axis
   had no name (`rv.side(r.top)` was "never created"), and neither had the
   floors of blind, insert and counterbore holes (`h.floors`). OCCT's

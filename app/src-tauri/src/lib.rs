@@ -28,11 +28,14 @@
 //!   `param_list`: text-only editor services (`edit.rs`): rename, delete a
 //!   feature and its dependants, formatting GUI-written statements, the
 //!   customizer's params (spec §13).
+//! - `easter_eggs()` → which easter eggs `makeshift.ini` in the app config
+//!   directory switches on (`easter_eggs.rs`).
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
 //!   measurements can be collected from the terminal without looking at the
 //!   window.
 
 pub mod bench_mesh;
+pub mod easter_eggs;
 pub mod edit;
 pub mod export;
 pub mod files;
@@ -476,6 +479,7 @@ pub fn run() {
             unresolved_uses,
             format_touched,
             param_list,
+            easter_eggs::easter_eggs,
             bench_mesh,
             bench_mesh_json,
             log,

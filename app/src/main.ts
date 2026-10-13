@@ -4,6 +4,7 @@ import {
   benchConfig,
   benchMesh,
   cancelRender,
+  easterEggs,
   exportFile,
   forgetFile,
   inTauri,
@@ -49,7 +50,7 @@ import { Viewport } from "./viewport";
 import { BodiesMenu } from "./bodies-menu";
 import { BodyVisibility } from "./visibility";
 import { RenderProgress, barView } from "./render-progress";
-import { Vector3 } from "three/webgpu";
+import { type Camera, RenderTarget, type Scene, Vector3 } from "three/webgpu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -488,6 +489,11 @@ async function main(): Promise<void> {
     },
     status: (t, e) => setStatus(t, e),
     opened: () => customizer.setOpen(false),
+  });
+  // easter egg: `Clippy=1` in makeshift.ini tells the same panel as a paperclip
+  const eggs = easterEggs();
+  void eggs.then((e) => {
+    if (e.clippy) intentsPanel.setLook("clippy");
   });
   // the two drawers share the corner: opening Parameters closes Simplify
   $("params").addEventListener("click", () => {
@@ -1123,6 +1129,87 @@ async function main(): Promise<void> {
     out.status = $("status-render").textContent;
     log(`SELFTEST-CANCEL ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-chips") {
+    // Selection chips (design doc §3.3): resting the pointer on a chip shows
+    // its hint and highlights what it would select, in the frame as drawn
+    // (with a selection, through the glow pipeline).
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.data.meta.edges?.length && current.source.includes("body block"));
+    const meta = current!.data.meta;
+    const vp = viewport as unknown as { scene: Scene; rig: { camera: Camera }; draw(): void };
+    // The frame, drawn offscreen the way `frame` draws it.
+    const snap = async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      const rt = new RenderTarget(640, 400);
+      viewport.renderer.setRenderTarget(rt);
+      vp.draw();
+      const px = (await viewport.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 640, 400)) as Uint8Array;
+      viewport.renderer.setRenderTarget(null);
+      rt.dispose();
+      return px;
+    };
+    const changed = (a: Uint8Array, b: Uint8Array) => {
+      let n = 0;
+      for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+      return n;
+    };
+    const hover = async (label: string) => {
+      const chip = [...document.querySelectorAll<HTMLButtonElement>(".context-bar button")].find((b) => b.textContent === label);
+      const hint = () => document.querySelector(".context-bar .chip-hint")?.textContent ?? "";
+      const before = await snap();
+      chip?.dispatchEvent(new PointerEvent("pointerenter", { pointerId: 9, pointerType: "mouse" }));
+      await settle(() => hint() !== "");
+      const during = await snap();
+      const res = { chip: !!chip, hint: hint(), pixels: changed(before, during) };
+      chip?.dispatchEvent(new PointerEvent("pointerleave", { pointerId: 9, pointerType: "mouse" }));
+      return res;
+    };
+    const top = meta.faces.find((f) => f.name === "b.top");
+    // The plain path (nothing selected), then the glow path: the caret's
+    // reference highlight (the same overlay) shows in both.
+    const others = meta.faces.filter((f) => f.id !== top?.id).map((f) => f.id);
+    const plain = async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      const rt = new RenderTarget(640, 400);
+      viewport.renderer.setRenderTarget(rt);
+      viewport.renderer.render(vp.scene, vp.rig.camera);
+      const px = (await viewport.renderer.readRenderTargetPixelsAsync(rt, 0, 0, 640, 400)) as Uint8Array;
+      viewport.renderer.setRenderTarget(null);
+      rt.dispose();
+      return px;
+    };
+    const refShows = async (shot: () => Promise<Uint8Array>) => {
+      viewport.showReference([], []);
+      const a = await shot();
+      viewport.showReference(others, []);
+      const b = await shot();
+      viewport.showReference([], []);
+      return changed(a, b);
+    };
+    viewport.setSelection([]);
+    const refPlain = await refShows(plain);
+    viewport.setSelection(top ? [{ kind: "face", id: top.id }] : []);
+    const face = await hover("Whole feature");
+    const name = (f: number) => meta.faces[f]?.name;
+    const edge = meta.edges!.find((e) => e.faces.map(name).sort().join() === "b.front,b.top");
+    viewport.setSelection(edge ? [{ kind: "edge", id: edge.id }] : []);
+    await settle(() => (document.querySelector(".context-bar .ref")?.textContent ?? "…") !== "…");
+    const loop = await hover("Loop");
+    // The selection's outline glow is still added on top of the plain render.
+    const halo = changed(await plain(), await snap());
+    viewport.setSelection([]);
+    const refPlainAgain = await refShows(plain);
+    viewport.setSelection(top ? [{ kind: "face", id: top.id }] : []);
+    const faceAgain = await hover("Whole feature");
+    const ok = [refPlain, face.pixels, loop.pixels, halo, refPlainAgain, faceAgain.pixels].every((n) => n > 100) && face.hint !== "" && loop.hint !== "";
+    log(`SELFTEST-CHIPS ${ok ? "ok" : "FAIL"} ${JSON.stringify({ refPlain, face, loop, halo, refPlainAgain, faceAgain })}`);
+    await quit();
   } else if (bench === "selftest-progress") {
     // The render progress bar on a slow render (example 13 at 4×3): it
     // shows, its fraction only grows while the render runs, and it goes
@@ -1326,10 +1413,11 @@ async function main(): Promise<void> {
     out.final_text = doc();
     log(`SELFTEST-EDITOR ${JSON.stringify(out)}`);
     await quit();
-  } else if (bench === "selftest-intents") {
+  } else if (bench === "selftest-intents" || bench === "selftest-clippy") {
     // The Simplify panel end to end (ADR 0003): a part as the viewport draws
     // it gets its intents after the render; a near miss previews on hover;
     // Apply rewrites the text in one undo step; the list follows.
+    // `selftest-clippy` runs the same with the easter-egg look.
     const settle = async (pred: () => boolean, ms = 30000) => {
       const end = Date.now() + ms;
       while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
@@ -1337,6 +1425,9 @@ async function main(): Promise<void> {
     };
     const doc = () => editor.view.state.doc.toString();
     const out: Record<string, unknown> = {};
+    await eggs;
+    intentsPanel.setLook(bench === "selftest-clippy" ? "clippy" : "panel");
+    out.look = bench === "selftest-clippy" ? "clippy" : "panel";
     const src =
       "makeshift 0.1\n\nsketch sketch1 on: xy\n  rect at: (0, -2.5) size: (50, 115)\n\nbody body1\n" +
       "  extrude1 = extrude sketch1 by: 25\n  sketch sketch2 on: extrude1.end\n" +

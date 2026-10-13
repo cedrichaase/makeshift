@@ -16,8 +16,8 @@
 //   handle: there a sketch is only drawn, moved and sized.
 // - Sizing (design doc §6.1): a selected sketch shows its size beside the
 //   shape (w and h, or ⌀); typing changes it (`sketch-dims.ts`).
-// - Sketch mode (design doc §5.1): double-clicking a flat face, or Sketch in
-//   its context bar, locks drawing to that face's plane and turns the camera
+// - Sketch mode (design doc §5.1): Sketch in a flat face's context bar
+//   locks drawing to that face's plane and turns the camera
 //   to face it, animating into an orthographic view. Done, Esc, or turning
 //   the sketch into material leaves it and animates back to perspective. A
 //   drag that starts off the face leaves it too, and orbits as usual.

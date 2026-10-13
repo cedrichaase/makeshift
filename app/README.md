@@ -221,9 +221,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   hover, two suggestions applied and undone; `selftest-clippy` runs it
   with the `Clippy=1` easter-egg look), `selftest-progress` (example
   13 at 4 × 3: the progress bar shows, only grows, and goes),
-  `selftest-chips` (with a face or an edge selected, resting on Whole
-  feature / Loop shows the hint and lights up what they select, read back
-  from the frame as drawn, plus the selection glow),
+  `selftest-chips` (clicks an edge of example 03 and rests on Parallel,
+  selects a face and rests on Whole feature, shows a caret reference: each
+  highlight read back from the real canvas),
   `selftest-svg` (example 14 finds its `emblem.svg`; an imported `svg` is
   moved and extruded from the bed, and cut into a face in sketch mode), and
   `layout` (touch, scroll and

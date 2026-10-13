@@ -33,7 +33,9 @@ pub mod value;
 use std::time::{Duration, Instant};
 
 pub use diag::{Diagnostic, Level};
-pub use eval::{ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeValue, StepMeta};
+pub use eval::{
+    ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeValue, Progress, StepMeta,
+};
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;

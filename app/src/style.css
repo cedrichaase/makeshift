@@ -47,6 +47,40 @@ body { display: flex; flex-direction: column; }
 .status { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
 .status.error { color: #ff6b6b; }
 
+/* Render progress (render-progress.ts): a thin line along the bottom edge. */
+#render-progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: env(safe-area-inset-bottom);
+  height: 2px;
+  z-index: 100;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 0.2s ease-out, opacity 0.25s ease-in;
+}
+#render-progress.active { opacity: 1; transition: transform 0.2s ease-out, opacity 0.1s ease-out; }
+#render-progress.instant { transition: none; }
+/* keeps moving while one long statement holds the fraction still */
+#render-progress.active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: render-progress-sweep 1.1s linear infinite;
+}
+@keyframes render-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #render-progress.active::after { animation: none; }
+}
+
 button, select {
   background: #262a33;
   color: var(--text);

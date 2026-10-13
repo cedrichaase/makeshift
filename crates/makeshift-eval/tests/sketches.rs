@@ -9,8 +9,7 @@ use makeshift_kernel::OcctKernel;
 
 fn eval(src: &str) -> (OcctKernel, Outcome) {
     let mut k = OcctKernel::new();
-    let out =
-        evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap_or_else(|f| panic!("{f}"));
+    let out = evaluate(&mut k, src, &Options::default()).unwrap_or_else(|f| panic!("{f}"));
     (k, out)
 }
 

@@ -51,6 +51,7 @@ fn render_src(path: &std::path::Path, src: &str, defs: &[(&str, &str)]) -> Rende
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect(),
+        ..Default::default()
     };
     let outcome =
         evaluate(&mut k, src, &opts).unwrap_or_else(|f| panic!("{}: {f}", path.display()));
@@ -84,7 +85,7 @@ fn render(name: &str, defs: &[(&str, &str)]) -> Rendered {
 
 fn fail(src: &str) -> Diagnostic {
     let mut k = OcctKernel::new();
-    match evaluate(&mut k, src, &Options { overrides: vec![] }) {
+    match evaluate(&mut k, src, &Options::default()) {
         Ok(_) => panic!("expected an error"),
         Err(f) => f.diagnostics.into_iter().find(|d| d.is_error()).unwrap(),
     }
@@ -156,6 +157,7 @@ fn spacer_override_errors() {
     ] {
         let opts = Options {
             overrides: vec![(name.into(), value.into())],
+            ..Default::default()
         };
         let e = evaluate(&mut k, &src, &opts).unwrap_err();
         let msg = e
@@ -349,7 +351,7 @@ fn renders_are_deterministic() {
     let mut bytes = Vec::new();
     for i in 0..2 {
         let mut k = OcctKernel::new();
-        let o = evaluate(&mut k, &src, &Options { overrides: vec![] }).unwrap();
+        let o = evaluate(&mut k, &src, &Options::default()).unwrap();
         let f = out.join(format!("{i}.3mf"));
         let plan = render::plan(&o, &p, Some(&f), None).unwrap();
         let objs = render::meshes(&k, &o, &plan[0], MeshQuality::default()).unwrap();
@@ -531,9 +533,9 @@ fn cancelled_kernel_stops_evaluation() {
     let mut k = OcctKernel::new();
     k.set_cancel(cancel.clone());
     let src = "body b\n  c = box size: (10, 10, 10)\n  cylinder d: 2 h: 30\n";
-    assert!(evaluate(&mut k, src, &Options { overrides: vec![] }).is_ok());
+    assert!(evaluate(&mut k, src, &Options::default()).is_ok());
     cancel.cancel();
-    let f = evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap_err();
+    let f = evaluate(&mut k, src, &Options::default()).unwrap_err();
     assert_eq!(f.diagnostics[0].message, "cancelled");
     // a kernel op stops too, not only the evaluator between statements
     let a = k.make_box([0.0; 3], [10.0; 3]).unwrap().shape;
@@ -561,6 +563,7 @@ fn cancel_stops_a_running_evaluation() {
             ("units_x".into(), "4".into()),
             ("units_y".into(), "3".into()),
         ],
+        ..Default::default()
     };
     let f = evaluate(&mut k, &src, &opts).unwrap_err();
     let ms = t.elapsed().as_millis();
@@ -606,7 +609,7 @@ body x
     // qualified access works
     let ok = src.replace("extrude foot", "extrude a.foot");
     let mut k = OcctKernel::new();
-    let o = evaluate(&mut k, &ok, &Options { overrides: vec![] }).unwrap();
+    let o = evaluate(&mut k, &ok, &Options::default()).unwrap();
     close(k.volume(o.bodies[0].shape.unwrap()).unwrap(), 32.0, 1e-9);
 }
 
@@ -623,7 +626,7 @@ body b
   hole 1 at: [(-5, 0), (0, 0), (5, 0)] on: base.bottom depth: 1
 ";
     let mut k = OcctKernel::new();
-    let o = evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap();
+    let o = evaluate(&mut k, src, &Options::default()).unwrap();
     let v = k.volume(o.bodies[0].shape.unwrap()).unwrap();
     close(v, 400.0 + 3.0 * PI * 3.0 - 3.0 * PI * 0.25, 1e-6);
 }
@@ -637,7 +640,7 @@ body b
   e = extrude s by: 2 draft: -45deg
 ";
     let mut k = OcctKernel::new();
-    let o = evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap();
+    let o = evaluate(&mut k, src, &Options::default()).unwrap();
     let s = o.bodies[0].shape.unwrap();
     let (lo, hi) = k.bbox(s).unwrap();
     assert!((hi[2] - lo[2] - 2.0).abs() < 1e-6);
@@ -722,9 +725,10 @@ body b
 fn strings_interpolate_and_assert() {
     let ok = "param w = 60mm\nparam d = 40mm\nlabel = \"{w}x{d}\"\nassert label == \"60x40\" message: \"interpolation\"\n";
     let mut k = OcctKernel::new();
-    assert!(evaluate(&mut k, ok, &Options { overrides: vec![] }).is_ok());
+    assert!(evaluate(&mut k, ok, &Options::default()).is_ok());
     let o = Options {
         overrides: vec![("w".into(), "61mm".into())],
+        ..Default::default()
     };
     let e = evaluate(&mut k, ok, &o).unwrap_err();
     let d = e.diagnostics.iter().find(|d| d.is_error()).unwrap();

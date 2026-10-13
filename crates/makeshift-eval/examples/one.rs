@@ -14,7 +14,14 @@ fn main() {
     let src = std::fs::read_to_string(&path).unwrap();
     let mut k = OcctKernel::new();
     k.validate = std::env::var_os("NOVALIDATE").is_none();
-    match evaluate(&mut k, &src, &Options { overrides: defs }) {
+    match evaluate(
+        &mut k,
+        &src,
+        &Options {
+            overrides: defs,
+            ..Default::default()
+        },
+    ) {
         Err(e) => {
             for d in e.diagnostics {
                 let line = src[..usize::from(d.range.start())].lines().count().max(1);

@@ -9,8 +9,7 @@ use makeshift_kernel::{Kernel, OcctKernel};
 
 fn eval(src: &str) -> (OcctKernel, Outcome) {
     let mut k = OcctKernel::new();
-    let out = evaluate(&mut k, src, &Options { overrides: vec![] })
-        .unwrap_or_else(|f| panic!("{f}\n{src}"));
+    let out = evaluate(&mut k, src, &Options::default()).unwrap_or_else(|f| panic!("{f}\n{src}"));
     (k, out)
 }
 
@@ -25,7 +24,7 @@ fn volume(src: &str, name: &str) -> f64 {
 
 fn fail(src: &str) -> Diagnostic {
     let mut k = OcctKernel::new();
-    match evaluate(&mut k, src, &Options { overrides: vec![] }) {
+    match evaluate(&mut k, src, &Options::default()) {
         Ok(_) => panic!("expected an error\n{src}"),
         Err(f) => f.diagnostics.into_iter().find(|d| d.is_error()).unwrap(),
     }

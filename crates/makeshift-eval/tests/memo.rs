@@ -24,14 +24,7 @@ fn memo() -> MemoKernel<OcctKernel> {
 }
 
 fn eval(k: &mut dyn Kernel, src: &str) -> Outcome {
-    evaluate(
-        k,
-        src,
-        &Options {
-            overrides: Vec::new(),
-        },
-    )
-    .unwrap_or_else(|f| panic!("{f}"))
+    evaluate(k, src, &Options::default()).unwrap_or_else(|f| panic!("{f}"))
 }
 
 /// The 3MF and STEP bytes of the outcome's single export file.
@@ -172,16 +165,7 @@ fn a_cancelled_evaluation_caches_nothing_wrong() {
         std::thread::sleep(std::time::Duration::from_millis(400));
         c.cancel();
     });
-    assert!(
-        evaluate(
-            &mut k,
-            &src,
-            &Options {
-                overrides: Vec::new()
-            }
-        )
-        .is_err()
-    );
+    assert!(evaluate(&mut k, &src, &Options::default()).is_err());
     // no `finish` after a cancelled evaluation
     let partial = k.take_stats();
     k.inner_mut().set_cancel(Cancel::new());

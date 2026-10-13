@@ -151,6 +151,7 @@ triangles) to stderr and quits.
 | `src/sketch-snap.ts`, `src/sketch-dims.ts` | moving a sketch with centre snaps; typing its size |
 | `src/face-dims.ts`, `src/measure.ts`, `src/numbers.ts` | face and edge sizes, value rounding |
 | `src/visibility.ts`, `src/bodies-menu.ts` | showing and hiding bodies |
+| `src/render-progress.ts` | the render progress bar along the bottom of the window |
 | `src/edit-services.ts` | wrappers of the text-only editor commands (`src-tauri/src/edit.rs`) |
 | `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
 | `src/customizer.ts` | the Parameters drawer |
@@ -213,7 +214,8 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   delete with the error shown in red and "delete dependants"),
   `selftest-cancel` (example 13 at 4 × 3: types during the first render,
   then edits the last body; add `MAKESHIFT_TRACE=1` to see each render's
-  cache counters, cancelled ones included), and
+  cache counters, cancelled ones included), `selftest-progress` (example
+  13 at 4 × 3: the progress bar shows, only grows, and goes), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

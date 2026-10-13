@@ -8,7 +8,7 @@ use makeshift_eval::{Options, Outcome, Probe, ProbeValue, evaluate, evaluate_pro
 use makeshift_kernel::{CurveKind, EdgeIdx, Kernel, OcctKernel, Vec3};
 
 fn opts() -> Options {
-    Options { overrides: vec![] }
+    Options::default()
 }
 
 fn eval(src: &str) -> (OcctKernel, Outcome) {

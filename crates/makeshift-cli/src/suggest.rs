@@ -23,13 +23,7 @@ pub fn suggest_refs(files: &[Input], write: bool, reporter: &mut Reporter) -> Re
             }
         };
         let mut k = OcctKernel::new();
-        let sugs = match suggest::suggest_refs(
-            &mut k,
-            &src,
-            &Options {
-                overrides: Vec::new(),
-            },
-        ) {
+        let sugs = match suggest::suggest_refs(&mut k, &src, &Options::default()) {
             Ok(s) => s,
             Err(f) => {
                 reporter.eval_diagnostics(&name, &src, &f.diagnostics);

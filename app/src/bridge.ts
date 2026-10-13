@@ -1,6 +1,6 @@
 // Frontend side of the Tauri IPC bridge.
 
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { decodeMesh, encodeMesh, type MeshData } from "./mesh";
 
@@ -14,17 +14,21 @@ export const inTauri = isTauri();
  * `session`: this is a render of the document itself, not a drag candidate,
  * so the backend compares it with the previous one and warns about
  * references whose face or edge count changed (spec §8.1). `reset`: another
- * document was loaded, so start that comparison afresh.
+ * document was loaded, so start that comparison afresh. `onProgress`: how
+ * far the render has got (0–1), while it runs.
  */
 export async function renderMesh(
   source: string,
-  opts: { session?: boolean; reset?: boolean } = {},
+  opts: { session?: boolean; reset?: boolean; onProgress?: (fraction: number) => void } = {},
 ): Promise<MeshData> {
   if (!inTauri) return decodeMesh(browserFallback());
+  const onProgress = new Channel<number>();
+  if (opts.onProgress) onProgress.onmessage = opts.onProgress;
   const buf = await invoke<ArrayBuffer>("render", {
     source,
     session: opts.session ?? false,
     reset: opts.reset ?? false,
+    onProgress,
   });
   return decodeMesh(buf);
 }

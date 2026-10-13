@@ -10,9 +10,7 @@ use makeshift_eval::{
 use makeshift_kernel::OcctKernel;
 
 fn opts() -> Options {
-    Options {
-        overrides: Vec::new(),
-    }
+    Options::default()
 }
 
 fn ok(src: &str) -> Outcome {
@@ -31,6 +29,7 @@ fn errors_with(src: &str, defs: &[(&str, &str)]) -> Vec<Diagnostic> {
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect(),
+        ..Default::default()
     };
     match evaluate(&mut k, src, &o) {
         Ok(_) => panic!("expected an error"),
@@ -366,4 +365,30 @@ fn session_warns_when_a_reference_count_changes() {
     session.reset();
     let o = session.evaluate(&mut k, &before, &opts()).unwrap();
     assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+}
+
+/// `Options::progress` hears how far through the source evaluation is: it
+/// only grows (a loop or a macro re-running earlier text holds it), stays
+/// within 0–1, and reaches the last statement.
+#[test]
+fn progress_follows_the_source() {
+    use std::sync::{Arc, Mutex};
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/04_enclosure.shift"
+    ))
+    .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let o = Options {
+        progress: Some(Arc::new(move |p| sink.lock().unwrap().push(p))),
+        ..Default::default()
+    };
+    let mut k = OcctKernel::new();
+    evaluate(&mut k, &src, &o).unwrap_or_else(|f| panic!("{f}"));
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() > 3, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
+    assert!(seen.iter().all(|&p| (0.0..=1.0).contains(&p)), "{seen:?}");
+    assert!(*seen.last().unwrap() > 0.5, "{seen:?}");
 }

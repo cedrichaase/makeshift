@@ -82,7 +82,7 @@ pub fn export_to(source: &str, path: &Path) -> Result<Exported, String> {
     use makeshift_kernel::OcctKernel;
 
     let mut k = OcctKernel::new();
-    let outcome = evaluate(&mut k, source, &Options { overrides: Vec::new() }).map_err(|f| {
+    let outcome = evaluate(&mut k, source, &Options::default()).map_err(|f| {
         f.diagnostics
             .first()
             .map_or_else(|| "evaluation failed".to_string(), |d| format!("the model has errors: {}", d.message))

@@ -57,7 +57,10 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     let name = path.display().to_string();
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
     let mut kernel = OcctKernel::new();
-    let opts = Options { overrides };
+    let opts = Options {
+        overrides,
+        ..Default::default()
+    };
     let outcome = match evaluate(&mut kernel, &src, &opts) {
         Ok(o) => o,
         Err(f) => {

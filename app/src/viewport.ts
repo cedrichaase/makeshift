@@ -41,11 +41,13 @@ import {
   Box3,
   BufferGeometry as Geo,
   Float32BufferAttribute,
-  RenderPipeline,
+  AdditiveBlending,
+  MeshBasicNodeMaterial,
+  QuadMesh,
   type Camera,
   type Object3D,
 } from "three/webgpu";
-import { color, float, pass } from "three/tsl";
+import { color, float } from "three/tsl";
 import { outline } from "three/addons/tsl/display/OutlineNode.js";
 import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
@@ -229,8 +231,8 @@ export class Viewport {
   private readonly raycaster = new Raycaster();
   /** What glows: the selection overlays (design doc §3.1). */
   private readonly glowObjects: Object3D[] = [];
-  /** One post-processing pipeline per camera: the outline pass bakes in the projection. */
-  private readonly glow = new Map<Camera, RenderPipeline>();
+  /** One glow quad per camera: the outline pass bakes in the projection. */
+  private readonly glow = new Map<Camera, QuadMesh>();
 
   private readonly pointers = new Map<number, { x: number; y: number; type: string }>();
   private mode: Mode = "none";
@@ -1341,8 +1343,7 @@ export class Viewport {
     this.dirty = false;
     // Keep the edge highlight about 3 px wide as the view zooms.
     if (this.tubeDistance && Math.abs(this.rig.distance / this.tubeDistance - 1) > 0.25) this.refreshOverlays();
-    if (this.glowObjects.some((o) => o.visible)) this.glowPipeline().render();
-    else this.renderer.render(this.scene, this.rig.camera);
+    this.draw();
     for (const f of this.frameHooks) f();
     if (this.lastFrame && t - this.lastFrame < 250) {
       this.frameTimes.push(t - this.lastFrame);
@@ -1357,14 +1358,27 @@ export class Viewport {
   }
 
   /**
-   * The scene plus a soft outline glow around the selection overlays. Only
-   * used while something is selected; otherwise the plain render is cheaper.
+   * Draw the scene into the current render target, plus a soft outline glow
+   * around the selection overlays while something is selected. The glow is
+   * added on top of the plain render: the scene drawn in a separate pass (as
+   * a `RenderPipeline` did) left out the translucent highlight overlays, so
+   * with anything selected the hover, chip previews, the caret's reference
+   * and the selection fill itself didn't show.
    */
-  private glowPipeline(): RenderPipeline {
+  private draw(): void {
+    this.renderer.render(this.scene, this.rig.camera);
+    if (!this.glowObjects.some((o) => o.visible)) return;
+    const autoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.glowQuad().render(this.renderer);
+    this.renderer.autoClear = autoClear;
+  }
+
+  /** The selection's outline glow as a full-screen quad, added to what is drawn. */
+  private glowQuad(): QuadMesh {
     const cam = this.rig.camera;
-    let p = this.glow.get(cam);
-    if (!p) {
-      const scenePass = pass(this.scene, cam, { samples: 4 });
+    let q = this.glow.get(cam);
+    if (!q) {
       const o = outline(this.scene, cam, {
         selectedObjects: this.glowObjects,
         edgeThickness: float(1.6),
@@ -1372,11 +1386,12 @@ export class Viewport {
         downSampleRatio: 2,
       });
       const c = color(COLORS.selected);
-      const halo = o.visibleEdge.mul(c).mul(2.2).add(o.hiddenEdge.mul(c).mul(0.6));
-      p = new RenderPipeline(this.renderer, scenePass.add(halo));
-      this.glow.set(cam, p);
+      const m = new MeshBasicNodeMaterial({ transparent: true, blending: AdditiveBlending, depthTest: false, depthWrite: false });
+      m.colorNode = o.visibleEdge.mul(c).mul(2.2).add(o.hiddenEdge.mul(c).mul(0.6));
+      q = new QuadMesh(m);
+      this.glow.set(cam, q);
     }
-    return p;
+    return q;
   }
 
   /** Render every frame for `ms`, calling `perFrame` first; resolves with frame intervals. */

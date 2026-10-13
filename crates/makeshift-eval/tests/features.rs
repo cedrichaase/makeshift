@@ -10,14 +10,13 @@ use makeshift_kernel::{FaceInfo, Kernel, OcctKernel};
 
 fn eval(src: &str) -> (OcctKernel, Outcome) {
     let mut k = OcctKernel::new();
-    let out =
-        evaluate(&mut k, src, &Options { overrides: vec![] }).unwrap_or_else(|f| panic!("{f}"));
+    let out = evaluate(&mut k, src, &Options::default()).unwrap_or_else(|f| panic!("{f}"));
     (k, out)
 }
 
 fn eval_err(src: &str) -> String {
     let mut k = OcctKernel::new();
-    match evaluate(&mut k, src, &Options { overrides: vec![] }) {
+    match evaluate(&mut k, src, &Options::default()) {
         Ok(_) => panic!("expected an error"),
         Err(f) => f.to_string(),
     }

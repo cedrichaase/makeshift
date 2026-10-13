@@ -1,9 +1,10 @@
 //! makeshift desktop shell (Tauri 2). The frontend lives in `app/src/`.
 //!
 //! Commands:
-//! - `render(source)` → binary mesh payload (see `mesh.rs`): the source
-//!   evaluated by `makeshift-eval` on the OCCT kernel (`model.rs`). A new
-//!   request cancels the one running.
+//! - `render(source, on_progress)` → binary mesh payload (see `mesh.rs`):
+//!   the source evaluated by `makeshift-eval` on the OCCT kernel
+//!   (`model.rs`). A new request cancels the one running. `on_progress`, a
+//!   channel, hears how far the render has got (0–1) while it runs.
 //! - `cancel_render()`: cancel the running render (the source changed, so
 //!   its result is stale; the debounced `render` follows).
 //! - `select_reference(source, body, edges, expand, face)` → `RefResult`:
@@ -41,7 +42,7 @@ use std::time::Instant;
 
 #[cfg(not(target_os = "ios"))]
 use makeshift_kernel::Cancel;
-use tauri::ipc::Response;
+use tauri::ipc::{Channel, Response};
 
 /// iOS has no evaluator yet (no OCCT), so there is nothing to cancel.
 #[cfg(target_os = "ios")]
@@ -95,9 +96,15 @@ fn renders() -> std::sync::MutexGuard<'static, Renders> {
 /// `session: true` marks a render of the document itself (not a drag
 /// candidate): it is compared with the previous one for the spec §8.1
 /// stability warning. `reset: true` starts a new session first (another
-/// document was loaded).
+/// document was loaded). `on_progress` gets the render's progress (0–1),
+/// in whole percents, for a progress bar.
 #[tauri::command]
-async fn render(source: String, session: Option<bool>, reset: Option<bool>) -> Response {
+async fn render(
+    source: String,
+    session: Option<bool>,
+    reset: Option<bool>,
+    on_progress: Channel<f32>,
+) -> Response {
     let generation = {
         let mut r = renders();
         r.latest += 1;
@@ -116,7 +123,7 @@ async fn render(source: String, session: Option<bool>, reset: Option<bool>) -> R
             c
         };
         let doc = session.unwrap_or(false).then(|| reset.unwrap_or(false));
-        let bytes = render_bytes(&source, &cancel, doc);
+        let bytes = render_bytes(&source, &cancel, doc, Some(on_progress));
         let mut r = renders();
         if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
             r.running = None;
@@ -145,8 +152,24 @@ static SESSION: Mutex<makeshift_eval::Session> = Mutex::new(makeshift_eval::Sess
 /// part in the editing session (reset first when another document was
 /// loaded); `None` for a candidate render.
 #[cfg(not(target_os = "ios"))]
-pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec<u8> {
+pub fn render_bytes(
+    source: &str,
+    cancel: &Cancel,
+    session: Option<bool>,
+    progress: Option<Channel<f32>>,
+) -> Vec<u8> {
+    use std::sync::atomic::{AtomicU32, Ordering};
     let (source, cancel) = (source.to_owned(), cancel.clone());
+    // whole percents only: a loop of small statements would flood the IPC
+    let progress = progress.map(|ch| -> makeshift_eval::Progress {
+        let sent = AtomicU32::new(0);
+        std::sync::Arc::new(move |p: f32| {
+            let pct = (p.clamp(0.0, 1.0) * 100.0) as u32;
+            if sent.fetch_max(pct, Ordering::Relaxed) < pct {
+                let _ = ch.send(pct as f32 / 100.0);
+            }
+        })
+    });
     model::on_engine(move |k| {
         let (mesh, meta) = match session {
             Some(reset) => {
@@ -154,9 +177,9 @@ pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec
                 if reset {
                     s.reset();
                 }
-                model::render_with(k, &source, &cancel, Some(&mut s))
+                model::render_with(k, &source, &cancel, Some(&mut s), progress)
             }
-            None => model::render_with(k, &source, &cancel, None),
+            None => model::render_with(k, &source, &cancel, None, progress),
         };
         mesh.encode(&meta)
     })
@@ -164,7 +187,12 @@ pub fn render_bytes(source: &str, cancel: &Cancel, session: Option<bool>) -> Vec
 }
 
 #[cfg(target_os = "ios")]
-pub fn render_bytes(_source: &str, _cancel: &Cancel, _session: Option<bool>) -> Vec<u8> {
+pub fn render_bytes(
+    _source: &str,
+    _cancel: &Cancel,
+    _session: Option<bool>,
+    _progress: Option<Channel<f32>>,
+) -> Vec<u8> {
     failed_bytes("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)")
 }
 

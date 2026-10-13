@@ -11,14 +11,14 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
 use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
 use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
-use makeshift_eval::{Diagnostic, Level, Options, Outcome, Session, evaluate};
+use makeshift_eval::{Diagnostic, Level, Options, Outcome, Progress, Session, evaluate};
 use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, MemoKernel, OcctKernel, SurfaceKind};
 use makeshift_syntax::TextRange;
 use makeshift_syntax::ast::{self, AstNode, Stmt};
@@ -93,20 +93,34 @@ pub fn render(source: &str) -> (Mesh, Meta) {
 /// Candidate renders (drag previews) pass `None`, so they neither warn nor
 /// move the baseline.
 pub fn render_cancellable(source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
-    render_with(&mut new_engine(), source, cancel, session)
+    render_with(&mut new_engine(), source, cancel, session, None)
 }
+
+/// The share of a render's progress that evaluation gets; meshing the
+/// bodies fills the rest.
+const EVAL_SHARE: f32 = 0.85;
 
 /// [`render_cancellable`] on `k`, reusing what earlier renders on it left
 /// in its cache. A render that evaluates to the end evicts the cached
 /// results that no evaluation used since the previous one; a cancelled or
 /// failed one keeps them all (typing passes through broken text).
-pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Option<&mut Session>) -> (Mesh, Meta) {
+///
+/// `progress` hears how far the render has got (0–1): evaluation by how far
+/// it is through the source, then meshing body by body.
+pub fn render_with(
+    k: &mut Engine,
+    source: &str,
+    cancel: &Cancel,
+    session: Option<&mut Session>,
+    progress: Option<Progress>,
+) -> (Mesh, Meta) {
     let t0 = Instant::now();
     let pos = Utf16::new(source);
     let mut meta = Meta { source_kind: "eval".into(), ..Default::default() };
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     k.inner_mut().set_cancel(cancel.clone());
-    let opts = Options { overrides: Vec::new() };
+    let eval_progress = progress.clone().map(|f| -> Progress { Arc::new(move |p| f(p * EVAL_SHARE)) });
+    let opts = Options { progress: eval_progress, ..Default::default() };
     let outcome = match session {
         Some(s) => s.evaluate(k, source, &opts),
         None => evaluate(k, source, &opts),
@@ -134,7 +148,11 @@ pub fn render_with(k: &mut Engine, source: &str, cancel: &Cancel, session: Optio
     let root = parse.tree();
     let uses = name_uses(&root);
     let ids = GlobalIds::new(&*k, &outcome);
+    let n_bodies = outcome.bodies.len().max(1) as f32;
     for (bi, body) in outcome.bodies.iter().enumerate() {
+        if let Some(f) = &progress {
+            f(EVAL_SHARE + (1.0 - EVAL_SHARE) * bi as f32 / n_bodies);
+        }
         let Some(shape) = body.shape else { continue };
         if cancel.is_cancelled() {
             return stale();
@@ -578,7 +596,7 @@ fn try_select_reference(
     face: Option<u32>,
 ) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let outcome = evaluate(k, source, &Options { overrides: Vec::new() })
+    let outcome = evaluate(k, source, &Options::default())
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
     let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
@@ -657,7 +675,7 @@ pub fn select_faces_with(k: &mut Engine, source: &str, body: &str, faces: &[u32]
 
 fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let outcome = evaluate(k, source, &Options { overrides: Vec::new() })
+    let outcome = evaluate(k, source, &Options::default())
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
     let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
@@ -1086,10 +1104,10 @@ mod tests {
         let edited = src.replace("parallel(z) r: 4", "parallel(z) r: 3");
         let mut k = new_engine();
         let none = Cancel::new();
-        render_with(&mut k, &src, &none, None);
-        render_with(&mut k, &edited, &none, None);
+        render_with(&mut k, &src, &none, None, None);
+        render_with(&mut k, &edited, &none, None, None);
         k.take_stats();
-        let again = render_with(&mut k, &src, &none, None);
+        let again = render_with(&mut k, &src, &none, None, None);
         let st = k.take_stats();
         // the old fillet and subtraction were evicted by the edited render
         assert_eq!(st.misses, 2, "{st:?}");
@@ -1099,7 +1117,7 @@ mod tests {
     #[test]
     fn select_reference_after_a_render_is_answered_from_the_cache() {
         let mut k = new_engine();
-        let (_, meta) = render_with(&mut k, BOX, &Cancel::new(), None);
+        let (_, meta) = render_with(&mut k, BOX, &Cancel::new(), None, None);
         let e = edge_by_ref(&meta, "edge(b.top, b.front)").id;
         k.take_stats();
         let r = select_reference_with(&mut k, BOX, "t", &[e], None, None);

@@ -7,6 +7,16 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Render progress bar in the app**: a thin line along the bottom of the
+  window fills while a render runs (document renders and drag previews),
+  shown only once a render takes over 150 ms so quick ones don't flash it.
+  Evaluation fills the first 85 % by how far it is through the source,
+  meshing the bodies the rest. The evaluator reports this through
+  `Options::progress` (`makeshift_eval::Progress`, a callback with the start
+  of the furthest statement reached as a fraction of the source; it only
+  grows); `Options` is now `Default`. The app's `render` command takes an
+  `onProgress` channel. `MAKESHIFT_BENCH=selftest-progress` checks it on
+  example 13 at 4 × 3.
 - **Lazy names for sketch entities** (spec §13, design doc §3.4): selecting
   an edge or face swept from an unnamed entity (`rect at: …` with no
   binding) used to fall back to a `body.edge_near((x, y, z))` pick. The

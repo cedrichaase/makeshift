@@ -34,7 +34,7 @@ fn main() {
         let src = std::fs::read_to_string(&f).unwrap();
         let mut k = OcctKernel::new();
         let t = Instant::now();
-        let outcome = match evaluate(&mut k, &src, &Options { overrides: vec![] }) {
+        let outcome = match evaluate(&mut k, &src, &Options::default()) {
             Ok(o) => o,
             Err(e) => {
                 let d = e.diagnostics.iter().find(|d| d.is_error()).unwrap();

@@ -45,6 +45,7 @@ import type { MeshData } from "./mesh";
 import { Viewport } from "./viewport";
 import { BodiesMenu } from "./bodies-menu";
 import { BodyVisibility } from "./visibility";
+import { RenderProgress, barView } from "./render-progress";
 import { Vector3 } from "three/webgpu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -61,11 +62,13 @@ async function main(): Promise<void> {
     statusRender.textContent = text;
     statusRender.classList.toggle("error", error);
   };
+  // the thin bar along the bottom of the window while a render runs
+  const renderProgress = new RenderProgress(barView($("render-progress")));
 
   // A candidate render while dragging (design doc principle 6): its mesh if it evaluates.
   const renderCandidate = async (source: string): Promise<PreviewResult & { data?: MeshData }> => {
     try {
-      const data = await renderMesh(source);
+      const data = await renderProgress.track((onProgress) => renderMesh(source, { onProgress }));
       if (data.meta.stale) return { ok: false, stale: true };
       if (!data.meta.ok) {
         const err = data.meta.diagnostics.find((d) => d.severity === "error");
@@ -166,7 +169,9 @@ async function main(): Promise<void> {
     const t0 = performance.now();
     try {
       // The document's own render: part of the editing session (spec §8.1).
-      const data = await renderMesh(source, { session: true, reset: exampleSwitched });
+      const data = await renderProgress.track((onProgress) =>
+        renderMesh(source, { session: true, reset: exampleSwitched, onProgress }),
+      );
       const ms = performance.now() - t0;
       if (mine < applied || data.meta.stale) {
         // A newer render already landed, or the backend skipped this one
@@ -1002,6 +1007,39 @@ async function main(): Promise<void> {
     out.unchanged_ms = await timed("parallel(z) r: 2.5", "parallel(z) r: 2.5 ");
     out.status = $("status-render").textContent;
     log(`SELFTEST-CANCEL ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-progress") {
+    // The render progress bar on a slow render (example 13 at 4×3): it
+    // shows, its fraction only grows while the render runs, and it goes
+    // once the mesh is in.
+    const bar = $("render-progress");
+    const big = EXAMPLES["13_gridfinity_baseplate"]
+      .replace("units_x = 2", "units_x = 4")
+      .replace("units_y = 2", "units_y = 3");
+    const fractions: number[] = [];
+    let shown = false;
+    const sample = setInterval(() => {
+      shown ||= bar.classList.contains("active");
+      const f = Number(bar.getAttribute("aria-valuenow") ?? 0);
+      if (f !== fractions[fractions.length - 1]) fractions.push(f);
+    }, 20);
+    loadDocument("13_gridfinity_baseplate", "", big);
+    const end = Date.now() + 180_000;
+    while (Date.now() < end && current?.source !== big) await new Promise((r) => setTimeout(r, 50));
+    const rendered = current?.source === big;
+    await new Promise((r) => setTimeout(r, 600));
+    clearInterval(sample);
+    // the startup render may have left the (hidden) bar full until this one reset it
+    if (fractions[0] === 100) fractions.shift();
+    const out = {
+      rendered,
+      shown,
+      steps: fractions.length,
+      monotone: fractions.every((f, i) => i === 0 || f >= fractions[i - 1]),
+      fractions: fractions.join(","),
+      hidden_after: !bar.classList.contains("active"),
+    };
+    log(`SELFTEST-PROGRESS ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-push") {
     // `push` and body moves (spec §13) through the real UI and evaluator: a

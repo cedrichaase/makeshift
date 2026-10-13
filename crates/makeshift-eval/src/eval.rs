@@ -199,10 +199,20 @@ pub(crate) enum Ctx {
     Sketch(SketchBuilder),
 }
 
+#[derive(Clone, Default)]
 pub struct Options {
     /// `-D name=value` overrides (value is makeshift source text).
     pub overrides: Vec<(String, String)>,
+    /// Called as evaluation gets further through the source; see [`Progress`].
+    pub progress: Option<Progress>,
 }
+
+/// How far an evaluation has got, for a progress bar: the start of the
+/// furthest statement reached, as a fraction (0–1) of the source length.
+/// It only grows, so loops and macros (which re-run earlier text) hold it
+/// where it is. Called on the evaluating thread, once per new furthest
+/// statement.
+pub type Progress = std::sync::Arc<dyn Fn(f32) + Send + Sync>;
 
 /// Expressions to evaluate in a body's final scope, as if they were written
 /// as the body's last statements (the GUI's reference writer verifies its
@@ -275,6 +285,8 @@ pub(crate) struct Evaluator<'a> {
     /// How many faces or edges each reference resolved to (§8.1).
     pub ref_counts: std::collections::BTreeMap<String, crate::RefCount>,
     ref_seen: HashMap<String, usize>,
+    /// The progress callback and the furthest statement start reported.
+    progress: Option<(Progress, u32)>,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -518,6 +530,17 @@ impl<'a> Evaluator<'a> {
             ref_path: Vec::new(),
             ref_counts: Default::default(),
             ref_seen: HashMap::new(),
+            progress: opts.progress.clone().map(|p| (p, 0)),
+        }
+    }
+
+    fn report_progress(&mut self, at: u32) {
+        let len = self.src.len().max(1) as f32;
+        if let Some((p, furthest)) = &mut self.progress
+            && at > *furthest
+        {
+            *furthest = at;
+            p(at as f32 / len);
         }
     }
 
@@ -845,6 +868,9 @@ impl<'a> Evaluator<'a> {
         let range = trim(s.syntax());
         if self.k.cancelled() {
             return err("cancelled", range);
+        }
+        if self.record_refs {
+            self.report_progress(range.start().into());
         }
         match s {
             Stmt::Header(_) | Stmt::Def(_) => Ok(()),
@@ -2848,9 +2874,22 @@ mod builtin_name_tests {
         names.extend(super::FUNCTIONS);
         names.extend(crate::solver::PREDICATES.iter().map(|(n, _)| *n));
         names.extend(crate::fastener::FASTENERS.iter().map(|f| f.name));
-        names.extend(["x", "y", "z", "xy", "xz", "yz", "center", "top_left", "bottom_front_right"]);
+        names.extend([
+            "x",
+            "y",
+            "z",
+            "xy",
+            "xz",
+            "yz",
+            "center",
+            "top_left",
+            "bottom_front_right",
+        ]);
         for n in names {
-            assert!(is_builtin_name(n), "makeshift_syntax::names does not know `{n}`");
+            assert!(
+                is_builtin_name(n),
+                "makeshift_syntax::names does not know `{n}`"
+            );
         }
     }
 }

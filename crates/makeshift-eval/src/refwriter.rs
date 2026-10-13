@@ -1296,11 +1296,11 @@ impl Writer<'_> {
         if f as usize >= self.faces.len() {
             return Err(format!("there is no face #{f}"));
         }
-        let step = self
-            .face_feature(f)
-            .ok_or("no feature named this face")?;
+        let step = self.face_feature(f).ok_or("no feature named this face")?;
         if self.feat_text(step).is_none() {
-            return Err("its feature can't be named here (a loop, a macro or a nested block)".into());
+            return Err(
+                "its feature can't be named here (a loop, a macro or a nested block)".into(),
+            );
         }
         let sides = self.sides_faces(step);
         Ok(if sides.contains(&f) {
@@ -1331,9 +1331,7 @@ impl Writer<'_> {
                 match (it.next(), it.next(), it.next()) {
                     (Some(a), Some(b), None) => (a, b),
                     _ => {
-                        return Err(
-                            "Shared needs two faces, or the faces of two features".into(),
-                        );
+                        return Err("Shared needs two faces, or the faces of two features".into());
                     }
                 }
             }
@@ -1413,15 +1411,8 @@ fn verify<'c>(
         bindings,
         exprs: cands.iter().map(|c| c.text.clone()).collect(),
     };
-    let (_, results) = crate::evaluate_probe(
-        k,
-        &probed,
-        &Options {
-            overrides: Vec::new(),
-        },
-        probe,
-    )
-    .map_err(|f| format!("the source no longer evaluates: {f}"))?;
+    let (_, results) = crate::evaluate_probe(k, &probed, &Options::default(), probe)
+        .map_err(|f| format!("the source no longer evaluates: {f}"))?;
     Ok(cands
         .iter()
         .zip(&results)

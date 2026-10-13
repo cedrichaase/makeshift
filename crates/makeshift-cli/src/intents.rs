@@ -57,6 +57,7 @@ pub fn intents(args: &[String], reporter: &mut Reporter) -> Result<bool, String>
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
     let opts = Options {
         overrides,
+        base_dir: Some(crate::base_dir(&path)),
         ..Default::default()
     };
     let io = IntentOptions {

@@ -141,6 +141,20 @@ export async function openFile(): Promise<OpenedFile | null> {
   return invoke<OpenedFile | null>("open_file");
 }
 
+export interface PickedSvg {
+  /** The file name as a string literal for `svg` (relative to the document when it is beside it). */
+  literal: string;
+  name: string;
+  /** Width and height (mm) of its filled shapes at the file's own size. */
+  size: [number, number];
+}
+
+/** File → Import SVG…: native picker for `.svg` files. Null if cancelled. Throws a message when the file can't be imported. */
+export async function pickSvg(): Promise<PickedSvg | null> {
+  if (!inTauri) throw new Error("not running inside Tauri: cannot import files");
+  return invoke<PickedSvg | null>("pick_svg");
+}
+
 export interface SavedFile {
   path: string;
   name: string;

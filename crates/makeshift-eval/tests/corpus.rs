@@ -51,6 +51,7 @@ fn render_src(path: &std::path::Path, src: &str, defs: &[(&str, &str)]) -> Rende
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect(),
+        base_dir: path.parent().map(|d| d.to_path_buf()),
         ..Default::default()
     };
     let outcome =
@@ -733,4 +734,20 @@ fn strings_interpolate_and_assert() {
     let e = evaluate(&mut k, ok, &o).unwrap_err();
     let d = e.diagnostics.iter().find(|d| d.is_error()).unwrap();
     assert_eq!(d.message, "assertion failed: interpolation");
+}
+
+#[test]
+fn coaster() {
+    let r = render("14_coaster.shift", &[]);
+    // the emblem engraved into one part and raised on the other has the
+    // same area in both
+    let chamfered_disc = PI * 25.0f64.powi(2) * 4.0 - 0.18 * 2.0 * PI * (25.0 - 0.2);
+    let engraved = (chamfered_disc - r.volume("coaster")) / 0.8;
+    let slab = (44.0f64.powi(2) - (4.0 - PI) * 16.0) * 2.0;
+    let raised = (r.volume("plaque") - slab) / 1.2;
+    close(engraved, raised, 1e-6);
+    assert!(raised > 300.0 && raised < 500.0, "{raised}");
+    // 30 mm wide, centred on the plaque, on top of its 2 mm slab
+    bbox(r.mesh("plaque"), [38.0, -22.0, 0.0], [82.0, 22.0, 3.2]);
+    assert_eq!(r.k.solid_count(r.body("plaque")).unwrap(), 1);
 }

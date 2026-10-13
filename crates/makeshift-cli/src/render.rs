@@ -59,6 +59,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     let mut kernel = OcctKernel::new();
     let opts = Options {
         overrides,
+        base_dir: Some(crate::base_dir(&path)),
         ..Default::default()
     };
     let outcome = match evaluate(&mut kernel, &src, &opts) {

@@ -121,7 +121,7 @@ pub fn render_with(
     let stale = || (Mesh::default(), Meta { source_kind: "eval".into(), stale: true, ..Default::default() });
     k.inner_mut().set_cancel(cancel.clone());
     let eval_progress = progress.clone().map(|f| -> Progress { Arc::new(move |p| f(p * EVAL_SHARE)) });
-    let opts = Options { progress: eval_progress, ..Default::default() };
+    let opts = Options { progress: eval_progress, ..crate::files::eval_options() };
     let outcome = match session {
         Some(s) => s.evaluate(k, source, &opts),
         None => evaluate(k, source, &opts),
@@ -597,7 +597,7 @@ fn try_select_reference(
     face: Option<u32>,
 ) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let outcome = evaluate(k, source, &Options::default())
+    let outcome = evaluate(k, source, &crate::files::eval_options())
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
     let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
@@ -676,7 +676,7 @@ pub fn select_faces_with(k: &mut Engine, source: &str, body: &str, faces: &[u32]
 
 fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], expand: &str) -> Result<RefResult, String> {
     let pos = Utf16::new(source);
-    let outcome = evaluate(k, source, &Options::default())
+    let outcome = evaluate(k, source, &crate::files::eval_options())
         .map_err(|f| format!("the source does not evaluate: {}", f.to_string().trim_end()))?;
     let ids = GlobalIds::new(&*k, &outcome)?;
     let bi = outcome.bodies.iter().position(|b| b.name == body).ok_or_else(|| format!("there is no body `{body}`"))?;
@@ -874,7 +874,7 @@ impl Utf16 {
 pub fn intents_with(k: &mut Engine, source: &str, cancel: &Cancel) -> edit::IntentsResult {
     use makeshift_eval::intent::{IntentOptions, intents};
     k.inner_mut().set_cancel(cancel.clone());
-    let r = intents(k, source, &Options::default(), &IntentOptions::default());
+    let r = intents(k, source, &crate::files::eval_options(), &IntentOptions::default());
     if cancel.is_cancelled() {
         return edit::IntentsResult { stale: true, ..Default::default() };
     }

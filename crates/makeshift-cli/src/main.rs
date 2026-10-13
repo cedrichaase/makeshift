@@ -87,6 +87,15 @@ fn main() -> ExitCode {
 }
 
 /// A source to process: a path, or `-` for standard input.
+/// The directory of a `.shift` file, which its relative file names are
+/// relative to.
+fn base_dir(path: &std::path::Path) -> PathBuf {
+    match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
 enum Input {
     Stdin,
     File(PathBuf),
@@ -97,6 +106,15 @@ impl Input {
         match self {
             Input::Stdin => "<stdin>".to_string(),
             Input::File(p) => p.display().to_string(),
+        }
+    }
+
+    /// The directory relative file names in the source are relative to
+    /// (`svg "logo.svg"`): the file's, or the working directory for stdin.
+    fn base_dir(&self) -> PathBuf {
+        match self {
+            Input::Stdin => PathBuf::from("."),
+            Input::File(p) => base_dir(p),
         }
     }
 

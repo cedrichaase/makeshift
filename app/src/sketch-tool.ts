@@ -318,6 +318,23 @@ export class SketchTool implements PointerTool {
     return true;
   }
 
+  /**
+   * Add an entity statement written elsewhere (File → Import SVG…): to the
+   * sketch on the face being sketched on, or else as a new sketch on the
+   * datum plane picked in the strip. It becomes the active sketch, ready to
+   * be moved or pulled into a solid. Returns a status line.
+   */
+  importEntity(text: string, what: string): string {
+    const target: Target = this.locked ?? { key: `plane:${this.plane}`, frame: DATUM[this.plane], face: null, plane: this.plane };
+    if (!this.locked) this.active = null; // a sketch of its own, not a hole in the last one drawn
+    const plan = this.planEntity(target, text);
+    if (!plan) return `can't import ${what} here`;
+    this.active = plan.active;
+    this.pickAt = null;
+    void this.d.apply(plan.changes);
+    return `imported ${what} into ${plan.active.name}: drag its arrow to extrude it, or drag it to move it`;
+  }
+
   /** Leave sketch mode; the camera animates back to perspective where it is. */
   exitSketch(): void {
     if (!this.locked) return;

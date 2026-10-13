@@ -1588,7 +1588,7 @@ fn entity_members(e: &Entity) -> &'static [&'static str] {
         Props::Slot { .. } => &["start", "end", "bounds"],
         Props::Polygon { .. } => &["corners", "edges", "bounds"],
         Props::Polyline { .. } => &["points", "segments", "bounds"],
-        Props::Text { .. } | Props::Offset => &["bounds"],
+        Props::Text { .. } | Props::Svg { .. } | Props::Offset => &["bounds"],
     }
 }
 

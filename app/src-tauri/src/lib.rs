@@ -467,6 +467,7 @@ pub fn run() {
             files::open_file,
             files::save_file,
             files::forget_file,
+            files::pick_svg,
             export::export_file,
             rename_target,
             rename_symbol,

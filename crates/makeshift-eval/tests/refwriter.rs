@@ -7,8 +7,12 @@ use makeshift_eval::refwriter::{
 use makeshift_eval::{Options, Outcome, Probe, ProbeValue, evaluate, evaluate_probe};
 use makeshift_kernel::{CurveKind, EdgeIdx, Kernel, OcctKernel, Vec3};
 
+/// Relative file names resolve in the corpus directory (`svg`, §6.3).
 fn opts() -> Options {
-    Options::default()
+    Options {
+        base_dir: Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")),
+        ..Default::default()
+    }
 }
 
 fn eval(src: &str) -> (OcctKernel, Outcome) {

@@ -58,8 +58,9 @@ below define each piece.
 6. **Readable by LLMs.** The grammar is regular, there is one way to write
    each thing, labels say what they mean, and errors carry source spans and
    suggestions.
-7. **Pure and deterministic.** No I/O beyond declared exports and fonts.
-   The same text gives the same geometry.
+7. **Pure and deterministic.** No I/O beyond declared exports, fonts and
+   the drawings `svg` imports (§6.3, 2026-10-14). The same text and files
+   give the same geometry.
 
 ---
 
@@ -363,6 +364,7 @@ and `d:` / `r:` / `w:` for single dimensions.
 | `polyline` | `points:` `closed:` `round:` | `.segments` `.points` |
 | `text` | subject string; `at:` `size:` `font:` `align:` (`left` / `center` / `right`) `valign:` (`baseline` / `center` / `top` / `bottom`) | `.bounds` |
 | `offset` | subject entity; `by:` (negative goes inward) | — |
+| `svg` | subject file name; `at:` `w:` or `h:` `anchor:` (default `center`) `angle:` | `.bounds` |
 
 Entity edges (rect sides, polygon `.edges`, polyline `.segments`) read like
 a `line`: `.start` `.end` `.mid` `.length` `.angle`, in sketch coordinates
@@ -414,6 +416,32 @@ the outline of `r` moved outward by `d`, or inward when `d` is negative.
 - The subject is not consumed: both are in the profile unless one is
   `construction`, so `offset r by: -2` inside `r` makes a 2 mm wall
   (§6.4).
+
+**SVG import** (decided 2026-10-14, ADR 0004). `svg "logo.svg" at: p
+w: 30mm` adds the filled shapes of an SVG file to the sketch:
+
+- The file name is a string, relative to the directory of the `.shift`
+  file (an absolute path also works). Unsaved text can only use absolute
+  paths.
+- The drawing keeps the file's own size, at 96 SVG user units per inch
+  (`width="30mm"` is 30 mm wide). `w:` or `h:` (not both) scale it
+  uniformly to that width or height of its bounds. `anchor:` is the point
+  of those bounds placed at `at:` (default `(0, 0)`), and `angle:` turns
+  it about `at:`. The file's y axis points down; the sketch's v points up,
+  so the drawing reads as it does on screen.
+- Every **filled** path (and shape element) is one shape. A shape's
+  subpaths are classified by containment among themselves (§6.4), and the
+  shapes are unioned: overlapping layers merge, they don't cut holes in
+  each other. Paths with no fill are left out; one drawn only with a
+  stroke earns a warning (convert strokes to paths). A file with no
+  filled shape is an error.
+- Text and raster images in the file are `unsupported`; clip paths and
+  masks are ignored with a warning.
+- As a whole, the drawing joins its sketch's containment classification
+  as one piece, so inside a `rect` it becomes a hole (with its own holes
+  as islands). As a region-arithmetic operand it is its area.
+  `.bounds` is the box around the placed shapes. `offset` of an `svg` is
+  `unsupported`.
 
 **Rounded polylines** (decided 2026-10-12). `round: r` fillets every
 corner with radius `r`: every point of a closed polyline, the interior
@@ -881,6 +909,7 @@ work.
 |---|---|
 | Draw a shape on a plane, outside any body | Append a top-level `sketch sketchN on: <plane>` (or add an entity to the open sketch on that plane), with plain values snapped and rounded |
 | Draw a shape on a face | Add an anonymous or named `sketch on: <ref>` inside that face's body, using the most stable reference (§8) |
+| File → Import SVG… | An `svg "<file>"` entity, relative to the document when the file is beside it: added to the sketch on the face in sketch mode, otherwise as a new top-level `sketch sketchN on: <plane>`. A drawing whose longer side is under 5 mm or over 200 mm gets `w:` / `h:` of 50 mm (added 2026-10-14) |
 | Drag a sketch region out of nothing | Wrap it in a new `body bodyN` with `extrude <profile> by: <d>` |
 | Drag a region **out of** a face | `extrude` (join) in the face's body |
 | Drag a region **into** a solid | `cut … depth: <d>`; passing all material snaps to `depth: through` |

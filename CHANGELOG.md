@@ -7,6 +7,27 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **SVG import: the `svg` sketch entity and File → Import SVG…** (spec
+  §6.3, ADR 0004). `svg "logo.svg" at: (0, 5) w: 30mm` adds the filled
+  shapes of an SVG file to a sketch, so a drawing works like anything else
+  drawn there: on a datum plane or a face, extruded, cut, inside a rect as
+  a hole, moved by dragging its sketch. The path is relative to the
+  `.shift` file. The drawing keeps the file's own size (96 user units per
+  inch, so `width="30mm"` is 30 mm); `w:` or `h:` scale it uniformly,
+  `anchor:` (default `center`) picks the point of its bounds placed at
+  `at:`, `angle:` turns it. Each filled path's subpaths are classified by
+  containment, and the paths are unioned, so overlapping layers merge and
+  unpainted helper boxes drop out. Stroke-only paths are left out with a
+  warning; text and raster images in the file are `unsupported`. Parsing
+  is `usvg` without fonts or system access, cached by file content. The
+  app's File menu (and the toolbar's **SVG…**) picks a file and adds the
+  entity to the sketch on the face in sketch mode, or as a new sketch on
+  the datum plane picked in the tool strip, written relative to the
+  document when the file is beside it; drawings under 5 mm or over 200 mm
+  get `w:` / `h:` of 50 mm. `makeshift_eval::Options` has a `base_dir`
+  (the CLI and the app set it from the file; `Outcome::base_dir` keeps it
+  for the reference writer). New example `14_coaster` with
+  `examples/emblem.svg`.
 - **Intent suggestions: `makeshift intents` and the app's Simplify panel**
   (ADR 0003). What the literals the viewport wrote probably mean, as ranked
   one-edit rewrites: a rect drawn flush with another rect's side becomes
@@ -607,8 +628,10 @@ yet, so changes are grouped by date until 0.1.0.
 ### Known gaps
 - **Not supported yet** (each reports `unsupported: …`):
   - multi-line `text`, and fonts other than the bundled ones.
-  - `offset` of text or of a region-arithmetic result, and offsets that
-    would split an outline or make it touch itself.
+  - `offset` of text, of an `svg` or of a region-arithmetic result, and
+    offsets that would split an outline or make it touch itself.
+  - text and raster images inside an imported SVG; strokes are left out
+    (with a warning), clip paths and masks ignored.
   - `push` on a curved face.
 - **Missing behaviour, language and evaluator:**
   - `s.region_near(p)` keeps only the holes that lie wholly inside one of
@@ -623,6 +646,8 @@ yet, so changes are grouped by date until 0.1.0.
     structure).
   - The print lints of spec §14 (`min_wall`, overhangs).
 - **Missing behaviour, app:**
+  - The app doesn't watch imported SVG files: a change to one shows on the
+    next render. File → Import SVG… is desktop only.
   - The app evaluates on macOS only. iPadOS needs the OCCT 8 build, so
     `render` reports that there.
   - The line tool takes no typed length or angle while drawing, and the

@@ -1411,7 +1411,11 @@ fn verify<'c>(
         bindings,
         exprs: cands.iter().map(|c| c.text.clone()).collect(),
     };
-    let (_, results) = crate::evaluate_probe(k, &probed, &Options::default(), probe)
+    let opts = Options {
+        base_dir: w.outcome.base_dir.clone(),
+        ..Default::default()
+    };
+    let (_, results) = crate::evaluate_probe(k, &probed, &opts, probe)
         .map_err(|f| format!("the source no longer evaluates: {f}"))?;
     Ok(cands
         .iter()

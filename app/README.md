@@ -49,9 +49,9 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
 ## Using it
 
 - Pick an example from the toolbar (two push/pull demos, then the corpus in
-  `examples/`), or open a `.shift` file with **Open…** or File → Open… (⌘O).
+  `examples/`), or open a `.shift` file with File → Open… (⌘O).
 - **Save** (⌘S) writes back to the opened or last saved file; for an example
-  it asks where, like **Save As…** (⇧⌘S, or shift-click Save). The Rust side
+  it asks where, like **Save As…** (⇧⌘S). The Rust side
   keeps the current path, so the webview never chooses where to write, and
   writes go through a temporary file and a rename. A `•` in the toolbar and
   window title marks unsaved changes. There is no prompt about unsaved

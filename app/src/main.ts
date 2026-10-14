@@ -549,7 +549,7 @@ async function main(): Promise<void> {
     void forgetFile();
     loadDocument(select.value, "", EXAMPLES[select.value]);
   });
-  // File → New / Open… / Save / Save As… / Export… (toolbar or the native File
+  // File → New / Open… / Save / Save As… / Import SVG… / Export… (the native File
   // menu). New and Open replace the text like picking an example: one undoable edit.
   let busy = false;
   const fileAction = async (what: string) => {
@@ -598,11 +598,6 @@ async function main(): Promise<void> {
       busy = false;
     }
   };
-  $("new").addEventListener("click", () => fileAction("new"));
-  $("open").addEventListener("click", () => fileAction("open"));
-  $("save").addEventListener("click", (e) => fileAction(e.shiftKey ? "save-as" : "save"));
-  $("import-svg").addEventListener("click", () => fileAction("import-svg"));
-  $("export").addEventListener("click", () => fileAction("export"));
   await onMenuFile(fileAction);
   $("fit").addEventListener("click", () => viewport.fit());
   $("bench").addEventListener("click", async () => {

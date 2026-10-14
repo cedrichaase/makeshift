@@ -648,6 +648,14 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **Context bar: icons on every chip, grouped by what they do** (design
+  doc §3.3). The buttons sit in runs separated by a divider: entering a
+  mode (**Sketch**), the operation (**Fillet | Chamfer** and its value),
+  the selection chips (**Loop**, **Parallel**, **Whole feature**, **Edges
+  between**, **All edges**), and the statement (**Code**, **Delete**).
+  Selection chips are pills with a blue icon, the colour of their hover
+  preview, so they read as "change what is selected" rather than as
+  actions on the model. The icons are inline SVG (`app/src/icons.ts`).
 - **The app's toolbar no longer repeats the File menu.** New, Open…, Save,
   SVG… and Export… are gone from it; they stay in the native File menu
   with their shortcuts (⌘N, ⌘O, ⌘S, ⇧⌘S, ⇧⌘I, ⇧⌘E). On iPadOS, which has

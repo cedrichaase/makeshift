@@ -1939,6 +1939,7 @@ version = "0.0.1"
 dependencies = [
  "makeshift-fmt",
  "makeshift-kernel",
+ "makeshift-make",
  "makeshift-syntax",
  "rustybuzz",
  "usvg",
@@ -1961,6 +1962,14 @@ version = "0.0.1"
 dependencies = [
  "cxx",
  "cxx-build",
+]
+
+[[package]]
+name = "makeshift-make"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]

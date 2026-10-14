@@ -15,8 +15,17 @@ use crate::materials::{self, Material, MaterialOverride, Price, Stock};
 
 /// The profiles bundled with makeshift, by id. They are versioned with the
 /// language, like the material table.
-pub const BUNDLED: &[(&str, &str)] =
-    &[("creality/k1", include_str!("../profiles/creality/k1.toml"))];
+pub const BUNDLED: &[(&str, &str)] = &[
+    ("creality/k1", include_str!("../profiles/creality/k1.toml")),
+    (
+        "carbide3d/shapeoko-5-pro-4x4",
+        include_str!("../profiles/carbide3d/shapeoko-5-pro-4x4.toml"),
+    ),
+    (
+        "sienci/longmill-mk2-48x30",
+        include_str!("../profiles/sienci/longmill-mk2-48x30.toml"),
+    ),
+];
 
 /// Where a profile was found.
 #[derive(Clone, Debug, PartialEq, Eq)]

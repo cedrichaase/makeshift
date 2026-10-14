@@ -946,6 +946,15 @@ impl Evaluator<'_> {
         };
         let r0 = (d + fit) / 2.0;
         let main = ["style", "at"];
+        // `tip:` (2026-10-14): a teardrop hole, its point that way in the
+        // `on:` face's frame, for a hole printed on its side
+        let tip = self.opt_angle(args, "tip")?;
+        if tip.is_some() && !matches!(style.as_str(), "clearance" | "tap") {
+            return err(
+                format!("unsupported: `tip:` with `style: {style}` (a teardrop works for clearance and tap holes)"),
+                args.get("tip").expect("tip").1,
+            );
+        }
         let mut c = self.composite(body);
         let mut tools: Vec<OpResult> = Vec::new();
         for p in pts {
@@ -955,6 +964,34 @@ impl Evaluator<'_> {
                 Some(d) => d,
                 None => self.through_len(body, origin),
             };
+            if let Some(tip) = tip {
+                let segs = teardrop_segs(p, r0, tip);
+                let region = Region {
+                    loops: vec![RegionLoop::Path(segs)],
+                    program: vec![RegionOp::Loop(0)],
+                };
+                let mut tool = self
+                    .k
+                    .extrude_region(&frame.plane(), &region, -l, 0.0)
+                    .map_err(|e| self.kfail(args, &main, e))?;
+                let mut named: Named = Vec::new();
+                for (k, f) in tool.named.drain(..) {
+                    let role = match k.as_str() {
+                        "end" if depth.is_some() => "floors",
+                        "start" | "end" => continue,
+                        _ => "walls",
+                    };
+                    merge_named(&mut named, vec![(role.into(), f)]);
+                }
+                for role in ["walls", "floors"] {
+                    if !named.iter().any(|(k, _)| k == role) {
+                        named.push((role.into(), vec![]));
+                    }
+                }
+                tool.named = named;
+                tools.push(tool);
+                continue;
+            }
             // (radius, depth) outline revolved about the drill axis
             let mut outline: Vec<(Vec2, &str)> = vec![([0.0, 0.0], "cap")];
             match style.as_str() {
@@ -1818,4 +1855,33 @@ impl Evaluator<'_> {
             .map_err(|e| self.kfail(args, &[], e))?;
         self.commit(body, c, name, args, vec![])
     }
+}
+
+/// A 45deg teardrop around `c` of radius `r`, its point towards `tip`
+/// (radians), as a region loop: `hole … tip:` (§7.1). The same outline as
+/// the `teardrop` entity (§6.3).
+fn teardrop_segs(c: Vec2, r: f64, tip: f64) -> Vec<Seg> {
+    use std::f64::consts::{FRAC_PI_4, PI};
+    let at = |a: f64, d: f64| [c[0] + d * a.cos(), c[1] + d * a.sin()];
+    let (t1, t2) = (at(tip + FRAC_PI_4, r), at(tip - FRAC_PI_4, r));
+    let point = at(tip, r * std::f64::consts::SQRT_2);
+    let tag = || "wall".to_string();
+    vec![
+        Seg::Arc {
+            a: t1,
+            m: at(tip + PI, r),
+            b: t2,
+            tag: tag(),
+        },
+        Seg::Line {
+            a: t2,
+            b: point,
+            tag: tag(),
+        },
+        Seg::Line {
+            a: point,
+            b: t1,
+            tag: tag(),
+        },
+    ]
 }

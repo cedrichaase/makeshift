@@ -660,6 +660,66 @@ pub(crate) fn basis(n: V3) -> (V3, V3) {
     (u, v)
 }
 
+// --- cups -----------------------------------------------------------------
+
+/// A hollow open upwards as made, walled in on every side: on a resin
+/// printer, whose film is above the layer being cured, each peel pulls a
+/// vacuum in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cup {
+    /// The floor's face.
+    pub face: u32,
+    /// The walled-in floor area, mm².
+    pub area: f64,
+}
+
+/// Floors (faces pointing up, below the top) from which a ray straight up
+/// leaves the body while rays in eight horizontal directions all hit it:
+/// the bottom of a cup. Floors under `min_area` don't count. Largest
+/// first.
+pub fn cups(s: &Shape, min_area: f64) -> Vec<Cup> {
+    if s.triangles.is_empty() {
+        return Vec::new();
+    }
+    let bvh = Bvh::new(s);
+    let top = s.bbox().1[2];
+    let dirs: Vec<V3> = (0..8)
+        .map(|k| {
+            let a = std::f64::consts::TAU * k as f64 / 8.0 + 0.1;
+            [a.cos(), a.sin(), 0.0]
+        })
+        .collect();
+    let mut area: std::collections::BTreeMap<u32, f64> = Default::default();
+    for t in 0..s.triangles.len() {
+        if s.normal(t)[2] < 1.0 - 1e-6 {
+            continue;
+        }
+        let tri = s.tri(t);
+        if tri.iter().all(|p| p[2] >= top - 1e-4) {
+            continue;
+        }
+        let a = s.area(t);
+        let pts = samples(tri, a);
+        let each = a / pts.len() as f64;
+        for p in pts {
+            let o = [p[0], p[1], p[2] + 0.01];
+            if bvh.first_hit(s, o, [0.0, 0.0, 1.0], 1e-6).is_some() {
+                continue;
+            }
+            if dirs.iter().all(|d| bvh.first_hit(s, o, *d, 1e-6).is_some()) {
+                *area.entry(s.face_of_tri[t]).or_default() += each;
+            }
+        }
+    }
+    let mut out: Vec<Cup> = area
+        .into_iter()
+        .filter(|(_, a)| *a >= min_area)
+        .map(|(face, area)| Cup { face, area })
+        .collect();
+    out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.face.cmp(&b.face)));
+    out
+}
+
 // --- closed voids -----------------------------------------------------------
 
 /// A cavity with material all around it: resin or powder stays trapped in

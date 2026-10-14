@@ -433,11 +433,28 @@ impl Kernel for OcctKernel {
         .map_err(err("shell"))?;
         self.check_rebuild("shell", &out)?;
         let history = self.history(raw, &[s]);
-        let mut inner: Vec<FaceIdx> = history.operands[0]
-            .faces
-            .iter()
-            .flat_map(|f| f.generated_faces.iter().copied())
-            .collect();
+        let mut inner: Vec<FaceIdx> = if open.is_empty() {
+            // a closed hollow: the cavity's faces are the ones no input
+            // face became
+            let n = ffi::face_count(&out) as FaceIdx;
+            let mut from_input: Vec<FaceIdx> = history.operands[0]
+                .faces
+                .iter()
+                .flat_map(|f| match &f.fate {
+                    Fate::Kept(i) => vec![*i],
+                    Fate::Modified(v) => v.clone(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            from_input.sort_unstable();
+            (0..n).filter(|f| from_input.binary_search(f).is_err()).collect()
+        } else {
+            history.operands[0]
+                .faces
+                .iter()
+                .flat_map(|f| f.generated_faces.iter().copied())
+                .collect()
+        };
         inner.sort_unstable();
         inner.dedup();
         Ok(OpResult {

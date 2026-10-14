@@ -67,7 +67,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "fillet": ["r"],
     Feature "chamfer": ["d"],
     Feature "shell": ["thickness", "open"],
-    Feature "hole": ["at", "on", "depth", "style", "fit"],
+    Feature "hole": ["at", "on", "depth", "style", "fit", "tip"],
     Feature "push": ["by"],
     Feature "pocket": ["pattern", "cell", "rib", "depth", "margin", "round", "angle"],
     Feature "dogbone": ["d"],

@@ -89,6 +89,10 @@ const VALUE_KEYS: &[&str] = &[
     "clearance",
 ];
 
+/// Cup floors smaller than this don't count, mm²: a blind pin hole
+/// facing up is no suction cup to speak of.
+const CUP_AREA: f64 = 25.0;
+
 /// The labels `resin` takes besides `via:`, in canonical order.
 pub const LABELS: &[(&str, LabelKind)] = &[
     ("materials", LabelKind::Words),
@@ -167,6 +171,10 @@ impl Resin {
                 format!("min wall ≥ {}mm", num(self.min_wall)),
             ),
             blank("resin/drain", "no closed voids that trap resin".into()),
+            blank(
+                "resin/cup",
+                "no cups open towards the film as printed".into(),
+            ),
         ];
         if let Some(b) = self.bed {
             out.push(blank(
@@ -187,7 +195,8 @@ impl Resin {
         };
         self.check_walls(s, &mut out[0]);
         self.check_voids(s, &mut out[1]);
-        if let Some(c) = out.get_mut(2) {
+        self.check_cups(s, &mut out[2]);
+        if let Some(c) = out.get_mut(3) {
             self.check_bed(s, c);
         }
         out
@@ -261,7 +270,39 @@ impl Resin {
                     num(self.drain_d),
                     num(round2(v.lowest[2]))
                 )),
-                fix: None,
+                fix: Some(Fix::Drain {
+                    d: self.drain_d,
+                    value: "drain_d",
+                }),
+            });
+        }
+    }
+
+    /// Hollows open upwards as printed (§16.8, phase 6): suction cups.
+    fn check_cups(&self, s: &Shape, c: &mut Check) {
+        let cups = geometry::cups(s, CUP_AREA);
+        c.outcome = if cups.is_empty() {
+            CheckOutcome::Pass
+        } else {
+            CheckOutcome::Fail
+        };
+        if cups.is_empty() {
+            c.note = Some("none".into());
+        }
+        for cup in cups.iter().take(3) {
+            c.findings.push(Finding {
+                rule: c.rule,
+                message: format!(
+                    "{} is the floor of a hollow open towards the film as printed ({}mm²): each peel pulls a vacuum in it, which can tear the print off its supports",
+                    s.face_name(cup.face),
+                    num(cup.area.round())
+                ),
+                faces: vec![cup.face],
+                help: Some(format!(
+                    "print it turned so the hollow opens towards the build plate (`make … rotate:`), or vent its floor with a {}mm hole (`target.drain_d`)",
+                    num(self.drain_d)
+                )),
+                fix: Some(Fix::Orient),
             });
         }
     }
@@ -801,7 +842,7 @@ id = "resin_standard"
             "{:?}",
             d.checks
         );
-        assert_eq!(d.checks.len(), 2, "no bed: not checked");
+        assert_eq!(d.checks.len(), 3, "no bed: not checked");
     }
 
     #[test]
@@ -921,7 +962,13 @@ id = "resin_standard"
         assert!(f.message.contains("64mm³"), "{}", f.message);
         assert!(f.help.as_ref().unwrap().contains("3.5mm"), "{f:?}");
         assert!(f.help.as_ref().unwrap().contains("z = 3mm"), "{f:?}");
-        assert!(f.fix.is_none());
+        assert_eq!(
+            f.fix,
+            Some(Fix::Drain {
+                d: 3.5,
+                value: "drain_d"
+            })
+        );
         // the walls around it are 3mm: fine
         assert_eq!(check(&d, "resin/min_wall").outcome, CheckOutcome::Pass);
         let s = cuboid([0.0; 3], [10.0; 3]);
@@ -952,7 +999,7 @@ id = "resin_standard"
                 .iter()
                 .all(|c| c.outcome == CheckOutcome::NotChecked)
         );
-        assert_eq!(d.checks.len(), 3);
+        assert_eq!(d.checks.len(), 4);
     }
 
     #[test]
@@ -1047,6 +1094,33 @@ id = "resin_standard"
             let e = Resin::from_profile(Arc::new(p)).unwrap_err();
             assert!(e.contains(msg), "{e}");
         }
+    }
+
+    #[test]
+    fn a_box_open_at_the_top_is_a_cup() {
+        // 10 x 10 cells of 2mm: a 4mm high tray with a 12 x 12mm well, 2mm deep
+        let tray = crate::milling::tests::heightfield(10, 10, 2.0, &|x, y| {
+            if (2..8).contains(&x) && (2..8).contains(&y) {
+                2.0
+            } else {
+                4.0
+            }
+        });
+        let ov = Overrides::default();
+        let d = Resin::default().derive(&job(&tray, &[], &ov));
+        let c = d.checks.iter().find(|c| c.rule == "resin/cup").unwrap();
+        assert_eq!(c.outcome, CheckOutcome::Fail, "{c:?}");
+        assert_eq!(c.findings[0].fix, Some(Fix::Orient));
+        // a block has no cup, and a well open at the side isn't walled in
+        let d = Resin::default().derive(&job(&cuboid([0.0; 3], [20.0; 3]), &[], &ov));
+        let c = d.checks.iter().find(|c| c.rule == "resin/cup").unwrap();
+        assert_eq!(c.outcome, CheckOutcome::Pass);
+        let step = crate::milling::tests::heightfield(10, 10, 2.0, &|x, _| {
+            if x < 5 { 2.0 } else { 4.0 }
+        });
+        let d = Resin::default().derive(&job(&step, &[], &ov));
+        let c = d.checks.iter().find(|c| c.rule == "resin/cup").unwrap();
+        assert_eq!(c.outcome, CheckOutcome::Pass, "{c:?}");
     }
 
     #[test]

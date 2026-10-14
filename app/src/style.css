@@ -434,9 +434,9 @@ button, select {
   .params-row { padding: 10px 2px; }
 }
 
-/* Simplify panel (ADR 0003) */
-#simplify.active { background: var(--accent); color: #1b1e24; border-color: var(--accent); }
-#simplify .badge {
+/* Simplify panel (ADR 0003); the Fix panel (spec §16.6) looks the same */
+#simplify.active, #fix.active { background: var(--accent); color: #1b1e24; border-color: var(--accent); }
+#simplify .badge, #fix .badge {
   display: inline-block;
   min-width: 16px;
   margin-left: 5px;
@@ -449,8 +449,8 @@ button, select {
   line-height: 16px;
   text-align: center;
 }
-#simplify.active .badge { background: #1b1e24; color: var(--accent); }
-#simplify .badge[hidden] { display: none; }
+#simplify.active .badge, #fix.active .badge { background: #1b1e24; color: var(--accent); }
+#simplify .badge[hidden], #fix .badge[hidden], #fix[hidden] { display: none; }
 .intents-panel {
   position: absolute;
   right: 8px;
@@ -500,6 +500,7 @@ button, select {
   word-break: break-word;
 }
 .intent-detail { color: var(--muted); font-size: 12px; }
+.fix-rule { color: var(--muted); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 4px 0; }
 @media (pointer: coarse) {
   .intent-row { padding: 8px 4px; }
   .intent-apply { padding: 6px 14px; }

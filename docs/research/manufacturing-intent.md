@@ -724,7 +724,7 @@ with anything that actually computes with them.
      came with phase 5; chamfers still wait).
    - Value bindings needed `for:` for the thickness remedy
      (`t = cutter.thickness for: cutter`): a grammar fix.
-   - Not yet: the app's Fix panel (the CLI and `--json` are there), arcs
+   - Not yet: the app's Fix panel (the CLI and `--json` are there; it came 2026-10-14), arcs
      in SVG/DXF (circles are written as polylines at the render
      tolerance), engraving and scoring.
 3. **Profiles:** machine/service files, 3MF slicer-config embedding,
@@ -765,7 +765,7 @@ with anything that actually computes with them.
    - Not yet: service profiles (phase 4), a printer preset selection or
      project config in the 3MF, ranking `cost low` by profile prices, the
      profile hash in the 3MF (the order sheet and SVG/DXF record it), the
-     app searching the user's profile directory, the app's Fix panel.
+     app searching the user's profile directory, the app's Fix panel (came 2026-10-14).
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).
    **Done 2026-10-14** (spec §16.8). Settled on the way:
    - The new processes share one **generic configure path**
@@ -812,7 +812,7 @@ with anything that actually computes with them.
      vat), remedies for drain or escape holes and for slots, floor webs
      under router pockets, tabs (CAM's job), dogbones (phase 5), several
      processes in one service profile, prices in the bundled service
-     profiles, the app's Fix panel. Laser, router and powder profiles
+     profiles, the app's Fix panel (came 2026-10-14). Laser, router and powder profiles
      ignore a `[slicer]` table, which resin's reject.
 5. **New features remedies want:** `pocket … pattern:`, library
    `gusset` / `dogbone` / `teardrop` (after `use`).

@@ -7,6 +7,19 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **The app's Fix panel** (spec §16.6, design doc §7.5). Next to Simplify,
+  in the same look: the verified remedies for the design-rule findings of
+  the file's `make`s, as `makeshift remedies` lists them. One entry per
+  finding (`fdm/min_wall · plate`), its remedies best first, each with its
+  title, a "changes shape" or "same shape" chip, the rewritten code and
+  what the check now says; hover highlights what it is about in the text,
+  and **Apply** writes it as one undoable, formatted edit. The Fix button
+  shows only while there is something to fix (a file without a `make`
+  never asks), with a badge counting the findings. A new `remedies`
+  command computes the list after each render as the lowest-priority job
+  on the engine, like `intents` (a render cancels it); on iPadOS it says
+  evaluation is unsupported. `MAKESHIFT_BENCH=selftest-fix` runs it end
+  to end.
 - **Text in the app** (design doc §5.8, spec §13). A **Text** tool (T) in
   the sketch strip places a `text` like a shape: on a face, the face being
   sketched on or the datum plane, into the open sketch there or a new one,

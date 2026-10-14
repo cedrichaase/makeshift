@@ -114,7 +114,8 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   Delete in the viewport deletes the selected face's feature or the
   selected body. Uses of what it bound are marked in the text with a
   **delete dependants** button.
-- **Fit**, **Parameters**, **Simplify** and **Bodies** sit at the top
+- **Fit**, **Parameters**, **Simplify**, **Fix** (only while a `make` has
+  a finding with a verified fix) and **Bodies** sit at the top
   right of the viewport. **Parameters** opens the customizer: every top-level `param`
   with its `##` doc comment, as a slider, number field, picker or switch.
 - On an error, the dimmed model shows where it is in red; click the
@@ -159,6 +160,7 @@ triangles) to stderr and quits.
 | `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
 | `src/customizer.ts` | the Parameters drawer |
 | `src/intents.ts` | the Simplify panel: verified intent suggestions (ADR 0003) |
+| `src/remedies.ts` | the Fix panel: verified remedies for a `make`'s design-rule findings (spec §16.6) |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
 | `src/selftest-lines.ts`, `src/selftest-text.ts` | the `selftest-lines` and `selftest-text` bench modes |
 | `src/text-box.ts`, `src/text-edit.ts` | a picked text's box and bar (string, font, size, corner scaling) and their text plans |
@@ -228,7 +230,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   cache counters, cancelled ones included), `selftest-intents` (the Simplify
   panel on a viewport-drawn stand: the badge, a near miss previewed on
   hover, two suggestions applied and undone; `selftest-clippy` runs it
-  with the `Clippy=1` easter-egg look), `selftest-progress` (example
+  with the `Clippy=1` easter-egg look), `selftest-fix` (the Fix panel on
+  a thin fdm wall: the button and badge, the highlight on hover, the
+  `thicken` remedy applied and undone), `selftest-progress` (example
   13 at 4 × 3: the progress bar shows, only grows, and goes),
   `selftest-chips` (clicks an edge of example 03 and rests on Parallel,
   selects a face and rests on Whole feature, shows a caret reference: each

@@ -538,6 +538,10 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Sketch drawing tools showed a hand cursor** over faces that can be
+  pushed or pulled, because hovering reset the cursor to the push/pull
+  `grab`. With Line, Rect or Circle armed the cursor is now a point (a dot
+  with hairlines, hotspot at its centre) everywhere in the viewport.
 - **`svg` rejected files with a DOCTYPE** ("not valid XML: XML with DTD
   detected"), which is every file potrace writes. The pre-check for text
   and images now parses with DTDs allowed, as usvg itself does.

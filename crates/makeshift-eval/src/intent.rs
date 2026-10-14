@@ -1151,7 +1151,7 @@ fn verify(
     })
 }
 
-fn apply_edits(src: &str, edits: &[Edit]) -> String {
+pub(crate) fn apply_edits(src: &str, edits: &[Edit]) -> String {
     let mut sorted: Vec<&Edit> = edits.iter().collect();
     sorted.sort_by_key(|e| e.range.start());
     let mut out = String::with_capacity(src.len());
@@ -1166,7 +1166,7 @@ fn apply_edits(src: &str, edits: &[Edit]) -> String {
 }
 
 /// Where sorted `edits` land in the edited text.
-fn shifted_ranges(edits: &[Edit]) -> Vec<TextRange> {
+pub(crate) fn shifted_ranges(edits: &[Edit]) -> Vec<TextRange> {
     let mut delta: i64 = 0;
     edits
         .iter()
@@ -1180,7 +1180,7 @@ fn shifted_ranges(edits: &[Edit]) -> Vec<TextRange> {
 
 /// The changes from `old` to `new` as whole-line edits (a line diff), so a
 /// client can apply them and the untouched lines keep their positions.
-fn line_hunks(old: &str, new: &str) -> Vec<Edit> {
+pub(crate) fn line_hunks(old: &str, new: &str) -> Vec<Edit> {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -1238,7 +1238,7 @@ fn line_hunks(old: &str, new: &str) -> Vec<Edit> {
     out
 }
 
-fn dedent(s: &str) -> String {
+pub(crate) fn dedent(s: &str) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let indent = lines
         .iter()

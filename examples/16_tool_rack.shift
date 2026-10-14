@@ -1,0 +1,40 @@
+makeshift 0.1
+
+# Screwdriver rack, laser cut from 6mm plywood: a plate with a row of
+# shank holes and two slots that take the wall brackets, cut from the
+# same sheet. The plate is as thick as the stock because its thickness
+# is the target's, and the slots are narrowed by the kerf so the brackets
+# press in (spec §16.3: kerf is never compensated implicitly).
+# Shows: a laser target, stock, `for:` on a value binding, kerf in a fit.
+
+cutter = laser stock: plywood_6mm
+
+dry = environment indoor
+
+## Number of screwdrivers
+param n = 5
+## Shank diameter, with play
+param shank = 8mm
+
+pitch = 24mm
+length = n * pitch + 16mm
+depth = 50mm
+t = cutter.thickness for: cutter
+corner_r = 4mm
+
+body rack
+  require dry
+  cost low
+
+  plate = box size: (length, depth, t)
+  fillet plate.edges.parallel(z) r: corner_r
+
+  sketch cuts on: plate.top
+    for i in 0..n
+      circle at: ((i - (n - 1) / 2) * pitch, 6) d: shank
+    # a press fit for the brackets: the kerf widens a cut, so the slot is drawn narrower
+    for sx in [-length / 2 + 10, length / 2 - 10]
+      rect at: (sx, -4) size: (t - cutter.kerf, 16) for: cutter
+  cut cuts depth: through
+
+make rack with: cutter

@@ -8,10 +8,15 @@
 //! touches geometry: P1 of the note, a process never moves a face.
 
 pub mod fdm;
+pub mod geometry;
+pub mod laser;
 pub mod materials;
+mod rank;
 mod report;
 
 pub use fdm::Fdm;
+pub use geometry::Shape;
+pub use laser::Laser;
 pub use report::render;
 
 /// The version of the bundled tables, tied to the `makeshift 0.1` header.
@@ -93,6 +98,8 @@ pub enum ReqKind {
         force: f64,
         duty: Duty,
         on: bool,
+        /// The direction it acts in, model coordinates.
+        dir: Option<[f64; 3]>,
     },
     Flex(FlexKind),
     /// mm.
@@ -191,6 +198,11 @@ pub struct Overrides {
     pub infill: Option<f64>,
     /// mm.
     pub layer: Option<f64>,
+    /// A laser stock id.
+    pub stock: Option<String>,
+    /// The orientation it is made in: angles about x, then y, then z, as
+    /// `export … rotate:` (spec §11).
+    pub rotate: Option<[f64; 3]>,
 }
 
 /// One `make`: the body, its requirements and the explicit choices.
@@ -201,6 +213,31 @@ pub struct Job<'a> {
     pub overrides: &'a Overrides,
     /// The body's volume in mm³, for `weight`.
     pub volume: Option<f64>,
+    /// The body's mesh in the orientation it is made in (`make … rotate:`),
+    /// resting on z = 0. `None` without material, or when meshing failed:
+    /// then the geometry rules are not checked.
+    pub shape: Option<&'a Shape>,
+    /// The model direction that points up while it is made (+z unless
+    /// `rotate:` turns it), for loads relative to the layers.
+    pub up: [f64; 3],
+}
+
+impl Job<'_> {
+    /// A job without geometry, as phase 1 had it.
+    pub fn new<'a>(
+        body: &'a str,
+        requirements: &'a [Requirement],
+        overrides: &'a Overrides,
+    ) -> Job<'a> {
+        Job {
+            body,
+            requirements,
+            overrides,
+            volume: None,
+            shape: None,
+            up: [0.0, 0.0, 1.0],
+        }
+    }
 }
 
 /// A value a target exposes as `target.<name>`.
@@ -222,14 +259,92 @@ pub trait Process: std::fmt::Debug {
     fn name(&self) -> &'static str;
     /// Where the machine values come from, for the report.
     fn source(&self) -> String;
-    /// `target.<name>`.
-    fn value(&self, name: &str) -> Option<Quantity>;
+    /// `target.<name>`: `None` for a name the process doesn't have,
+    /// `Some(Err)` for one this target can't answer (a laser with several
+    /// stocks has no single `thickness`).
+    fn value(&self, name: &str) -> Option<Result<Quantity, String>>;
     /// Every name [`Process::value`] answers, for messages.
     fn value_names(&self) -> &'static [&'static str];
-    /// Whether `material: <id>` names a material this target has.
+    /// The overrides `make` takes for this process, besides `with:`.
+    fn make_labels(&self) -> &'static [&'static str];
+    /// Whether `material: <id>` (or `stock:`) names one this target has.
     fn check_material(&self, id: &str) -> Result<(), String>;
-    /// Derives the choices for one `make` and checks the requirements.
+    /// Derives the choices for one `make`, checks the requirements and runs
+    /// the design rules on [`Job::shape`].
     fn derive(&self, job: &Job) -> Derivation;
+    /// The files `make` writes, by extension.
+    fn outputs(&self) -> &'static [Output];
+    /// Writes one [`Output::File`] for a job.
+    fn write(&self, ext: &str, job: &Job) -> Result<Vec<u8>, String>;
+}
+
+/// A file `make` writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// The body's mesh in this format, oriented and on the bed; the caller
+    /// writes it (it has the exporters).
+    Mesh(&'static str),
+    /// A file the process writes itself ([`Process::write`]).
+    File(&'static str),
+}
+
+impl Output {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Output::Mesh(e) | Output::File(e) => e,
+        }
+    }
+}
+
+/// One design rule's result for a body (spec §16.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    /// `fdm/min_wall`.
+    pub rule: &'static str,
+    /// What it checks: `min wall ≥ 1.2mm`.
+    pub title: String,
+    pub outcome: CheckOutcome,
+    /// A summary: `thinnest 3.5mm`.
+    pub note: Option<String>,
+    pub findings: Vec<Finding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckOutcome {
+    Pass,
+    Fail,
+    /// It can't be decided: no geometry, or a value the target lacks.
+    NotChecked,
+}
+
+/// What a rule found wrong, at the faces that show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    pub rule: &'static str,
+    pub message: String,
+    /// The B-rep faces it is about, most telling first; the evaluator
+    /// blames the statement that made the first one.
+    pub faces: Vec<u32>,
+    pub help: Option<String>,
+    /// What a remedy could change.
+    pub fix: Option<Fix>,
+}
+
+/// The kind of change that could fix a finding (spec §16.6). The evaluator
+/// turns it into rewrites of the source and verifies each.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fix {
+    /// A wall is `measured` thick and must be `needed`.
+    Thicken { measured: f64, needed: f64 },
+    /// Turning the body for making could fix it (`make … rotate:`).
+    Orient,
+    /// The plate is `measured` thick; the stock is `stock`. `value` is the
+    /// target value that states it, when the target has one stock.
+    Thickness {
+        measured: f64,
+        stock: f64,
+        value: Option<&'static str>,
+    },
 }
 
 /// What a requirement's check found (spec §16.4).
@@ -291,6 +406,14 @@ pub struct Derivation {
     pub also: Vec<String>,
     pub settings: Vec<Choice>,
     pub statuses: Vec<ReqStatus>,
+    /// The design rules, in the process's order.
+    pub checks: Vec<Check>,
+}
+
+impl Derivation {
+    pub fn findings(&self) -> impl Iterator<Item = &Finding> {
+        self.checks.iter().flat_map(|c| &c.findings)
+    }
 }
 
 /// The intent report of a file: one entry per body with requirements or a

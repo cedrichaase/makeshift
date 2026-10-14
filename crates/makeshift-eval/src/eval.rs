@@ -939,6 +939,7 @@ impl<'a> Evaluator<'a> {
                 let v = if let Some(c) = b.command() {
                     self.command(&c)?
                 } else if let Some(e) = b.value() {
+                    self.split_for(b.labels(), name.text())?;
                     match &e {
                         Expr::NameRef(n) if n.ident().is_some_and(|t| self.invocable(t.text())) => {
                             let t = n.ident().expect("ident");

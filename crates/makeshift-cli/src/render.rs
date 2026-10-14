@@ -98,6 +98,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
                         ", NOT watertight"
                     }
                 ),
+                None if f.make.is_some() => "cut outline".into(),
                 None => "B-rep".into(),
             };
             reporter.note(&format!(

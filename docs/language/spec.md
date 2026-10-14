@@ -208,7 +208,8 @@ simple      = ( param | binding | command | constrain | assert | export ) NEWLIN
 compound    = sketch | body | def | for | if ;
 
 param       = "param" IDENT "=" expr { label } ;
-binding     = IDENT "=" ( command | expr ) ;
+binding     = IDENT "=" ( command | expr [ for_label ] ) ;
+for_label   = "for" ":" expr ;                         (* §16.2; 2026-10-14 *)
 command     = IDENT [ subject ] { label } [ continuation ] ;
 constrain   = "constrain" expr ;
 assert      = "assert" expr { label } ;
@@ -1056,9 +1057,10 @@ Classes of error:
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
 14. **Manufacturing intent.** **Direction decided 2026-10-14** (ADR 0006,
-    `docs/research/manufacturing-intent.md`). Phase 1 is specified in §16
-    and implemented (2026-10-14); profiles, process rules, remedies and
-    further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
+    `docs/research/manufacturing-intent.md`). Phases 1 and 2 are specified
+    in §16 and implemented (2026-10-14): requirements, `for:`, `fdm` and
+    `laser` targets, design rules, remedies. Profiles, slicer configs,
+    order sheets and further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
     `for:` links any statement to the requirement it serves. Process
     targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
     derive materials and settings, but never change geometry implicitly.
@@ -1068,12 +1070,14 @@ Classes of error:
 
 ---
 
-## 16. Manufacturing intent (2026-10-14, phase 1)
+## 16. Manufacturing intent (2026-10-14, phases 1 and 2)
 
 What a part has to do and how it is made, written next to its geometry
 (ADR 0006, `docs/research/manufacturing-intent.md`). Phase 1 covers
 requirements, `require`, `for:` links, the `fdm` target with the bundled
-material table, and `make`, which derives and checks but writes no files.
+material table, and `make`'s derivation. Phase 2 adds the processes'
+design rules (§16.5), remedies (§16.6), the `laser` process, and the
+files `make` writes.
 
 **Everything here is optional.** A file without requirements, targets,
 `make` or `for:` is a plain geometry file: it evaluates, renders and
@@ -1123,7 +1127,10 @@ compare and subtract like any quantity.
 ### 16.2 `for:` links
 
 Every statement accepts the label `for:`: commands and features, bindings,
-`param`, `sketch`, `body`, `export`, macro calls and `make`. Its value is a
+`param`, `sketch`, `body`, `export`, macro calls and `make`. A value
+binding takes `for:` as its only label, after the expression: `t =
+cutter.thickness for: cutter` (2026-10-14, phase 2; before, only bindings
+of commands could carry it). Its value is a
 requirement or target name, `body.name` for a requirement bound in a body,
 or a list of them. A link is metadata, never an argument: it is not passed
 to a `def`, and it doesn't change what the statement does.
@@ -1142,7 +1149,8 @@ to a `def`, and it doesn't change what the statement does.
 ### 16.3 Targets and `make`
 
 A process command makes a `target`, a top-level value bound before the
-bodies that use it. Phase 1 has one process, `fdm`:
+bodies that use it. There are two processes, `fdm` and `laser`
+(2026-10-14, phase 2). **`fdm`**:
 
 ```
 printer = fdm nozzle: 0.4 enclosure: false materials: [pla, petg]
@@ -1157,12 +1165,37 @@ printer = fdm nozzle: 0.4 enclosure: false materials: [pla, petg]
 | `hole_fit:` | 0.2mm | diametral hole allowance |
 | `press_fit:` | 0.05mm | press-fit allowance |
 | `xy_tolerance:` | 0.1mm | what it holds, ± |
+| `bed:` | not checked | build volume, `(250, 210, 220)` |
+| `max_bridge:` | 10mm | the longest bridge it prints without support |
 | `via:` | | a machine profile: *unsupported* until profiles (phase 3) |
 
-A target's values are members: `printer.nozzle`, `.layer` (half the
-nozzle), `.min_wall` (three nozzle widths), `.hole_fit`, `.press_fit`,
-`.xy_tolerance`, `.max_overhang` (45deg), `.enclosure`,
-`.hardened_nozzle`, and `.process`, the process name as a symbol. In an
+Its values are members: `printer.nozzle`, `.layer` (half the nozzle),
+`.min_wall` (three nozzle widths), `.hole_fit`, `.press_fit`,
+`.xy_tolerance`, `.max_overhang` (45deg), `.max_bridge`, `.enclosure`,
+`.hardened_nozzle`, and `.process`, the process name as a symbol.
+
+**`laser`** cuts **stock**, a sheet material at one thickness, from the
+bundled table (`plywood_3mm` `plywood_4mm` `plywood_6mm` `mdf_3mm`
+`mdf_6mm` `acrylic_3mm` `acrylic_5mm`; nominal thicknesses, typical CO₂
+kerfs):
+
+```
+cutter = laser stock: plywood_6mm
+```
+
+| Label | Default | |
+|---|---|---|
+| `stock:` | every bundled stock | one id, or a list: what the machine has |
+| `kerf:` | the stock's | the width the beam removes |
+| `xy_tolerance:` | 0.1mm | what it holds, ± |
+| `bed:` | not checked | the bed, `(600, 300)` |
+| `via:` | | *unsupported* until profiles (phase 3) |
+
+Its values: `.thickness`, `.kerf` and `.min_web` (the narrowest web
+between cuts the stock keeps sound) of its stock, which need a target
+with one stock (else an error says so); `.xy_tolerance`; `.process`.
+
+For both: In an
 expression a process name is that symbol, so `if target.process == fdm`
 works. Targets compare by identity, so they can be `param` options:
 
@@ -1174,11 +1207,23 @@ param target = small options: [small, big]
 
 and `-D target=big` picks one.
 
-`make <body> with: <target>` asks for derivation and checks, at top level,
-after the body. One `make` per body. Its overrides win over derivation:
-`material:` (a material id the target has), `perimeters:` (1–50),
-`infill:` (percent) and `layer:` (length). `make` writes no files in phase
-1. `export` is unchanged and independent.
+`make <body> with: <target>` asks for derivation, checks and the
+process's files, at top level, after the body. One `make` per body. Its
+overrides win over derivation. For `fdm`: `material:` (a material id the
+target has), `perimeters:` (1–50), `infill:` (percent), `layer:` (length)
+and `rotate:` (the print orientation, angles about x, then y, then z, as
+`export … rotate:`; it changes no geometry). For `laser`: `stock:`. A
+label of the other process is an error.
+
+`makeshift render` writes, next to the source or into `--out-dir`, for
+an `fdm` make `<body>.3mf`, turned by `rotate:` and resting on the bed;
+for a `laser` make `<body>.svg` and `<body>.dxf` (R12, mm), the outline of
+the plate seen from its normal, inner contours first, with a comment
+naming the stock and that the kerf is not compensated. Without any
+`export`, a body that has a `make` isn't also exported by default; an
+`export` and a `make` that write the same file are an error. With `-o`,
+`render` writes the exports as before and ignores `make`. `export` is
+unchanged and independent.
 
 ### 16.4 Derivation and statuses
 
@@ -1214,7 +1259,55 @@ The bundled material table (`crates/makeshift-make/materials.toml`) is
 versioned with the `makeshift 0.1` header. Its mechanical values are
 relative 1–5 scores for ranking, never engineering values.
 
+For `laser`, step 1 also keeps only the stock as thick as the plate (within
+0.05mm), and the report's row is `stock`. A laser part's mass is known
+(it is solid), so `weight` is met or violated.
+
 `makeshift check` evaluates a file that uses any of this and prints, per
-body with requirements or a `make`, the target, the material with the
-reasons it was chosen, the settings, and each requirement's status with
-its notes.
+body with requirements or a `make`, the target, the material (or stock)
+with the reasons it was chosen, the settings, the design rules (§16.5)
+and each requirement's status with its notes.
+
+### 16.5 Design rules (2026-10-14, phase 2)
+
+A `make` runs its process's rules on the body as it is made: its mesh,
+turned by `rotate:` and resting on z = 0. Each rule passes, fails with
+**findings**, or is not checked (no geometry, or a bed size the target
+doesn't have). A finding is a warning, at the statement that made the
+first face it is about, naming faces by their generator references
+(`` `b.side(seat)` (line 34) ``). Rules run only for bodies with a
+`make`, so a file without one gets no new diagnostics.
+
+| Rule | Checks |
+|---|---|
+| `fdm/min_wall` | every wall at least `min_wall`: from points on every face, a ray straight into the material measures the thickness (less 0.05mm for the mesh) |
+| `fdm/overhang` | no face points down more than 45deg from vertical, except on the bed, under 1mm², or bridged: a hole's ceiling up to `max_bridge` across, or a flat ceiling whose every point has walls going down on both sides within `max_bridge` (along x or y) |
+| `fdm/bed` | with `bed:`, the turned body fits (it may turn about z) |
+| `laser/plate` | the body is a flat plate of constant thickness: every face parallel or perpendicular to its largest flat face, and the parallel ones at its top or bottom |
+| `laser/thickness` | the plate is as thick as the stock |
+| `laser/min_web` | the material between cuts is at least the stock's `min_web`, measured in the plate's plane |
+| `laser/bed` | with `bed:`, the outline fits |
+
+These are checks of what the process can make, not of strength (P4): a
+`load` stays unverified. With a `dir:`, its notes say how it runs to the
+layers as printed (across them, along them, or at an angle).
+
+### 16.6 Remedies (2026-10-14, phase 2)
+
+`makeshift remedies FILE [--json] [--apply ID]` lists rewrites of the
+source that fix findings, for each finding the best first. Every remedy
+is applied, formatted and evaluated before it is offered: it must
+evaluate, the rule it is for must then pass for that body, and no rule
+that passed may fail. A remedy that changes geometry links what it
+changed to the target with `for:` (added to an existing `for:`).
+
+| Finding | Remedy |
+|---|---|
+| a thin wall or web | raise a length literal that measures the wall, or a `param` that drives it, by what is missing (rounded up to 0.1mm), and add `for: <target>` |
+| an overhang, or too big for the bed | `make … rotate:` with a quarter or half turn; first the turns that keep each `load`'s relation to the layers, then the lower ones. No geometry change |
+| the plate isn't as thick as the stock | each length literal equal to the plate's thickness becomes `<target>.thickness` (the stock's literal value in a `param` default, or when the target has several stocks), with `for: <target>` |
+
+A body that isn't a plate gets no remedy: a laser-cut part is a
+different design (plates joined with slots), written as such.
+Ids are `kind@line` (`orient@42`); a second remedy of the same kind on
+the same line gets `-2`.

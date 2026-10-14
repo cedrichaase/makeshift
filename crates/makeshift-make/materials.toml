@@ -138,3 +138,111 @@ toughness = 4
 ease = 1
 cost = 4
 needs = ["enclosure"]
+
+# Sheet materials, cut by a laser (phase 2). A laser target cuts stock:
+# one of these materials at one thickness, listed under [[stock]] below.
+
+[[material]]
+id = "birch_plywood"
+name = "birch plywood"
+processes = ["laser"]
+density = "0.68g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+uv = "poor"
+moisture = "poor"
+chemicals = { oil = "fair", fuel = "poor", ipa = "fair", acetone = "fair", water = "poor", cleaner = "poor" }
+contact = ["skin"]
+stiffness = 3
+toughness = 3
+ease = 5
+cost = 1
+needs = []
+
+[[material]]
+id = "mdf"
+name = "MDF"
+processes = ["laser"]
+density = "0.75g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+uv = "poor"
+moisture = "none"
+chemicals = { oil = "poor", fuel = "poor", ipa = "poor", acetone = "poor", water = "none", cleaner = "none" }
+contact = []
+stiffness = 2
+toughness = 1
+ease = 5
+cost = 1
+needs = []
+
+[[material]]
+id = "acrylic"
+name = "acrylic (PMMA)"
+processes = ["laser"]
+density = "1.18g/cm3"
+temp_max = "70degC"
+temp_min = "-30degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "poor", ipa = "poor", acetone = "none", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 4
+toughness = 1
+ease = 4
+cost = 3
+needs = []
+
+# Stock: what a laser target cuts (`laser stock: plywood_6mm`). Thicknesses
+# are nominal; a profile (phase 3) gives the measured ones. kerf is the
+# width the beam removes, a typical CO2 value; min_web the narrowest web
+# between two cuts that stays sound, a conservative rule of thumb.
+
+[[stock]]
+id = "plywood_3mm"
+material = "birch_plywood"
+thickness = 3
+kerf = 0.15
+min_web = 2
+
+[[stock]]
+id = "plywood_4mm"
+material = "birch_plywood"
+thickness = 4
+kerf = 0.18
+min_web = 2.5
+
+[[stock]]
+id = "plywood_6mm"
+material = "birch_plywood"
+thickness = 6
+kerf = 0.2
+min_web = 3
+
+[[stock]]
+id = "mdf_3mm"
+material = "mdf"
+thickness = 3
+kerf = 0.15
+min_web = 2
+
+[[stock]]
+id = "mdf_6mm"
+material = "mdf"
+thickness = 6
+kerf = 0.2
+min_web = 3
+
+[[stock]]
+id = "acrylic_3mm"
+material = "acrylic"
+thickness = 3
+kerf = 0.12
+min_web = 1.5
+
+[[stock]]
+id = "acrylic_5mm"
+material = "acrylic"
+thickness = 5
+kerf = 0.15
+min_web = 2.5

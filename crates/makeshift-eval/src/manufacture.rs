@@ -6,10 +6,11 @@
 //! changes geometry (P1): a file without these statements evaluates
 //! exactly as before (P0).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
+use makeshift_make::geometry::{Face, Shape};
 use makeshift_make::{
-    Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, Link, Overrides, Process, Quantity,
+    Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, Laser, Link, Overrides, Process, Quantity,
     ReqKind, Requirement, Status,
 };
 use makeshift_syntax::ast::{self, Expr};
@@ -34,7 +35,7 @@ pub(crate) struct ReqRec {
 /// A target made by a process command.
 #[derive(Clone, Debug)]
 pub(crate) struct TargetRec {
-    pub process: Rc<dyn Process>,
+    pub process: Arc<dyn Process>,
     pub name: Option<String>,
 }
 
@@ -106,6 +107,7 @@ impl Evaluator<'_> {
                 let known = match w {
                     Words::Fixed(ws) => ws.contains(&name),
                     Words::Materials => makeshift_make::materials::lookup(name).is_some(),
+                    Words::Stock => makeshift_make::materials::stock(name).is_some(),
                 };
                 if known {
                     return Ok(Value::Symbol(name.into()));
@@ -113,6 +115,10 @@ impl Evaluator<'_> {
                 let all: Vec<&str> = match w {
                     Words::Fixed(ws) => ws.to_vec(),
                     Words::Materials => makeshift_make::materials::table()
+                        .iter()
+                        .map(|m| m.id.as_str())
+                        .collect(),
+                    Words::Stock => makeshift_make::materials::stock_table()
                         .iter()
                         .map(|m| m.id.as_str())
                         .collect(),
@@ -142,11 +148,15 @@ impl Evaluator<'_> {
     pub(crate) fn target_member(&self, t: usize, name: &str, range: TextRange) -> EResult<Value> {
         let p = &self.targets[t].process;
         match p.value(name) {
-            Some(Quantity::Length(v)) => Ok(Value::len(v)),
-            Some(Quantity::Angle(v)) => Ok(Value::Num(Num::angle(v.to_radians()))),
-            Some(Quantity::Number(v)) => Ok(Value::num(v)),
-            Some(Quantity::Bool(b)) => Ok(Value::Bool(b)),
-            Some(Quantity::Word(w)) => Ok(Value::Symbol(w.into())),
+            Some(Ok(Quantity::Length(v))) => Ok(Value::len(v)),
+            Some(Ok(Quantity::Angle(v))) => Ok(Value::Num(Num::angle(v.to_radians()))),
+            Some(Ok(Quantity::Number(v))) => Ok(Value::num(v)),
+            Some(Ok(Quantity::Bool(b))) => Ok(Value::Bool(b)),
+            Some(Ok(Quantity::Word(w))) => Ok(Value::Symbol(w.into())),
+            Some(Err(why)) => Err(Box::new(Diagnostic::error(
+                format!("`{name}`: {why}"),
+                range,
+            ))),
             None => {
                 let names = p.value_names();
                 let mut d = Diagnostic::error(
@@ -242,9 +252,10 @@ impl Evaluator<'_> {
                 if force <= 0.0 {
                     return err("a load must be positive", r);
                 }
-                if let Some((d, r)) = args.get("dir") {
-                    self.to_dir(d, r)?;
-                }
+                let dir = match args.get("dir") {
+                    Some((d, r)) => Some(self.to_dir(d, r)?),
+                    None => None,
+                };
                 let duty = match args.get("duty") {
                     None => Duty::Static,
                     Some((d, r)) => {
@@ -255,6 +266,7 @@ impl Evaluator<'_> {
                     force,
                     duty,
                     on: on.is_some(),
+                    dir,
                 }
             }
             "flex" => {
@@ -430,16 +442,35 @@ impl Evaluator<'_> {
         if let Some((_, r)) = &args.subject {
             return err(format!("`{}` takes labels only", args.head), *r);
         }
+        if let Some(l) = args.labels.iter().find(|l| l.name == "via") {
+            return Err(Box::new(
+                Diagnostic::error("unsupported: machine profiles (`via:`)", l.name_range)
+                    .with_help(format!(
+                        "profiles come later (ADR 0006); until then set the machine's values with labels: {}",
+                        match args.head.as_str() {
+                            "laser" => "`stock:` `kerf:` `xy_tolerance:` `bed:`",
+                            _ => "`nozzle:` `enclosure:` `materials:` `hole_fit:` `press_fit:` `xy_tolerance:` `bed:`",
+                        }
+                    )),
+            ));
+        }
+        let process: Arc<dyn Process> = match args.head.as_str() {
+            "laser" => Arc::new(self.laser(&args)?),
+            _ => Arc::new(self.fdm(&args)?),
+        };
+        let id = self.targets.len();
+        self.targets.push(TargetRec {
+            process,
+            name: None,
+        });
+        Ok(Value::Target(id))
+    }
+
+    fn fdm(&mut self, args: &Args) -> EResult<Fdm> {
         let mut t = Fdm::default();
         for l in &args.labels {
             let (v, r) = (&l.value, l.range);
             match l.name.as_str() {
-                "via" => {
-                    return Err(Box::new(
-                        Diagnostic::error("unsupported: machine profiles (`via:`)", l.name_range)
-                            .with_help("profiles come later (ADR 0006); until then set the machine's values with labels: `nozzle:` `enclosure:` `materials:` `hole_fit:` `press_fit:` `xy_tolerance:`"),
-                    ));
-                }
                 "nozzle" => {
                     t.nozzle = self.to_length(v, r)?;
                     if t.nozzle <= 0.0 {
@@ -449,18 +480,8 @@ impl Evaluator<'_> {
                 "enclosure" => t.enclosure = self.to_bool(v, r)?,
                 "hardened_nozzle" => t.hardened_nozzle = self.to_bool(v, r)?,
                 "materials" => {
-                    let Value::List(items) = v else {
-                        return err(
-                            format!(
-                                "`materials:` takes a list, e.g. `[pla, petg]`, found {}",
-                                v.type_name()
-                            ),
-                            r,
-                        );
-                    };
                     let mut ids = Vec::new();
-                    for it in items.iter() {
-                        let id = self.to_symbol(it, r, &[])?.to_string();
+                    for id in self.symbols(v, r, "materials", "[pla, petg]")? {
                         if let Err(e) = Fdm::default().check_material(&id) {
                             return err(e, r);
                         }
@@ -468,7 +489,7 @@ impl Evaluator<'_> {
                     }
                     t.materials = Some(ids);
                 }
-                "hole_fit" | "press_fit" | "xy_tolerance" => {
+                "hole_fit" | "press_fit" | "xy_tolerance" | "max_bridge" => {
                     let x = self.to_length(v, r)?;
                     if x < 0.0 {
                         return err(format!("`{}:` can't be negative", l.name), r);
@@ -476,18 +497,87 @@ impl Evaluator<'_> {
                     match l.name.as_str() {
                         "hole_fit" => t.hole_fit = x,
                         "press_fit" => t.press_fit = x,
+                        "max_bridge" => t.max_bridge = x,
                         _ => t.xy_tolerance = x,
                     }
+                }
+                "bed" => {
+                    let b = self.to_vec3(v, r)?;
+                    if b.iter().any(|x| *x <= 0.0) {
+                        return err("`bed:` takes the build volume, `(250, 210, 220)`", r);
+                    }
+                    t.bed = Some(b);
                 }
                 other => return self.unknown_label(other, &args.head, l.name_range),
             }
         }
-        let id = self.targets.len();
-        self.targets.push(TargetRec {
-            process: Rc::new(t),
-            name: None,
-        });
-        Ok(Value::Target(id))
+        Ok(t)
+    }
+
+    fn laser(&mut self, args: &Args) -> EResult<Laser> {
+        let mut t = Laser::default();
+        for l in &args.labels {
+            let (v, r) = (&l.value, l.range);
+            match l.name.as_str() {
+                "stock" => {
+                    let mut ids = Vec::new();
+                    for id in self.symbols(v, r, "stock", "plywood_6mm")? {
+                        if let Err(e) = Laser::default().check_material(&id) {
+                            return err(e, r);
+                        }
+                        ids.push(id);
+                    }
+                    t.stock = Some(ids);
+                }
+                "kerf" | "xy_tolerance" => {
+                    let x = self.to_length(v, r)?;
+                    if x < 0.0 {
+                        return err(format!("`{}:` can't be negative", l.name), r);
+                    }
+                    if l.name == "kerf" {
+                        t.kerf = Some(x);
+                    } else {
+                        t.xy_tolerance = x;
+                    }
+                }
+                "bed" => {
+                    let b = self.to_vec3(v, r)?;
+                    if b[0] <= 0.0 || b[1] <= 0.0 || b[2] != 0.0 {
+                        return err("`bed:` takes the bed's size, `(600, 300)`", r);
+                    }
+                    t.bed = Some([b[0], b[1]]);
+                }
+                other => return self.unknown_label(other, &args.head, l.name_range),
+            }
+        }
+        Ok(t)
+    }
+
+    /// A word or a list of words (`materials: [pla, petg]`, `stock:
+    /// plywood_6mm`).
+    fn symbols(&self, v: &Value, r: TextRange, label: &str, eg: &str) -> EResult<Vec<String>> {
+        let items: Vec<Value> = match v {
+            Value::List(items) => items.as_ref().clone(),
+            Value::Symbol(_) if label == "stock" => vec![v.clone()],
+            o => {
+                return err(
+                    format!(
+                        "`{label}:` takes {}, e.g. `{eg}`, found {}",
+                        if label == "stock" {
+                            "a stock or a list"
+                        } else {
+                            "a list"
+                        },
+                        o.type_name()
+                    ),
+                    r,
+                );
+            }
+        };
+        items
+            .iter()
+            .map(|it| self.to_symbol(it, r, &[]).map(str::to_string))
+            .collect()
     }
 
     /// `make <body> with: <target> …overrides` (§16.3).
@@ -530,16 +620,41 @@ impl Evaluator<'_> {
             ));
         }
         let mut ov = Overrides::default();
+        let process = self.targets[target].process.clone();
         for l in &args.labels {
             let (v, r) = (&l.value, l.range);
+            if l.name != "with"
+                && l.name != FOR_LABEL
+                && !process.make_labels().contains(&l.name.as_str())
+                && signature("make").is_some_and(|s| s.labels.contains(&l.name.as_str()))
+            {
+                let takes: Vec<String> = process
+                    .make_labels()
+                    .iter()
+                    .map(|l| format!("`{l}:`"))
+                    .collect();
+                return err(
+                    format!(
+                        "`{}:` doesn't apply to a {} target; `make` with it takes {}",
+                        l.name,
+                        process.name(),
+                        takes.join(" ")
+                    ),
+                    l.name_range,
+                );
+            }
             match l.name.as_str() {
                 "with" => {}
-                "material" => {
+                "material" | "stock" => {
                     let id = self.to_symbol(v, r, &[])?.to_string();
-                    if let Err(e) = self.targets[target].process.check_material(&id) {
+                    if let Err(e) = process.check_material(&id) {
                         return err(e, r);
                     }
-                    ov.material = Some(id);
+                    if l.name == "stock" {
+                        ov.stock = Some(id);
+                    } else {
+                        ov.material = Some(id);
+                    }
                 }
                 "perimeters" => {
                     let n = self.to_count(v, r)?;
@@ -561,6 +676,14 @@ impl Evaluator<'_> {
                         return err("`layer:` must be positive", r);
                     }
                     ov.layer = Some(l);
+                }
+                "rotate" => {
+                    let t = self.tuple_n(v, 3, r, "rotate:")?;
+                    let mut a = [0.0; 3];
+                    for i in 0..3 {
+                        a[i] = self.to_angle(&t[i], r)?;
+                    }
+                    ov.rotate = Some(a);
                 }
                 other => return self.unknown_label(other, "make", l.name_range),
             }
@@ -772,8 +895,10 @@ impl Evaluator<'_> {
 
     // ------------------------------------------------------------- report --
 
-    /// The intent report (§16.4), and a warning per violated requirement.
-    /// Bodies with neither requirements nor a `make` don't appear (P0).
+    /// The intent report (§16.4), a warning per violated requirement, and
+    /// one per design-rule finding (§16.5), at the statement that made the
+    /// face it is about. Bodies with neither requirements nor a `make`
+    /// don't appear (P0).
     pub(crate) fn intent_report(&mut self) -> makeshift_make::Report {
         let mut report = makeshift_make::Report::default();
         for b in 0..self.bodies.len() {
@@ -782,24 +907,13 @@ impl Evaluator<'_> {
             if ids.is_empty() && make.is_none() {
                 continue;
             }
-            let reqs: Vec<Requirement> = ids
-                .iter()
-                .map(|&i| {
-                    let r = &self.reqs[i];
-                    let mut links = r.links.clone();
-                    links.sort_by_key(|l| l.line);
-                    Requirement {
-                        name: r.name.clone().unwrap_or_else(|| r.kind.describe()),
-                        kind: r.kind.clone(),
-                        line: r.line,
-                        links,
-                    }
-                })
-                .collect();
+            let reqs = self.requirements_of(b);
             let body = self.bodies[b].name.clone();
             let entry = match make {
                 None => makeshift_make::BodyReport::unchecked(&body, &reqs),
                 Some(m) => {
+                    let rotate = m.overrides.rotate.unwrap_or([0.0; 3]);
+                    let shape = self.made_shape(b, rotate);
                     let weighs = reqs
                         .iter()
                         .any(|r| matches!(r.kind, ReqKind::Weight { .. }));
@@ -807,12 +921,30 @@ impl Evaluator<'_> {
                         Some(s) if weighs => self.k.volume(s).ok(),
                         _ => None,
                     };
-                    let d = self.targets[m.target].process.derive(&Job {
-                        body: &body,
-                        requirements: &reqs,
-                        overrides: &m.overrides,
+                    let process = self.targets[m.target].process.clone();
+                    let d = process.derive(&Job {
                         volume,
+                        shape: shape.as_ref().map(|(s, _)| s),
+                        up: up_of(rotate),
+                        ..Job::new(&body, &reqs, &m.overrides)
                     });
+                    let ranges = shape.map(|(_, r)| r).unwrap_or_default();
+                    for f in d.findings() {
+                        let at = f
+                            .faces
+                            .first()
+                            .and_then(|&i| ranges.get(i as usize).copied().flatten())
+                            .unwrap_or(m.range);
+                        let mut diag =
+                            Diagnostic::warning(format!("{}: {}", f.rule, f.message), at);
+                        if at != m.range {
+                            diag = diag.with_secondary(m.range, "checked for this `make`");
+                        }
+                        if let Some(h) = &f.help {
+                            diag = diag.with_help(h.clone());
+                        }
+                        self.warn(diag);
+                    }
                     makeshift_make::BodyReport {
                         body: body.clone(),
                         derivation: Some(d),
@@ -841,6 +973,103 @@ impl Evaluator<'_> {
         report
     }
 
+    /// A body's requirements as the report and the processes see them.
+    fn requirements_of(&self, b: usize) -> Vec<Requirement> {
+        self.bodies[b]
+            .reqs
+            .iter()
+            .map(|&i| {
+                let r = &self.reqs[i];
+                let mut links = r.links.clone();
+                links.sort_by_key(|l| l.line);
+                Requirement {
+                    name: r.name.clone().unwrap_or_else(|| r.kind.describe()),
+                    kind: r.kind.clone(),
+                    line: r.line,
+                    links,
+                }
+            })
+            .collect()
+    }
+
+    /// The `make`s for the outcome: what `render` writes and remedies
+    /// rewrite.
+    pub(crate) fn make_reqs(&self) -> Vec<MakeReq> {
+        self.makes
+            .iter()
+            .map(|m| MakeReq {
+                body: m.body,
+                process: self.targets[m.target].process.clone(),
+                target: self.targets[m.target].name.clone(),
+                overrides: m.overrides.clone(),
+                requirements: self.requirements_of(m.body),
+                range: m.range,
+                size: self.bodies[m.body]
+                    .timeline
+                    .current()
+                    .and_then(|s| self.k.bbox(s).ok())
+                    .map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]),
+            })
+            .collect()
+    }
+
+    /// The body as it is made: its mesh turned by `rotate:` and resting on
+    /// z = 0, each face named by its generator reference; and per face the
+    /// statement that made it. `None` without material or if meshing fails.
+    fn made_shape(&self, b: usize, rotate: [f64; 3]) -> Option<(Shape, Vec<Option<TextRange>>)> {
+        let body = &self.bodies[b];
+        let s = body.timeline.current()?;
+        let q = crate::render::MeshQuality::default();
+        let mesh = self.k.mesh_with(s, q.linear, q.angular).ok()?;
+        let origins = body.timeline.face_origins(&*self.k).unwrap_or_default();
+        let mut faces = Vec::new();
+        let mut ranges = Vec::new();
+        for o in &origins {
+            match o.first() {
+                Some(first) if first.step < body.meta.len() => {
+                    let m = &body.meta[first.step];
+                    let feature = m
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| format!("{}@{}", m.op, m.line));
+                    faces.push(Face {
+                        reference: Some(crate::provenance::generator_text(
+                            &feature,
+                            &first.key,
+                            &self.entity_names,
+                        )),
+                        line: Some(m.line),
+                    });
+                    ranges.push(Some(m.range));
+                }
+                _ => {
+                    faces.push(Face::default());
+                    ranges.push(None);
+                }
+            }
+        }
+        let mut positions: Vec<[f64; 3]> = mesh
+            .positions
+            .iter()
+            .map(|p| crate::geom::rotate_xyz(*p, rotate))
+            .collect();
+        let zmin = positions.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        if zmin.is_finite() {
+            for p in &mut positions {
+                p[2] -= zmin;
+            }
+        }
+        Some((
+            Shape {
+                positions,
+                triangles: mesh.triangles,
+                face_of_tri: mesh.face_of_tri,
+                faces,
+            },
+            ranges,
+        ))
+    }
+
     /// An unbound requirement command at top level applies to nothing.
     pub(crate) fn lint_loose_requirement(&self, head: &str, range: TextRange) {
         if self.scopes.len() == 1 && self.record_refs {
@@ -850,5 +1079,61 @@ impl Evaluator<'_> {
                 ),
             );
         }
+    }
+}
+
+/// A mesh as a process sees it, without face names (for writing files).
+pub(crate) fn shape_of(m: Option<makeshift_kernel::Mesh>) -> Shape {
+    let Some(m) = m else {
+        return Shape::default();
+    };
+    let n = m.face_of_tri.iter().max().map_or(0, |f| *f as usize + 1);
+    Shape {
+        positions: m.positions,
+        triangles: m.triangles,
+        face_of_tri: m.face_of_tri,
+        faces: vec![Face::default(); n],
+    }
+}
+
+/// The model direction that points up once the body is turned by
+/// `rotate` (x, then y, then z, as `export … rotate:`): the inverse turn
+/// applied to +z.
+pub(crate) fn up_of(r: [f64; 3]) -> [f64; 3] {
+    let p = [0.0, 0.0, 1.0];
+    let (s, c) = (-r[2]).sin_cos();
+    let p = [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]];
+    let (s, c) = (-r[1]).sin_cos();
+    let p = [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+    let (s, c) = (-r[0]).sin_cos();
+    [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c]
+}
+
+/// A `make` statement, evaluated (spec §16.3): what `render` writes for it
+/// and what remedies rewrite.
+#[derive(Clone, Debug)]
+pub struct MakeReq {
+    pub body: usize,
+    pub process: Arc<dyn Process>,
+    /// The name the target is bound to.
+    pub target: Option<String>,
+    pub overrides: Overrides,
+    pub requirements: Vec<Requirement>,
+    /// The whole statement.
+    pub range: TextRange,
+    /// The body's bounding box size, model coordinates.
+    pub size: Option<[f64; 3]>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::up_of;
+
+    #[test]
+    fn up_inverts_the_turn() {
+        let r = [30f64.to_radians(), -50f64.to_radians(), 70f64.to_radians()];
+        let u = up_of(r);
+        let z = crate::geom::rotate_xyz(u, r);
+        assert!((z[0]).abs() < 1e-12 && (z[1]).abs() < 1e-12 && (z[2] - 1.0).abs() < 1e-12);
     }
 }

@@ -1,5 +1,7 @@
 //! Export planning and writing (spec §11): which bodies go into which
-//! file, in which orientation, resting on z = 0.
+//! file, in which orientation, resting on z = 0. `make` statements add
+//! their process's files (spec §16.3): a 3MF for `fdm`, SVG and DXF for
+//! `laser`.
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +43,9 @@ pub struct PlannedFile {
     pub path: PathBuf,
     pub groups: Vec<Group>,
     pub range: Option<TextRange>,
+    /// Written for this `make` (index into [`Outcome::makes`]) by its
+    /// process, rather than as meshes.
+    pub make: Option<usize>,
 }
 
 /// Which bodies are exported, by body index: those named by an `export`
@@ -87,9 +92,11 @@ pub fn plan(
             )
         })
         .collect();
+    let made = |i: usize| output.is_none() && outcome.makes.iter().any(|m| m.body == i);
     if reqs.is_empty() {
         for (i, b) in outcome.bodies.iter().enumerate() {
-            if b.shape.is_some() {
+            // a body with a `make` gets its process's files instead
+            if b.shape.is_some() && !made(i) {
                 reqs.push((
                     None,
                     Group {
@@ -103,7 +110,7 @@ pub fn plan(
             }
         }
     }
-    if reqs.is_empty() {
+    if reqs.is_empty() && (output.is_some() || outcome.makes.is_empty()) {
         return Err(Diagnostic::error(
             "nothing to export: no body has material",
             TextRange::empty(0.into()),
@@ -114,6 +121,7 @@ pub fn plan(
             path: out.to_path_buf(),
             groups: reqs.into_iter().map(|(_, g, _)| g).collect(),
             range: None,
+            make: None,
         }]);
     }
     let dir = out_dir
@@ -140,7 +148,36 @@ pub fn plan(
             path,
             groups: vec![g],
             range,
+            make: None,
         });
+    }
+    for (i, m) in outcome.makes.iter().enumerate() {
+        let body = &outcome.bodies[m.body];
+        for o in m.process.outputs() {
+            let name = format!("{}.{}", body.name, o.ext());
+            let path = dir.join(&name);
+            if let Some(f) = files.iter().find(|f| f.path == path) {
+                return Err(Diagnostic::error(
+                    format!("an `export` and this `make` both write `{name}`"),
+                    m.range,
+                )
+                .with_secondary(f.range.unwrap_or(TextRange::empty(0.into())), "the export"));
+            }
+            files.push(PlannedFile {
+                path,
+                groups: vec![Group {
+                    bodies: vec![m.body],
+                    rotate: m.overrides.rotate.unwrap_or([0.0; 3]),
+                    move_by: [0.0; 3],
+                    on_bed: true,
+                }],
+                range: Some(m.range),
+                make: match o {
+                    makeshift_make::Output::File(_) => Some(i),
+                    makeshift_make::Output::Mesh(_) => None,
+                },
+            });
+        }
     }
     Ok(files)
 }
@@ -285,6 +322,26 @@ pub fn write_file(
             .flat_map(|g| g.bodies.iter().map(|&b| outcome.bodies[b].name.clone()))
             .collect::<Vec<_>>()
     };
+    if let Some(i) = file.make {
+        let m = &outcome.makes[i];
+        let body = &outcome.bodies[m.body];
+        let objects = meshes(k, outcome, file, q)?;
+        let shape = crate::manufacture::shape_of(objects.into_iter().next().map(|(_, m)| m));
+        let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let job = makeshift_make::Job {
+            shape: Some(&shape),
+            ..makeshift_make::Job::new(&body.name, &m.requirements, &m.overrides)
+        };
+        let buf = m
+            .process
+            .write(ext, &job)
+            .map_err(|e| Diagnostic::error(e, r))?;
+        write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
+        return Ok(Written {
+            bodies: names(),
+            mesh: None,
+        });
+    }
     if is_step(&file.path) {
         let buf = step(k, outcome, file)?;
         write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;

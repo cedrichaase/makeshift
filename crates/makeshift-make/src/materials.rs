@@ -47,10 +47,33 @@ pub struct Material {
     pub needs: Vec<String>,
 }
 
+/// Sheet stock a laser cuts: a material at one thickness.
+#[derive(Clone, Debug)]
+pub struct Stock {
+    pub id: String,
+    pub material: String,
+    /// mm.
+    pub thickness: f64,
+    pub kerf: f64,
+    pub min_web: f64,
+}
+
 #[derive(Deserialize)]
 struct RawTable {
     version: String,
     material: Vec<RawMaterial>,
+    #[serde(default)]
+    stock: Vec<RawStock>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStock {
+    id: String,
+    material: String,
+    thickness: f64,
+    kerf: f64,
+    min_web: f64,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +117,29 @@ fn unit(s: &str, want: &str, what: &str) -> Result<f64, String> {
     }
 }
 
+/// Parses a material table: its version, materials and stock.
+pub fn parse_all(src: &str) -> Result<(String, Vec<Material>, Vec<Stock>), String> {
+    let raw: RawTable = toml::from_str(src).map_err(|e| e.to_string())?;
+    let (version, materials) = parse(src)?;
+    let mut stock = Vec::new();
+    for s in raw.stock {
+        if !materials.iter().any(|m| m.id == s.material) {
+            return Err(format!("stock `{}`: no material `{}`", s.id, s.material));
+        }
+        if s.thickness <= 0.0 || s.kerf < 0.0 || s.min_web < 0.0 {
+            return Err(format!("stock `{}`: bad dimensions", s.id));
+        }
+        stock.push(Stock {
+            id: s.id,
+            material: s.material,
+            thickness: s.thickness,
+            kerf: s.kerf,
+            min_web: s.min_web,
+        });
+    }
+    Ok((version, materials, stock))
+}
+
 /// Parses a material table.
 pub fn parse(src: &str) -> Result<(String, Vec<Material>), String> {
     let raw: RawTable = toml::from_str(src).map_err(|e| e.to_string())?;
@@ -125,6 +171,40 @@ pub fn parse(src: &str) -> Result<(String, Vec<Material>), String> {
 pub fn table() -> &'static [Material] {
     static T: OnceLock<Vec<Material>> = OnceLock::new();
     T.get_or_init(|| parse(SOURCE).expect("bundled materials.toml").1)
+}
+
+/// The bundled stock, in table order.
+pub fn stock_table() -> &'static [Stock] {
+    static T: OnceLock<Vec<Stock>> = OnceLock::new();
+    T.get_or_init(|| parse_all(SOURCE).expect("bundled materials.toml").2)
+}
+
+pub fn stock(id: &str) -> Option<&'static Stock> {
+    stock_table().iter().find(|s| s.id == id)
+}
+
+/// Each stock as a material of its own (`birch plywood 6mm`), so that
+/// derivation ranks stock the way it ranks FDM materials. Same order as
+/// [`stock_table`].
+pub fn stock_materials() -> &'static [Material] {
+    static T: OnceLock<Vec<Material>> = OnceLock::new();
+    T.get_or_init(|| {
+        stock_table()
+            .iter()
+            .map(|s| {
+                let m = lookup(&s.material).expect("checked by parse_all");
+                Material {
+                    id: s.id.clone(),
+                    name: format!("{} {}mm", m.name, crate::num(s.thickness)),
+                    ..m.clone()
+                }
+            })
+            .collect()
+    })
+}
+
+pub fn stock_material(id: &str) -> Option<&'static Material> {
+    stock_materials().iter().find(|m| m.id == id)
 }
 
 /// The bundled materials for a process, in table order.
@@ -159,6 +239,19 @@ mod tests {
                 assert!(crate::CHEMICALS.contains(&c.as_str()), "{}: {c}", m.id);
             }
         }
+    }
+
+    #[test]
+    fn bundled_stock_parses() {
+        let (_, _, stock) = parse_all(SOURCE).unwrap();
+        assert!(stock.len() >= 5);
+        let p = super::stock("plywood_6mm").unwrap();
+        assert_eq!(p.thickness, 6.0);
+        assert_eq!(
+            stock_material("plywood_6mm").unwrap().name,
+            "birch plywood 6mm"
+        );
+        assert!(for_process("fdm").iter().all(|m| m.id != "mdf"));
     }
 
     #[test]

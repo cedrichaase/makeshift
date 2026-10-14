@@ -41,6 +41,43 @@ yet, so changes are grouped by date until 0.1.0.
   - **Units** `N` `kN` `Nm` `g` `kg` `degC`, without a default unit.
   - New crate `makeshift-make` (requirements, materials, the FDM process,
     derivation), and `examples/15_bearing_block.shift`.
+- **Manufacturing intent, phase 2** (spec §16.3–§16.6): design rules,
+  remedies, and a second process. Still optional: rules run only for
+  bodies with a `make`, and plain files are unchanged.
+  - **Design rules** on the body as it is made, each a warning at the
+    statement that made the face, naming it (`` `b.side(seat)` (line
+    34) ``): `fdm/min_wall` (ray-cast wall thickness against three nozzle
+    widths), `fdm/overhang` (faces steeper than 45deg, with hole ceilings
+    and flat ceilings held on both sides up to `max_bridge:` 10mm counted
+    as bridges), `fdm/bed` with `bed:`. `check` lists every rule as ok,
+    failed or not checked. A `load` with `dir:` says how it runs to the
+    layers as printed.
+  - **`laser` targets** (`cutter = laser stock: plywood_6mm`) cut stock
+    from a bundled table (plywood, MDF, acrylic at nominal thicknesses).
+    The stock is chosen by the plate's thickness, then by the
+    requirements. Rules: `laser/plate` (a flat plate of constant
+    thickness, else the faces that break it), `laser/thickness`,
+    `laser/min_web`, `laser/bed`. Values `cutter.thickness`,
+    `cutter.kerf`, `cutter.min_web`; the kerf is never compensated
+    implicitly.
+  - **`make` writes files** with `makeshift render`: `<body>.3mf` for
+    fdm, turned by the new `make … rotate:`; `<body>.svg` and `<body>.dxf`
+    (the plate's outline, inner contours first) for laser. A body with a
+    `make` and no `export` is no longer also exported by default.
+  - **`makeshift remedies FILE [--json] [--apply ID]`**: verified
+    rewrites that fix findings: raise the literal or `param` behind a thin
+    wall, turn the body for printing (`rotate:`, ranked to keep loads
+    where they were relative to the layers), or set a plate's thickness
+    to `cutter.thickness`. Geometry changes get `for: <target>`.
+  - **`for:` on value bindings** (`t = cutter.thickness for: cutter`), as
+    §16.2 already said every binding takes it; it used to be a syntax
+    error.
+  - `examples/15_bearing_block.shift` now prints lying on its back
+    (`make block with: printer rotate: (-90, 0, 0)`, the remedy `check`
+    led to): upright, the top of the bearing seat overhangs 90deg. No
+    geometry change; its `make` writes `block.3mf` in that orientation
+    instead of the default export. New `examples/16_tool_rack.shift`, a
+    laser-cut rack.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

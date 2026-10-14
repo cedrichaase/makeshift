@@ -53,7 +53,7 @@ fn check_prints_the_intent_report_only_for_intent_files() {
     // P0: plain geometry files print nothing on stdout
     let plain: Vec<PathBuf> = corpus_files()
         .into_iter()
-        .filter(|p| !p.ends_with("15_bearing_block.shift"))
+        .filter(|p| !p.ends_with("15_bearing_block.shift") && !p.ends_with("16_tool_rack.shift"))
         .collect();
     let out = bin().arg("check").args(&plain).output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -328,4 +328,63 @@ fn fmt_suggest_refs_reports_and_writes() {
     );
     let out = bin().args(["fmt", "--write"]).arg(&src).output().unwrap();
     assert_eq!(out.status.code(), Some(2), "--write needs --suggest-refs");
+}
+
+#[test]
+fn laser_example_checks_and_renders_its_outline() {
+    let f = examples().join("16_tool_rack.shift");
+    let out = bin().arg("check").arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let s = stdout(&out);
+    assert!(s.contains("rack → laser (generic machine values)\n"), "{s}");
+    assert!(
+        s.contains("  stock      birch plywood 6mm (derived)\n"),
+        "{s}"
+    );
+    assert!(
+        s.contains("a flat plate of constant thickness: ok, 6mm"),
+        "{s}"
+    );
+    let dir = scratch("render-laser");
+    let out = bin()
+        .arg("render")
+        .arg(&f)
+        .arg("--out-dir")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let svg = std::fs::read_to_string(dir.join("rack.svg")).unwrap();
+    // 5 holes and 2 slots before the outer outline
+    assert_eq!(svg.matches("<path").count(), 8, "{svg}");
+    assert!(dir.join("rack.dxf").exists());
+    assert!(!dir.join("rack.3mf").exists());
+}
+
+#[test]
+fn remedies_lists_and_applies_a_fix() {
+    let dir = scratch("remedies");
+    let f = dir.join("thin.shift");
+    std::fs::write(
+        &f,
+        "makeshift 0.1\n\nprinter = fdm\n\nparam wall = 0.8mm\n\nbody plate\n  box size: (30, 20, wall)\n\nmake plate with: printer\n",
+    )
+    .unwrap();
+    let out = bin().arg("remedies").arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let s = stdout(&out);
+    assert!(
+        s.contains("fdm/min_wall  raise `wall` from 0.8mm to 1.2mm  [thicken@5]"),
+        "{s}"
+    );
+    let out = bin()
+        .args(["remedies", "--apply", "thicken@5"])
+        .arg(&f)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let src = std::fs::read_to_string(&f).unwrap();
+    assert!(src.contains("param wall = 1.2mm for: printer\n"), "{src}");
+    let out = bin().arg("check").arg(&f).output().unwrap();
+    assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
 }

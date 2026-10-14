@@ -108,7 +108,9 @@ fn bearing_block() {
     assert_eq!(
         w,
         [
-            "requirement `fit` of body `block` is violated: this target holds ±0.1mm in xy; required ±0.05mm"
+            // upright, the top of the seat overhangs (spec §16.5)
+            "fdm/overhang: `b.side(seat)` (line 26) overhangs up to 88deg over 115mm² as printed; as a bridge it would span 15mm, more than 10mm",
+            "requirement `fit` of body `block` is violated: this target holds ±0.1mm in xy; required ±0.05mm",
         ]
     );
 }
@@ -168,7 +170,7 @@ fn a_target_without_requirements_derives_defaults() {
 
 #[test]
 fn overrides_win_and_are_checked() {
-    let src = "printer = fdm\nbody b\n  box size: (1, 1, 1)\n  environment outdoor\nmake b with: printer material: pla perimeters: 5\n";
+    let src = "printer = fdm\nbody b\n  box size: (10, 10, 10)\n  environment outdoor\nmake b with: printer material: pla perimeters: 5\n";
     let o = ok(src);
     let d = o.intent.bodies[0].derivation.as_ref().unwrap();
     let m = d.material.as_ref().unwrap();
@@ -286,6 +288,21 @@ fn syntax_vocabulary_matches_the_make_crate() {
         signature("fdm").unwrap().labels[1..],
         *makeshift_make::fdm::LABELS
     );
+    assert_eq!(
+        signature("laser").unwrap().labels[1..],
+        *makeshift_make::laser::LABELS
+    );
+    // every process's `make` labels are in the signature
+    let make = signature("make").unwrap().labels;
+    for p in [
+        &makeshift_make::Fdm::default() as &dyn makeshift_make::Process,
+        &makeshift_make::Laser::default(),
+    ] {
+        for l in p.make_labels() {
+            assert!(make.contains(l), "{l}");
+        }
+    }
+    assert_eq!(makeshift_syntax::signatures::PROCESSES, ["fdm", "laser"]);
 }
 
 #[test]

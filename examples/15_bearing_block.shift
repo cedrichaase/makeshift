@@ -39,4 +39,6 @@ body block
 
   hole screw at: [(-21, 0), (21, 0)] on: base.top fit: printer.hole_fit
 
-make block with: printer
+# Printed on its back: upright, the top of the seat would overhang 90deg
+# (`makeshift remedies` offered this turn; it changes no geometry).
+make block with: printer rotate: (-90, 0, 0)

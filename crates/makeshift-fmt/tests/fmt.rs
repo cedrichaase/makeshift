@@ -44,6 +44,16 @@ fn for_links_go_last() {
         "temperature max: 60degC min: -20degC\n",
         "temperature min: -20degC max: 60degC\n",
     );
+    // a value binding takes `for:` too (§16.2), and `make` orders the
+    // phase 2 labels
+    check(
+        "t = cutter.thickness   for:   cutter\n",
+        "t = cutter.thickness for: cutter\n",
+    );
+    check(
+        "make b rotate: (90, 0, 0) layer: 0.2 with: printer\n",
+        "make b with: printer layer: 0.2 rotate: (90, 0, 0)\n",
+    );
 }
 
 // ---------------------------------------------------------------- spacing --

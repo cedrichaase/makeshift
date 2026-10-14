@@ -452,10 +452,13 @@ impl Formatter<'_> {
                 if let Some(c) = b.command() {
                     self.command_doc(&c, prefix)
                 } else {
-                    let v = b.value().map(|v| self.expr(&v)).unwrap_or(text(""));
+                    let value = b.value();
+                    let head_comment =
+                        self.has_trailing(value.as_ref().and_then(|v| last_token(v.syntax())));
+                    let v = value.map(|v| self.expr(&v)).unwrap_or(text(""));
                     let mut parts = prefix;
                     parts.push(v);
-                    concat(parts)
+                    self.with_labels(parts, head_comment, b.labels().collect(), None, true)
                 }
             }
             Stmt::Command(c) => self.command_doc(c, Vec::new()),

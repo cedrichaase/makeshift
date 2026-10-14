@@ -5,6 +5,7 @@
 //! makeshift fmt --suggest-refs [--write] FILES...
 //! makeshift check FILES...
 //! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
+//! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! ```
@@ -12,6 +13,7 @@
 mod check;
 mod freehand;
 mod intents;
+mod remedies;
 mod render;
 mod report;
 mod suggest;
@@ -37,8 +39,10 @@ Usage:
   makeshift check FILES...
       Report syntax errors and undefined names. A file that uses
       manufacturing intent (requirements, a target, `make`, `for:`, spec
-      §16) is also evaluated, and for each body its derived material and
-      settings and every requirement's status are printed.
+      §16) is also evaluated, and for each body its derived material (or
+      stock) and settings, the process's design rules (minimum wall,
+      overhangs, plate thickness) and every requirement's status are
+      printed.
   makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
       Evaluate FILE and list what its literals probably mean, best first:
       rewrites that state the relationship (a rect flush with another one,
@@ -46,6 +50,12 @@ Usage:
       default only rewrites that keep the shape exactly; --near also lists
       shapes drawn by eye made exact (they change the shape slightly).
       --apply ID writes one into FILE.
+  makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
+      Evaluate FILE and list rewrites that fix the findings of its `make`
+      targets' design rules (a wall too thin, an overhang, a plate that
+      doesn't match the stock), each verified by evaluation. Geometry
+      changes are linked to the target with `for:`. --apply ID writes one
+      into FILE.
   makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
       Recognise a stroke drawn with the app's Freehand tool and list what
       it could be written as, best first: a circle, a rect, a right
@@ -56,7 +66,9 @@ Usage:
   makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
       Evaluate FILE and write its exports (spec §11). With -o, every
       exported body goes into OUT (.3mf, .stl or .step); otherwise each `export`
-      names its file, written next to FILE or into --out-dir. -D overrides
+      names its file, written next to FILE or into --out-dir, and each
+      `make` writes its process's files there (spec §16.3): `<body>.3mf`
+      for fdm, `<body>.svg` and `<body>.dxf` for laser. -D overrides
       a parameter, e.g. `-D wall=3mm`.
 
 Directories are searched for *.shift files. Exit status: 0 when everything
@@ -73,6 +85,7 @@ fn main() -> ExitCode {
         "fmt" => fmt(rest, &mut reporter),
         "check" => check(rest, &mut reporter),
         "intents" => intents::intents(rest, &mut reporter),
+        "remedies" => remedies::remedies(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
         "render" => render::render(rest, &mut reporter),
         "-h" | "--help" | "help" => {

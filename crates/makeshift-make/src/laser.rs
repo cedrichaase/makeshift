@@ -1,0 +1,680 @@
+//! Laser cutting: the second process (spec §16.3–§16.5), and the test that
+//! the process interface carries more than FDM (§6 of the note).
+//!
+//! A laser cuts stock: a sheet material at one thickness. The body must be
+//! a flat plate of constant thickness, and the stock is chosen by that
+//! thickness first, then by the requirements, the same filter-then-rank as
+//! FDM materials. `make` writes the plate's outline as SVG and DXF. Kerf is
+//! never compensated implicitly: geometry that needs it says
+//! `target.kerf` (P1).
+
+use crate::geometry::{self, NotPlate, Plate, Shape};
+use crate::materials::{self, Material};
+use crate::rank::{self, Noun, Selection, accuracy_status, finish};
+use crate::{
+    Check, CheckOutcome, Choice, Cost, Derivation, Finding, Fix, Job, Output, Process, Quantity,
+    ReqKind, Status, and_list, num,
+};
+
+/// A `laser` target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Laser {
+    /// The stock it has; `None`: every bundled stock.
+    pub stock: Option<Vec<String>>,
+    /// Overrides the stock's kerf, mm.
+    pub kerf: Option<f64>,
+    /// What it holds in the sheet's plane, ± mm.
+    pub xy_tolerance: f64,
+    /// The bed, mm; `None`: not checked.
+    pub bed: Option<[f64; 2]>,
+}
+
+impl Default for Laser {
+    fn default() -> Self {
+        Laser {
+            stock: None,
+            kerf: None,
+            xy_tolerance: 0.1,
+            bed: None,
+        }
+    }
+}
+
+/// The labels `laser` takes besides `via:`, in canonical order.
+pub const LABELS: &[&str] = &["stock", "kerf", "xy_tolerance", "bed"];
+
+const VALUES: &[&str] = &["process", "thickness", "kerf", "min_web", "xy_tolerance"];
+
+const MAKE_LABELS: &[&str] = &["stock"];
+
+const NOUN: Noun = Noun {
+    label: "stock",
+    what: "stock",
+};
+
+/// How far a plate may be from the stock's thickness, mm.
+const THICKNESS_TOL: f64 = 0.05;
+
+impl Laser {
+    fn stocks(&self) -> Vec<&'static materials::Stock> {
+        materials::stock_table()
+            .iter()
+            .filter(|s| self.stock.as_ref().is_none_or(|l| l.contains(&s.id)))
+            .collect()
+    }
+
+    /// The one stock, when the target has exactly one.
+    fn single(&self) -> Result<&'static materials::Stock, String> {
+        match self.stocks()[..] {
+            [s] => Ok(s),
+            ref all => Err(format!(
+                "this laser target has {} stocks, so it has no single one; give it one with `stock: {}`",
+                all.len(),
+                all.first().map_or("plywood_6mm", |s| s.id.as_str())
+            )),
+        }
+    }
+
+    fn kerf_of(&self, s: &materials::Stock) -> f64 {
+        self.kerf.unwrap_or(s.kerf)
+    }
+
+    /// The stock choice for a job, and the plate analysis it rests on.
+    fn select(&self, job: &Job) -> Picked {
+        let plate = job.shape.map(geometry::plate);
+        let available: Vec<&'static Material> = self
+            .stocks()
+            .iter()
+            .filter_map(|s| materials::stock_material(&s.id))
+            .collect();
+        let mut reasons = Vec::new();
+        if let Some(list) = &self.stock {
+            let names: Vec<String> = list
+                .iter()
+                .filter_map(|id| materials::stock_material(id).map(|m| m.name.clone()))
+                .collect();
+            reasons.push(format!("this target has {}", and_list(&names)));
+        }
+        let fits = |m: &Material, t: f64| {
+            materials::stock(&m.id).is_some_and(|s| (s.thickness - t).abs() <= THICKNESS_TOL)
+        };
+        let fitting: Vec<&'static Material> = match &plate {
+            Some(Ok(p)) => {
+                let out: Vec<String> = available
+                    .iter()
+                    .filter(|m| !fits(m, p.thickness))
+                    .map(|m| m.name.clone())
+                    .collect();
+                if !out.is_empty() {
+                    reasons.push(format!(
+                        "the plate is {}mm thick: excludes {}",
+                        num(round3(p.thickness)),
+                        out.join(", ")
+                    ));
+                }
+                available
+                    .iter()
+                    .copied()
+                    .filter(|m| fits(m, p.thickness))
+                    .collect()
+            }
+            _ => available.clone(),
+        };
+        let chosen = job
+            .overrides
+            .stock
+            .as_deref()
+            .and_then(materials::stock_material);
+        // what the requirements would choose at any thickness: the stock a
+        // thickness remedy aims at
+        let any = rank::select(&available, job.requirements, Vec::new(), chosen, NOUN)
+            .picked
+            .and_then(|m| materials::stock(&m.id));
+        let sel = rank::select(&fitting, job.requirements, reasons, chosen, NOUN);
+        Picked {
+            sel,
+            available,
+            plate,
+            aim: any,
+        }
+    }
+
+    fn checks(&self, job: &Job, p: &Picked) -> Vec<Check> {
+        let mut out = Vec::new();
+        let stock = p.sel.picked.and_then(|m| materials::stock(&m.id));
+        let blank = |rule: &'static str, title: String| Check {
+            rule,
+            title,
+            outcome: CheckOutcome::NotChecked,
+            note: None,
+            findings: Vec::new(),
+        };
+        let mut plate = blank("laser/plate", "a flat plate of constant thickness".into());
+        let mut thick = blank("laser/thickness", "as thick as the stock".into());
+        let mut web = blank(
+            "laser/min_web",
+            match stock {
+                Some(s) => format!("webs ≥ {}mm", num(s.min_web)),
+                None => "webs wide enough for the stock".into(),
+            },
+        );
+        let mut bed = self.bed.map(|b| {
+            blank(
+                "laser/bed",
+                format!("fits the bed {} × {}mm", num(b[0]), num(b[1])),
+            )
+        });
+        let s: &Shape = match (job.shape, &p.plate) {
+            (Some(s), Some(_)) => s,
+            _ => {
+                plate.note = Some("the body has no geometry to check".into());
+                out.push(plate);
+                out.push(thick);
+                out.push(web);
+                out.extend(bed);
+                return out;
+            }
+        };
+        let pl: &Plate = match p.plate.as_ref().expect("checked above") {
+            Ok(pl) => {
+                plate.outcome = CheckOutcome::Pass;
+                plate.note = Some(format!("{}mm", num(round3(pl.thickness))));
+                pl
+            }
+            Err(e) => {
+                plate.outcome = CheckOutcome::Fail;
+                let (what, faces) = match e {
+                    NotPlate::Empty => ("the body is empty".to_string(), Vec::new()),
+                    NotPlate::Slanted(f) => (
+                        format!(
+                            "{} slant against the plate (chamfers, fillets or tapers on its faces)",
+                            and_list(&s.face_names(f))
+                        ),
+                        f.clone(),
+                    ),
+                    NotPlate::Steps(f) => (
+                        format!(
+                            "{} lie between its top and bottom (pockets, steps or bosses)",
+                            and_list(&s.face_names(f))
+                        ),
+                        f.clone(),
+                    ),
+                };
+                plate.findings.push(Finding {
+                    rule: plate.rule,
+                    message: format!("a laser cuts flat plates of one thickness: {what}"),
+                    faces,
+                    help: Some(
+                        "a laser-cut part is a different design: plates joined with slots or finger joints, written as such".into(),
+                    ),
+                    fix: None,
+                });
+                out.push(plate);
+                out.push(thick);
+                out.push(web);
+                out.extend(bed);
+                return out;
+            }
+        };
+        // thickness
+        match stock {
+            Some(st) if (st.thickness - pl.thickness).abs() <= THICKNESS_TOL => {
+                thick.outcome = CheckOutcome::Pass;
+                thick.note = Some(format!("{}mm", num(st.thickness)));
+            }
+            _ => {
+                thick.outcome = CheckOutcome::Fail;
+                let aim = stock.or(p.aim);
+                let have: Vec<String> = self
+                    .stocks()
+                    .iter()
+                    .map(|s| format!("{}mm", num(s.thickness)))
+                    .fold(Vec::new(), |mut v, t| {
+                        if !v.contains(&t) {
+                            v.push(t);
+                        }
+                        v
+                    });
+                thick.findings.push(Finding {
+                    rule: thick.rule,
+                    message: match stock {
+                        Some(st) => format!(
+                            "the plate is {}mm thick; the stock {} is {}mm",
+                            num(round3(pl.thickness)),
+                            materials::stock_material(&st.id).map_or("", |m| m.name.as_str()),
+                            num(st.thickness)
+                        ),
+                        None => format!(
+                            "the plate is {}mm thick; this target's stock is {}",
+                            num(round3(pl.thickness)),
+                            and_list(&have)
+                        ),
+                    },
+                    faces: Vec::new(),
+                    help: Some(
+                        "make the plate as thick as the stock: `target.thickness` says it where the target has one stock".into(),
+                    ),
+                    fix: aim.map(|a| Fix::Thickness {
+                        measured: pl.thickness,
+                        stock: a.thickness,
+                        value: self.single().ok().map(|_| "thickness"),
+                    }),
+                });
+            }
+        }
+        // webs
+        if let Some(st) = stock.or(p.aim) {
+            let (thin, thinnest) = geometry::thin_webs(s, pl, st.min_web - 0.02);
+            web.note = thinnest.map(|t| format!("narrowest {}mm", num(round2(t.thickness))));
+            web.outcome = if thin.is_empty() {
+                CheckOutcome::Pass
+            } else {
+                CheckOutcome::Fail
+            };
+            for t in thin.iter().take(3) {
+                web.findings.push(Finding {
+                    rule: web.rule,
+                    message: format!(
+                        "the web between {} and {} is {}mm; {}mm stock needs {}mm",
+                        s.face_name(t.from),
+                        s.face_name(t.to),
+                        num(round2(t.thickness)),
+                        num(st.thickness),
+                        num(st.min_web)
+                    ),
+                    faces: vec![t.from, t.to],
+                    help: Some("move the cuts apart, or make them smaller".into()),
+                    fix: Some(Fix::Thicken {
+                        measured: t.thickness,
+                        needed: st.min_web,
+                    }),
+                });
+            }
+        }
+        // bed
+        if let (Some(c), Some(b)) = (bed.as_mut(), self.bed) {
+            let o = geometry::outline(s, pl);
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for q in o.iter().flat_map(|c| &c.points) {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+            let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+            c.note = Some(format!("{} × {}mm", num(round2(w)), num(round2(h))));
+            let fits =
+                (w <= b[0] + 1e-6 && h <= b[1] + 1e-6) || (w <= b[1] + 1e-6 && h <= b[0] + 1e-6);
+            c.outcome = if fits {
+                CheckOutcome::Pass
+            } else {
+                CheckOutcome::Fail
+            };
+            if !fits {
+                c.findings.push(Finding {
+                    rule: c.rule,
+                    message: format!(
+                        "the plate is {} × {}mm; the bed is {} × {}mm",
+                        num(round2(w)),
+                        num(round2(h)),
+                        num(b[0]),
+                        num(b[1])
+                    ),
+                    faces: Vec::new(),
+                    help: Some("split it into plates that join".into()),
+                    fix: None,
+                });
+            }
+        }
+        out.push(plate);
+        out.push(thick);
+        out.push(web);
+        out.extend(bed);
+        out
+    }
+}
+
+struct Picked {
+    sel: Selection<'static>,
+    available: Vec<&'static Material>,
+    plate: Option<Result<Plate, NotPlate>>,
+    /// The stock the requirements prefer at any thickness.
+    aim: Option<&'static materials::Stock>,
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// A coordinate for SVG and DXF: at most three decimals.
+fn coord(v: f64) -> String {
+    let v = round3(v);
+    if v == 0.0 { "0".into() } else { num(v) }
+}
+
+impl Process for Laser {
+    fn name(&self) -> &'static str {
+        "laser"
+    }
+
+    fn source(&self) -> String {
+        "generic machine values".into()
+    }
+
+    fn value(&self, name: &str) -> Option<Result<Quantity, String>> {
+        Some(match name {
+            "process" => Ok(Quantity::Word("laser")),
+            "xy_tolerance" => Ok(Quantity::Length(self.xy_tolerance)),
+            "thickness" => self.single().map(|s| Quantity::Length(s.thickness)),
+            "min_web" => self.single().map(|s| Quantity::Length(s.min_web)),
+            "kerf" => match self.kerf {
+                Some(k) => Ok(Quantity::Length(k)),
+                None => self.single().map(|s| Quantity::Length(s.kerf)),
+            },
+            _ => return None,
+        })
+    }
+
+    fn value_names(&self) -> &'static [&'static str] {
+        VALUES
+    }
+
+    fn make_labels(&self) -> &'static [&'static str] {
+        MAKE_LABELS
+    }
+
+    fn check_material(&self, id: &str) -> Result<(), String> {
+        let ids: Vec<&str> = materials::stock_table()
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        if !ids.contains(&id) {
+            return Err(format!(
+                "`{id}` is not a laser stock; the table has {}",
+                ids.join(" ")
+            ));
+        }
+        if let Some(list) = &self.stock
+            && !list.iter().any(|m| m == id)
+        {
+            return Err(format!(
+                "this target doesn't have `{id}`; its `stock:` is {}",
+                list.join(" ")
+            ));
+        }
+        Ok(())
+    }
+
+    fn outputs(&self) -> &'static [Output] {
+        &[Output::File("svg"), Output::File("dxf")]
+    }
+
+    fn write(&self, ext: &str, job: &Job) -> Result<Vec<u8>, String> {
+        let s = job
+            .shape
+            .ok_or_else(|| format!("body `{}` has no geometry to cut", job.body))?;
+        let p = geometry::plate(s).map_err(|_| {
+            format!(
+                "body `{}` is not a flat plate: a laser can't cut it",
+                job.body
+            )
+        })?;
+        let contours = geometry::outline(s, &p);
+        let picked = self.select(job);
+        let stock = picked
+            .sel
+            .picked
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| "no matching stock".into());
+        let kerf = picked
+            .sel
+            .picked
+            .and_then(|m| materials::stock(&m.id))
+            .map(|s| self.kerf_of(s));
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for q in contours.iter().flat_map(|c| &c.points) {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        if contours.is_empty() {
+            return Err(format!("body `{}` has no outline", job.body));
+        }
+        let note = format!(
+            "makeshift: body {}, {}, {}mm thick; kerf {} not compensated; inner contours first",
+            job.body,
+            stock,
+            num(round3(p.thickness)),
+            kerf.map_or("unknown".to_string(), |k| format!("{}mm", num(k)))
+        );
+        match ext {
+            "svg" => {
+                let (w, h) = (round3(hi[0] - lo[0]), round3(hi[1] - lo[1]));
+                let mut o = String::new();
+                o.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+                o.push_str(&format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}mm\" height=\"{}mm\" viewBox=\"0 0 {} {}\">\n",
+                    coord(w),
+                    coord(h),
+                    coord(w),
+                    coord(h)
+                ));
+                o.push_str(&format!("<!-- {note} -->\n"));
+                o.push_str(
+                    "<g id=\"cut\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"0.1\">\n",
+                );
+                for c in &contours {
+                    let mut d = String::new();
+                    for (i, q) in c.points.iter().enumerate() {
+                        d.push_str(if i == 0 { "M" } else { " L" });
+                        d.push_str(&format!("{} {}", coord(q[0] - lo[0]), coord(hi[1] - q[1])));
+                    }
+                    d.push_str(" Z");
+                    o.push_str(&format!("<path d=\"{d}\"/>\n"));
+                }
+                o.push_str("</g>\n</svg>\n");
+                Ok(o.into_bytes())
+            }
+            "dxf" => {
+                // R12 ASCII: the format every laser program reads; mm
+                let mut o = String::new();
+                let mut g = |code: i32, v: &str| o.push_str(&format!("{code}\n{v}\n"));
+                g(999, &note);
+                g(0, "SECTION");
+                g(2, "HEADER");
+                g(9, "$INSUNITS");
+                g(70, "4");
+                g(0, "ENDSEC");
+                g(0, "SECTION");
+                g(2, "ENTITIES");
+                for c in &contours {
+                    g(0, "POLYLINE");
+                    g(8, "CUT");
+                    g(66, "1");
+                    g(70, "1");
+                    for q in &c.points {
+                        g(0, "VERTEX");
+                        g(8, "CUT");
+                        g(10, &coord(q[0] - lo[0]));
+                        g(20, &coord(q[1] - lo[1]));
+                    }
+                    g(0, "SEQEND");
+                    g(8, "CUT");
+                }
+                g(0, "ENDSEC");
+                g(0, "EOF");
+                Ok(o.into_bytes())
+            }
+            other => Err(format!("a laser writes no `.{other}`")),
+        }
+    }
+
+    fn derive(&self, job: &Job) -> Derivation {
+        let reqs = job.requirements;
+        let p = self.select(job);
+        let stock = p.sel.picked.and_then(|m| materials::stock(&m.id));
+        let settings = match stock {
+            Some(s) => vec![Choice {
+                name: "kerf",
+                value: format!("{}mm", num(self.kerf_of(s))),
+                overridden: false,
+                why: Some("not compensated: write `target.kerf` where a fit needs it".into()),
+            }],
+            None => Vec::new(),
+        };
+        let mut statuses = Vec::new();
+        for r in reqs {
+            let mut notes = Vec::new();
+            let status = match &r.kind {
+                k if rank::material_filter(k) => {
+                    p.sel
+                        .material_status(r, reqs, &p.available, NOUN, &mut notes)
+                }
+                ReqKind::Accuracy { tol } => accuracy_status(*tol, self.xy_tolerance, &mut notes),
+                ReqKind::Weight { max } => match (job.volume, p.sel.picked) {
+                    (Some(v), Some(m)) => {
+                        // a cut plate is solid: the mass is known
+                        let g = v / 1000.0 * m.density;
+                        notes.push(format!("{} g in {}", num(round2(g)), m.name));
+                        if g <= *max {
+                            Status::Met
+                        } else {
+                            Status::Violated
+                        }
+                    }
+                    (None, _) => {
+                        notes.push("the body's volume is unknown".into());
+                        Status::Unverified
+                    }
+                    (_, None) => {
+                        notes.push("no stock".into());
+                        Status::Unverified
+                    }
+                },
+                ReqKind::Load { .. } | ReqKind::Flex(_) => {
+                    notes.push(match r.kind {
+                        ReqKind::Load { .. } => "no strength estimate for this shape".to_string(),
+                        _ => "no deflection estimate for this shape".to_string(),
+                    });
+                    notes.extend(p.sel.ranking(r, reqs));
+                    if r.links.is_empty() {
+                        notes.push("nothing links to it with `for:`".into());
+                    }
+                    Status::Unverified
+                }
+                ReqKind::Finish(_) => {
+                    notes.push("a laser leaves cut edges as they are (wood chars)".into());
+                    Status::Unverified
+                }
+                ReqKind::Cost(Cost::Any) => {
+                    notes.push("no cost preference".into());
+                    Status::Met
+                }
+                ReqKind::Cost(Cost::Low) => p.sel.cost_status(r, reqs, NOUN, &mut notes),
+                ReqKind::Quantity(_) => {
+                    notes.push("laser doesn't use quantity".into());
+                    Status::Unverified
+                }
+                _ => Status::Unverified,
+            };
+            statuses.push(finish(r, status, notes));
+        }
+        let checks = self.checks(job, &p);
+        Derivation {
+            process: "laser",
+            source: self.source(),
+            material: p.sel.choice(NOUN),
+            reasons: p.sel.reasons,
+            also: p.sel.also,
+            settings,
+            statuses,
+            checks,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::tests::cuboid;
+    use crate::{Environment, Overrides, Requirement};
+
+    fn job<'a>(s: &'a Shape, reqs: &'a [Requirement], ov: &'a Overrides) -> Job<'a> {
+        Job {
+            shape: Some(s),
+            volume: Some(s.volume()),
+            ..Job::new("panel", reqs, ov)
+        }
+    }
+
+    #[test]
+    fn stock_follows_the_plate_thickness() {
+        let s = cuboid([0.0; 3], [100.0, 50.0, 6.0]);
+        let ov = Overrides::default();
+        let d = Laser::default().derive(&job(&s, &[], &ov));
+        assert_eq!(d.material.as_ref().unwrap().value, "birch plywood 6mm");
+        assert!(d.also.contains(&"MDF 6mm".to_string()), "{:?}", d.also);
+        assert!(
+            d.checks.iter().all(|c| c.outcome == CheckOutcome::Pass),
+            "{:?}",
+            d.checks
+        );
+        // outdoors only acrylic is left, and none is 6mm
+        let reqs = [Requirement {
+            name: "out".into(),
+            kind: ReqKind::Environment(Environment::Outdoor),
+            line: 1,
+            links: vec![],
+        }];
+        let d = Laser::default().derive(&job(&s, &reqs, &ov));
+        assert!(d.material.is_none());
+        let f: Vec<&Finding> = d.findings().collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(
+            f[0].fix,
+            Some(Fix::Thickness {
+                measured: 6.0,
+                stock: 3.0,
+                value: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_block_is_not_a_plate_but_any_flat_box_is() {
+        // a cube is a plate of 10mm: no stock is that thick
+        let s = cuboid([0.0; 3], [10.0; 3]);
+        let ov = Overrides::default();
+        let d = Laser::default().derive(&job(&s, &[], &ov));
+        assert_eq!(d.checks[0].outcome, CheckOutcome::Pass);
+        assert_eq!(d.checks[1].outcome, CheckOutcome::Fail);
+    }
+
+    #[test]
+    fn writes_svg_and_dxf() {
+        let s = cuboid([5.0, 5.0, 0.0], [25.0, 15.0, 3.0]);
+        let ov = Overrides::default();
+        let t = Laser {
+            stock: Some(vec!["plywood_3mm".into()]),
+            ..Laser::default()
+        };
+        let j = job(&s, &[], &ov);
+        let svg = String::from_utf8(t.write("svg", &j).unwrap()).unwrap();
+        assert!(svg.contains("width=\"20mm\" height=\"10mm\""), "{svg}");
+        assert!(
+            svg.contains("<path d=\"M0 10 L20 10 L20 0 L0 0 Z\"/>"),
+            "{svg}"
+        );
+        assert!(svg.contains("birch plywood 3mm"), "{svg}");
+        let dxf = String::from_utf8(t.write("dxf", &j).unwrap()).unwrap();
+        assert!(dxf.contains("POLYLINE\n8\nCUT"), "{dxf}");
+        assert!(dxf.ends_with("0\nEOF\n"));
+        assert_eq!(t.value("thickness"), Some(Ok(Quantity::Length(3.0))));
+        assert!(matches!(Laser::default().value("thickness"), Some(Err(_))));
+    }
+}

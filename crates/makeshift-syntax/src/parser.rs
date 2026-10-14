@@ -520,6 +520,10 @@ impl Parser<'_> {
             self.command();
         } else {
             self.expr();
+            // a value binding takes `for:` only (§16.2): `t = 6mm for: cutter`
+            if self.at(FOR_KW) && self.nth(1) == COLON {
+                self.label(&mut HashSet::new());
+            }
             self.expect_newline();
             self.no_block();
         }

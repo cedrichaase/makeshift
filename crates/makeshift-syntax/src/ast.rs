@@ -300,6 +300,11 @@ impl Binding {
     pub fn value(&self) -> Option<Expr> {
         child(&self.0)
     }
+    /// A value binding's `for:` label (§16.2); a command's labels are the
+    /// command's.
+    pub fn labels(&self) -> impl Iterator<Item = Label> + use<> {
+        children(&self.0)
+    }
 }
 
 impl Command {

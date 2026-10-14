@@ -648,6 +648,14 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **Fit, Parameters and Simplify moved into the viewport; the toolbar
+  keeps only the file name.** They sit in a row at the viewport's top
+  right, followed by the Bodies menu, next to the drawers they open
+  (44 pt tall on touch screens). The **Benchmark** button is gone; the
+  measurements still run with `MAKESHIFT_BENCH=1` (or `?bench=1` in a
+  browser). The **Example** picker moved to **File → Open Example**, which
+  lists the demos and the corpus. iPadOS has no native menu yet, so it
+  shows the default example only, as it already had no File → Open.
 - **Context bar: icons on every chip, grouped by what they do** (design
   doc §3.3). The buttons sit in runs separated by a divider: entering a
   mode (**Sketch**), the operation (**Fillet | Chamfer** and its value),

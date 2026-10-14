@@ -16,6 +16,7 @@ import {
   quit,
   renderMesh,
   saveFile,
+  setExamples,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
 import { undo } from "@codemirror/commands";
@@ -431,8 +432,10 @@ async function main(): Promise<void> {
     );
     bodiesMenu.refresh();
   };
+  // Keep viewport gestures from starting on the viewport's buttons.
+  $("view-actions").addEventListener("pointerdown", (e) => e.stopPropagation());
   const bodiesMenu = new BodiesMenu({
-    container: $("viewport"),
+    container: $("view-actions"),
     visibility,
     meta: () => current?.data.meta ?? null,
     changed: applyVisibility,
@@ -540,31 +543,29 @@ async function main(): Promise<void> {
     updateTitle(text);
   };
 
-  // --- toolbar -----------------------------------------------------------
-  const select = $<HTMLSelectElement>("example");
-  for (const name of Object.keys(EXAMPLES)) select.add(new Option(name, name));
-  select.value = DEFAULT_EXAMPLE;
+  // --- File menu -----------------------------------------------------------
   updateTitle();
-  select.addEventListener("change", () => {
-    void forgetFile();
-    loadDocument(select.value, "", EXAMPLES[select.value]);
-  });
-  // File → New / Open… / Save / Save As… / Import SVG… / Export… (the native File
-  // menu). New and Open replace the text like picking an example: one undoable edit.
+  setExamples(Object.keys(EXAMPLES)).catch((e) => log(`File → Open Example: ${String(e)}`));
+  // File → New / Open… / Open Example / Save / Save As… / Import SVG… / Export…
+  // (the native File menu). New, Open and an example replace the text: one
+  // undoable edit.
   let busy = false;
   const fileAction = async (what: string) => {
     if (busy) return;
     busy = true;
     try {
       const suggested = docState.name.replace(/\.shift$/, "").replace(/[^\w.-]+/g, "_");
-      if (what === "new") {
+      if (what.startsWith("example:")) {
+        const name = what.slice("example:".length);
+        if (!(name in EXAMPLES)) return;
+        await forgetFile();
+        loadDocument(name, "", EXAMPLES[name]);
+      } else if (what === "new") {
         const text = await newFile();
-        select.selectedIndex = -1;
         loadDocument("untitled", "", text);
       } else if (what === "open") {
         const f = await openFile();
         if (!f) return;
-        select.selectedIndex = -1;
         loadDocument(f.name, f.path, f.text);
         setStatus(`opened ${f.path}`);
       } else if (what === "save" || what === "save-as") {
@@ -572,7 +573,6 @@ async function main(): Promise<void> {
         const f = await saveFile(text, what === "save-as", suggested);
         if (!f) return;
         Object.assign(docState, { name: f.name, path: f.path, savedText: text });
-        select.selectedIndex = -1;
         updateTitle();
         setStatus(`saved ${f.path}`);
       } else if (what === "import-svg") {
@@ -600,12 +600,6 @@ async function main(): Promise<void> {
   };
   await onMenuFile(fileAction);
   $("fit").addEventListener("click", () => viewport.fit());
-  $("bench").addEventListener("click", async () => {
-    setStatus("benchmark running… (see console / terminal)");
-    await runBench(viewport);
-    setStatus("benchmark done (see console / terminal)");
-    schedule(true);
-  });
   attachDivider($("divider"), $("editor"));
   installGlobalHistoryKeys(editor.view);
   lockPageGestures();

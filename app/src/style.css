@@ -327,8 +327,16 @@ button, select {
 .tool-strip .dof { font-size: 10px; text-align: center; color: #3fb950; }
 .tool-strip .dof[hidden] { display: none; }
 
-/* Bodies menu (design doc §4.5): top-right of the viewport. */
-.bodies-menu { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+/* Viewport actions: Fit, Parameters, Simplify and the Bodies menu in a row,
+   top-right of the viewport. */
+#view-actions { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; align-items: flex-start; gap: 6px; user-select: none; -webkit-user-select: none; }
+#view-actions > button { background: rgba(28, 31, 38, 0.9); }
+@media (pointer: coarse) {
+  #view-actions > button, .bodies-menu > button { min-height: 44px; padding: 0 14px; }
+}
+
+/* Bodies menu (design doc §4.5): last in the viewport actions. */
+.bodies-menu { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .bodies-menu[hidden], .bodies-panel[hidden] { display: none; }
 .bodies-menu > button { background: rgba(28, 31, 38, 0.9); }
 .bodies-menu > button.overridden { border-color: var(--accent); }

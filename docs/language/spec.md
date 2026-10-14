@@ -1042,3 +1042,9 @@ Classes of error:
     there be an `origin: center` label on `sketch`?
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
+14. **Manufacturing intent** *(proposed 2026-10-14)*: requirements
+    (`load`, `environment`, `cost`, …) as values, `for:` links from any
+    statement to the requirement it serves, and process targets (`fdm`,
+    `laser`, `cnc_router`, services) that derive materials and settings
+    but never change geometry implicitly. See ADR 0006 and
+    `docs/research/manufacturing-intent.md`. It would also answer item 4.

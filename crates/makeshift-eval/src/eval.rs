@@ -1705,6 +1705,7 @@ impl<'a> Evaluator<'a> {
             head_range: range,
             range,
             subject: None,
+            subject_expr: None,
             labels: Vec::new(),
         };
         self.dispatch(args, None)
@@ -1717,8 +1718,9 @@ impl<'a> Evaluator<'a> {
         let range = trim(c.syntax());
         let name = head.text().to_string();
         // macro calls take their labels unevaluated-by-signature
-        let subject = match c.subject() {
-            Some(e) => Some((self.word_expr(&name, None, &e)?, erange(&e))),
+        let subject_expr = c.subject();
+        let subject = match &subject_expr {
+            Some(e) => Some((self.word_expr(&name, None, e)?, erange(e))),
             None => None,
         };
         // `for:` links (§16.2) are not arguments: they resolve later
@@ -1749,6 +1751,7 @@ impl<'a> Evaluator<'a> {
             head_range: head.text_range(),
             range,
             subject,
+            subject_expr,
             labels,
         };
         self.dispatch(args, c.block())
@@ -2939,6 +2942,8 @@ pub(crate) struct Args {
     pub head_range: TextRange,
     pub range: TextRange,
     pub subject: Option<(Value, TextRange)>,
+    /// The subject as written (for the GUI's view of a `text` string).
+    pub subject_expr: Option<Expr>,
     pub labels: Vec<LabelArg>,
 }
 

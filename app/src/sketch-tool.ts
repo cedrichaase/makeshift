@@ -38,6 +38,10 @@
 //   stroke, with any pointer; lifting it offers the shapes it looks like
 //   (`freehand.ts`), and holding still at its end takes the best at once.
 //   Only the chosen shape is written.
+// - Text (design doc §5.8): the Text tool (T) places a `text` like a shape,
+//   a click at a size for the zoom, a drag at its height. It is then
+//   picked, with its string selected; a picked text has its own box and
+//   bar instead of the sketch's frame (`text-box.ts`).
 // - Datum planes (design doc §5.1): off the model, shapes go on the plane
 //   picked in the strip (xy, the bed, by default; or xz / yz).
 // - Points, rotation and locks of the picked entity: `sketch-edit.ts`.
@@ -57,7 +61,7 @@ import {
   Vector2,
   Vector3,
 } from "three/webgpu";
-import { log, recognizeStroke, type FreehandRow } from "./bridge";
+import { bundledFonts, log, recognizeStroke, type FreehandRow } from "./bridge";
 import type { TextChange } from "./editor";
 import { FreehandChip, HOLD_MS, HOLD_PX, MIN_STROKE_PX, outlinePath, strokeJson } from "./freehand";
 import type { Rendered } from "./edge-tool";
@@ -87,9 +91,11 @@ import { SketchDims } from "./sketch-dims";
 import { SketchEdit } from "./sketch-edit";
 import { lineAngle, nextSegment, type Chain } from "./sketch-lines";
 import type { DatumPlane } from "./sketch-text";
+import { TextBox } from "./text-box";
+import { DEFAULT_FONT, DEFAULT_STRING, clickSize, textFromDrag, textStatement } from "./text-edit";
 import type { PointerTool, Viewport } from "./viewport";
 
-type ToolName = "select" | "line" | "rect" | "circle" | "freehand";
+type ToolName = "select" | "line" | "rect" | "circle" | "text" | "freehand";
 
 const BED: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
 /** Datum plane frames (spec §6.2). */
@@ -169,6 +175,17 @@ export class SketchTool implements PointerTool {
   private readonly edit: SketchEdit;
   /** Turning and scaling the selected sketch (`sketch-frame.ts`). */
   private readonly frame: SketchFrame;
+  /** The picked text's box and bar (`text-box.ts`). */
+  private readonly textBox: TextBox;
+  /** The font new texts get: the last one picked. */
+  private textFont = DEFAULT_FONT;
+  /** A text just placed: once it has rendered it is picked and its string field takes the keyboard. */
+  private placedText: { sketch: string; count: number } | null = null;
+  /** A candidate of a sketch shown instead of the rendered one (text typed, not written yet). */
+  private candidate: SketchRow | null = null;
+  private fonts: Promise<string[]> | null = null;
+  /** The last entity picked and when, to tell a double click. */
+  private lastPick: { row: string; entity: number; t: number } | null = null;
   /** The datum plane shapes go on when they start off the model. */
   private plane: DatumPlane = "xy";
   private readonly planeButtons = new Map<DatumPlane, HTMLButtonElement>();
@@ -210,6 +227,7 @@ export class SketchTool implements PointerTool {
       ["line", "╱", "L", "Line (L): click point after point; click the first point to close, Esc or Enter to end"],
       ["rect", "▭", "R", "Rectangle (R): drag corner to corner on a flat face or the bed"],
       ["circle", "◯", "C", "Circle (C): drag from the centre outwards"],
+      ["text", "T", "T", "Text (T): click to place a text, or drag up to set its height; then type it"],
       ["freehand", "✎", "F", "Freehand (F): draw a shape by hand and pick what it becomes; hold still at the end to take the best one"],
     ] as const) {
       const b = document.createElement("button");
@@ -307,6 +325,31 @@ export class SketchTool implements PointerTool {
         }
       },
     });
+    this.textBox = new TextBox({
+      viewport: d.viewport,
+      container: d.container,
+      doc: d.doc,
+      mapPos: (pos, assoc) => d.rendered()?.tracker.changes.mapPos(pos, assoc) ?? pos,
+      apply: d.apply,
+      preview: d.preview,
+      restore: d.restore,
+      status: d.status,
+      grid: () => this.grid(),
+      toPlane: (x, y, f) => this.toPlane(x, y, f),
+      candidate: (row) => {
+        this.candidate = row;
+        this.redraw();
+      },
+      dragging: (on) => {
+        this.dragging = on;
+        if (on) {
+          this.dims.show(null, null);
+          this.handle.hidden = true;
+        }
+      },
+      fonts: () => (this.fonts ??= bundledFonts().catch(() => [DEFAULT_FONT])),
+      fontPicked: (f) => (this.textFont = f),
+    });
     this.setPlane("xy");
     this.setTool("select");
     d.viewport.tool = this;
@@ -323,6 +366,7 @@ export class SketchTool implements PointerTool {
       else if (k === "l") this.setTool("line");
       else if (k === "r") this.setTool("rect");
       else if (k === "c") this.setTool("circle");
+      else if (k === "t") this.setTool("text");
       else if (k === "f") this.setTool("freehand");
       else if (this.chain && (e.key === "Escape" || e.key === "Enter")) this.endChain();
       else if (e.key === "Escape") {
@@ -340,7 +384,7 @@ export class SketchTool implements PointerTool {
     if (t !== this.tool) this.dropStroke();
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
-    this.frame.show(t === "select" ? this.activeRow() : null);
+    this.frame.show(t === "select" && !this.pickedText() ? this.activeRow() : null);
     this.showDatum();
     this.d.viewport.renderer.domElement.style.cursor = this.cursor() ?? "default";
   }
@@ -466,7 +510,22 @@ export class SketchTool implements PointerTool {
   /** After every real render: redraw the visible sketches and the handle. */
   afterRender(): void {
     if (this.dragging) return;
+    this.candidate = null;
+    const placed = this.placedText;
+    const row = placed && this.activeRow();
+    let focus = false;
+    if (placed && row?.name === placed.sketch) {
+      // the new text is the sketch's last one
+      const texts = (row.entities ?? []).flatMap((e, i) => (e.text ? [i] : []));
+      if (texts.length > placed.count) {
+        this.placedText = null;
+        this.picked = { row: row.name, entity: texts[texts.length - 1] };
+        this.pickAt = null;
+        focus = true;
+      }
+    }
     this.redraw();
+    if (focus) this.textBox.focusString();
   }
 
   // -------------------------------------------------------------------------
@@ -511,6 +570,23 @@ export class SketchTool implements PointerTool {
     if (!p) return;
     const grid = e.altKey ? 0 : dr.grid;
     dr.b = [snap(p[0], grid), snap(p[1], grid)];
+    if (this.tool === "text") {
+      const t = this.textPlace(dr);
+      const [x0, y0] = t.at;
+      const w = t.size * 2.4;
+      this.showDraftPath(
+        [
+          [x0, y0],
+          [x0 + w, y0],
+          [x0 + w, y0 + t.size],
+          [x0, y0 + t.size],
+          [x0, y0],
+        ],
+        dr.target.frame,
+      );
+      this.d.viewport.showHud(e.clientX, e.clientY, `H ${formatLiteral(t.size, 1)} mm`);
+      return;
+    }
     const shape = this.shape();
     this.showDraft(shape, dr.target.frame);
     this.d.viewport.showHud(
@@ -533,6 +609,7 @@ export class SketchTool implements PointerTool {
     this.d.viewport.hideHud();
     this.showDraft(null, BED);
     if (!dr || cancelled) return;
+    if (this.tool === "text") return this.commitText(dr.target, this.textPlace(dr));
     const shape = this.shape(dr);
     if (!shape) return;
     this.commitShape(dr.target, shape);
@@ -578,6 +655,30 @@ export class SketchTool implements PointerTool {
   private grid(): number {
     const px = this.d.viewport.mmPerPx();
     return GRIDS.find((g) => g / px >= 8) ?? GRIDS[GRIDS.length - 1];
+  }
+
+  /**
+   * Where and how tall the Text tool's press puts a text: a drag's height
+   * is the cap height (on the grid), its lower left the anchor; a click
+   * (or a flat drag) a size that reads well at this zoom, at the point.
+   */
+  private textPlace(dr: NonNullable<typeof this.drawing>): { at: P2; size: number } {
+    const min = Math.max(dr.grid, 0.5);
+    return textFromDrag(dr.a, dr.b, min, (v) => snap(v, dr.grid)) ?? { at: dr.a, size: clickSize(this.d.viewport.mmPerPx()) };
+  }
+
+  /** Write a new text; once it renders it is picked with its string selected, so typing replaces it. */
+  private commitText(target: Target, t: { at: P2; size: number }): void {
+    const plan = this.planEntity(target, textStatement(DEFAULT_STRING, t.at, t.size, this.textFont));
+    if (!plan) return;
+    const row = this.activeRow();
+    const count = row && row.name === plan.active.name ? (row.entities ?? []).filter((e) => e.text).length : 0;
+    this.active = plan.active;
+    this.placedText = { sketch: plan.active.name, count };
+    this.pickAt = null;
+    this.setTool("select");
+    this.d.status("text: type it, pick a font and a size below it; drag a corner to scale it");
+    void this.d.apply(plan.changes);
   }
 
   private commitShape(target: Target, shape: Shape): void {
@@ -864,11 +965,18 @@ export class SketchTool implements PointerTool {
     return (name && r?.data.meta.sketches?.find((s) => s.name === name && !s.repeated)) || null;
   }
 
-  /** The active sketch, and named sketches that nothing uses yet. */
+  /** The picked entity of the active sketch, if it is a text. */
+  private pickedText(): boolean {
+    const row = this.activeRow();
+    return !!(row && this.picked?.row === row.name && row.entities?.[this.picked.entity]?.text);
+  }
+
+  /** The active sketch, and named sketches that nothing uses yet (a candidate drawn in place of its sketch). */
   private visibleRows(): SketchRow[] {
     const r = this.d.rendered();
     const doc = r?.source ?? "";
-    return (r?.data.meta.sketches ?? []).filter(
+    const cand = this.candidate;
+    return (r?.data.meta.sketches ?? []).map((s) => (cand && s.name === cand.name ? cand : s)).filter(
       (s) =>
         !s.repeated &&
         s.name &&
@@ -930,6 +1038,24 @@ export class SketchTool implements PointerTool {
       // every entity's outline: open lines and arcs, construction geometry
       const sel = this.picked?.row === row.name ? this.picked.entity : -1;
       (row.entities ?? []).forEach((e, i) => {
+        if (e.glyphs && i === sel) {
+          // the picked text: its glyphs outlined in white
+          const segs: number[] = [];
+          for (const loop of e.glyphs) {
+            for (let k = 0; k < loop.length; k++) {
+              for (const p of [loop[k], loop[(k + 1) % loop.length]]) {
+                const w = toWorld(p);
+                segs.push(w.x, w.y, w.z);
+              }
+            }
+          }
+          const lg = new BufferGeometry();
+          lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
+          const l = new LineSegments(lg, new LineBasicMaterial({ color: 0xffffff }));
+          l.renderOrder = 6;
+          l.userData.sketch = row.name;
+          g.add(l);
+        }
         if (e.path.length < 2) return;
         const pts: number[] = [];
         for (const p of e.closed ? [...e.path, e.path[0]] : e.path) {
@@ -953,7 +1079,10 @@ export class SketchTool implements PointerTool {
     this.dims.show(picked && picked.kind !== "rect" && picked.kind !== "circle" ? null : active, this.pickAt);
     if (!active || !picked) this.picked = null;
     this.edit.show(active, this.picked && active ? this.picked.entity : null);
-    this.frame.show(this.tool === "select" ? active : null);
+    // a picked text has its own box (`text-box.ts`) instead of the sketch's frame
+    const text = picked?.text ? this.picked!.entity : null;
+    this.textBox.show(this.tool === "select" ? active : null, text);
+    this.frame.show(this.tool === "select" && text === null ? active : null);
     this.dofBadge.hidden = active?.dof == null;
     if (active?.dof != null) {
       this.dofBadge.textContent = active.dof ? `${active.dof} DOF` : "fixed";
@@ -1036,10 +1165,16 @@ export class SketchTool implements PointerTool {
   private pickEntity(x: number, y: number, px: number): boolean {
     const hit = this.entityAt(x, y, px);
     if (!hit) return false;
+    // picking the same entity again within 400 ms: a double click, which on a text edits its string
+    const now = performance.now();
+    const last = this.lastPick;
+    const again = !!last && last.row === hit.row.name && last.entity === hit.entity && now - last.t < 400;
+    this.lastPick = { row: hit.row.name!, entity: hit.entity, t: now };
     this.active = { name: hit.row.name!, key: "" };
     this.picked = { row: hit.row.name!, entity: hit.entity };
     this.pickAt = null;
     this.redraw();
+    if (again && this.pickedText()) this.textBox.focusString();
     return true;
   }
 
@@ -1051,6 +1186,8 @@ export class SketchTool implements PointerTool {
       const p = this.toPlane(x, y, row.frame);
       if (!p) continue;
       (row.entities ?? []).forEach((e, i) => {
+        // anywhere in a text's ink box is on it, the gaps between letters too
+        if (e.text && inBox(p, e.text.bounds, dist) && (!best || dist > 0)) [best, dist] = [{ row, entity: i }, 0];
         const pts = e.closed ? [...e.path, e.path[0]] : e.path;
         for (let k = 0; k + 1 < pts.length; k++) {
           const d = segDist(p, pts[k], pts[k + 1]);
@@ -1066,6 +1203,7 @@ export class SketchTool implements PointerTool {
     for (const row of this.visibleRows()) {
       const p = this.toPlane(x, y, row.frame);
       if (p && row.regions.some((r) => insidePolygon(p, r.outer) && !r.holes.some((h) => insidePolygon(p, h)))) return row;
+      if (p && row.entities?.some((e) => e.text && inBox(p, e.text.bounds, 0))) return row;
     }
     return null;
   }
@@ -1078,6 +1216,11 @@ export class SketchTool implements PointerTool {
     let area = Infinity;
     if (at)
       (row.entities ?? []).forEach((e, i) => {
+        if (e.text) {
+          const [[x0, y0], [x1, y1]] = e.text.bounds;
+          if (inBox(at, e.text.bounds, 0) && (x1 - x0) * (y1 - y0) < area) [best, area] = [i, (x1 - x0) * (y1 - y0)];
+          return;
+        }
         if (!e.closed || e.path.length < 3 || !insidePolygon(at, e.path)) return;
         const a = Math.abs(polyArea(e.path));
         if (a < area) [best, area] = [i, a];
@@ -1412,6 +1555,11 @@ function segDist(p: P2, a: P2, b: P2): number {
   const l2 = dx * dx + dy * dy;
   const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/** `p` inside the box `b` (lower left, upper right) grown by `m`. */
+function inBox(p: P2, b: [P2, P2], m: number): boolean {
+  return p[0] >= b[0][0] - m && p[0] <= b[1][0] + m && p[1] >= b[0][1] - m && p[1] <= b[1][1] + m;
 }
 
 function polyArea(p: P2[]): number {

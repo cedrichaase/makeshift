@@ -107,6 +107,38 @@ export interface EntityRow {
   points: PointRow[];
   rot: RotRow | null;
   rot_note: string | null;
+  /** A `text`'s glyph contours, closed (its `path` is empty). */
+  glyphs?: [number, number][][];
+  /** A `text`'s values and how they are written (design doc §5.8). */
+  text?: TextRow;
+}
+
+/**
+ * A `text` entity: what it shows, and the literals editing it rewrites. A
+ * `*_note` says why a value can't be changed from the viewport; a span
+ * that is null without a note is a label not written yet.
+ */
+export interface TextRow {
+  string: string;
+  font: string;
+  /** Cap height (mm). */
+  size: number;
+  /** The anchor, `at:`. */
+  at: [number, number];
+  /** Ink box: lower left, upper right. */
+  bounds: [[number, number], [number, number]];
+  /** The string literal, quotes included. */
+  string_span: Span | null;
+  string_note: string | null;
+  /** The `font:` literal, quotes included. */
+  font_span: Span | null;
+  font_note: string | null;
+  size_lit: NumSpan | null;
+  size_note: string | null;
+  at_lit: [NumSpan, NumSpan] | null;
+  at_note: string | null;
+  /** Where a label that is not written goes. */
+  insert_at: number;
 }
 
 /** A point label: its value expression's span, and its literals when it is `(x, y)` / `~(x, y)`. */

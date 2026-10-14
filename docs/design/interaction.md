@@ -452,8 +452,9 @@ is never written. A right triangle comes with its corner locked
 input method draws with it while it is being tried out; a Pencil keeps
 fingers from drawing as everywhere else (§8).
 
-Not in the strip, code only: `polygon`, `text` (its content is typing),
-`offset`, `point`, construction geometry, region arithmetic. A rectangle's
+Not in the strip, code only: `polygon`, `offset`, `point`, construction
+geometry, region arithmetic. `text` has a tool of its own since
+2026-10-14 (§5.8). A rectangle's
 corner gets a small round handle after it is drawn; dragging it writes
 `round:`.
 
@@ -662,6 +663,48 @@ Which profile is written:
 
 After the drag, the sketch closes and the new feature's cap is selected,
 so a second drag adjusts depth straight away.
+
+### 5.8 Text
+
+*(2026-10-14, user: "add text in the UI; it should behave mostly like a
+sketch; pick fonts, set the font size, scale it with click and drag".)*
+
+The **Text** tool (T) in the strip places a `text` entity like a shape
+tool places a rectangle: on the face under the pointer, the face being
+sketched on, or the datum plane, into the open sketch on that plane or a
+new one. So a text is moved, extruded, cut and deleted as a sketch.
+
+- **Click** places `text "Text" at: (x, y) size: s`, `s` a round cap
+  height that reads well at the zoom (about 36 px). **Drag** sets the
+  size: the drag's height is the cap height, on the grid, and its lower
+  left the anchor (the default `left` / `baseline` alignment, so no
+  `align:` is written).
+- The tool returns to Select with the new text picked and its string
+  selected in the text bar, so typing replaces "Text".
+- **Picking:** a click anywhere in a text's ink box picks it (the gaps
+  between letters too); a double click puts the keyboard in its string.
+  The picked text is outlined in white and has its **ink box** with a
+  handle on each corner, in place of the sketch's frame (§5.4: a text
+  can't be turned, so the frame's knob would only refuse).
+- **The text bar**, below the text (above when there is no room):
+  - the string, previewed as it is typed; Enter or leaving the field
+    writes it, Esc puts it back. Quotes, backslashes and braces are
+    escaped (`{{` so nothing interpolates); a line break becomes a space
+    (multi-line text is unsupported);
+  - the **font**: a list of the bundled fonts, each name in its own face;
+    hovering one previews it, a click writes `font: "…"` (inserted when
+    there is none). New texts get the last font picked;
+  - the **size** (cap height, "H … mm"), written on Enter; `+1`, `2mm`,
+    `0.2in` work as in the other value fields (§6.1).
+- **Scaling:** dragging a corner scales the text about the opposite
+  corner, uniformly. `size:` and `at:` are rewritten together (the layout
+  is linear in both, so the opposite corner stays put); the cap height
+  snaps to the grid, Alt for 0.01 mm. The glyphs follow the pointer, the
+  release writes it after a preview render.
+- A value written as an expression (`text name`, `size: text_size`,
+  `font: f`) is read-only: its field is disabled and says why, as for
+  every driven value (spec §13). A text whose `at:` is computed still
+  scales, about its anchor.
 
 ---
 

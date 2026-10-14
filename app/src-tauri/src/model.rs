@@ -28,7 +28,7 @@ use crate::mesh::{
     PlaneFrame, PointEdit, Radial, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
 use crate::edit;
-use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow, XformEdit};
+use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow, TextRow, XformEdit};
 use makeshift_eval::sketch::Props;
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
@@ -564,7 +564,48 @@ fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f6
             .collect(),
         rot,
         rot_note,
+        glyphs: e.glyphs.clone(),
+        text: text_row(e, num),
     }
+}
+
+/// A `text` entity's values and literals (design doc §5.8).
+fn text_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f64)) -> NumSpan) -> Option<TextRow> {
+    let Props::Text { bounds, string, at, size, font } = &e.props else { return None };
+    let span = |r: TextRange| num((r, 0.0, 1.0)).span();
+    let split = |r: Result<Option<Span>, String>| match r {
+        Ok(s) => (s, None),
+        Err(m) => (None, Some(m)),
+    };
+    let lits = e.text.clone().unwrap_or_else(|| Err("a `text` made this way is changed in code".into()));
+    let lit = |f: &dyn Fn(&makeshift_eval::sketch::TextLits) -> Result<Option<Span>, String>| split(lits.as_ref().map_err(|m| m.clone()).and_then(f));
+    let (string_span, string_note) = lit(&|l| l.string.clone().map(|r| Some(span(r))));
+    let (font_span, font_note) = lit(&|l| l.font.clone().map(|r| r.map(span)));
+    let (size_lit, size_note) = match lits.as_ref().map_err(|m| m.clone()).and_then(|l| l.size.clone()) {
+        Ok(n) => (Some(num(n)), None),
+        Err(m) => (None, Some(m)),
+    };
+    let (at_lit, at_note) = match lits.as_ref().map_err(|m| m.clone()).and_then(|l| l.at.clone()) {
+        Ok(p) => (p.map(|(x, y)| [num(x), num(y)]), None),
+        Err(m) => (None, Some(m)),
+    };
+    let insert_at = lits.as_ref().map_or(0, |l| num((TextRange::empty(l.insert_at), 0.0, 1.0)).from);
+    Some(TextRow {
+        string: string.clone(),
+        font: font.to_string(),
+        size: *size,
+        at: *at,
+        bounds: [bounds.0, bounds.1],
+        string_span,
+        string_note,
+        font_span,
+        font_note,
+        size_lit,
+        size_note,
+        at_lit,
+        at_note,
+        insert_at,
+    })
 }
 
 /// The reference a `push` of planar face `f` appended at the end of its
@@ -1536,6 +1577,34 @@ mod tests {
         assert_eq!(json["entities"][0]["points"][1]["hint"], true);
         assert_eq!(json["constraints"][0]["lock"]["kind"], "length");
         assert_eq!(json["hints"][0]["free"], false);
+    }
+
+    #[test]
+    fn text_rows_carry_their_values_literals_and_glyphs() {
+        let src = "# ä😀\nparam n = \"X\"\nsketch s on: xy\n  text \"Hé\" at: (2, 3) size: 5 font: \"pacifico\"\n  text n size: 4\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let s = &meta.sketches[0];
+        let utf16: Vec<u16> = src.encode_utf16().collect();
+        let text = |a: u32, b: u32| String::from_utf16(&utf16[a as usize..b as usize]).unwrap();
+        let a = s.entities[0].text.as_ref().unwrap();
+        assert_eq!((a.string.as_str(), a.font.as_str(), a.size, a.at), ("Hé", "Pacifico", 5.0, [2.0, 3.0]));
+        let sp = a.string_span.as_ref().unwrap();
+        assert_eq!(text(sp.from, sp.to), "\"Hé\"");
+        let f = a.font_span.as_ref().unwrap();
+        assert_eq!(text(f.from, f.to), "\"pacifico\"");
+        let size = a.size_lit.as_ref().unwrap();
+        assert_eq!(text(size.from, size.to), "5");
+        let at = a.at_lit.as_ref().unwrap();
+        assert_eq!((text(at[0].from, at[0].to), text(at[1].from, at[1].to)), ("2".into(), "3".into()));
+        assert_eq!(text(0, a.insert_at), src[..src.find("\"pacifico\"").unwrap() + 10]);
+        assert!(!s.entities[0].glyphs.is_empty() && s.entities[0].path.is_empty());
+        let b = s.entities[1].text.as_ref().unwrap();
+        assert!(b.string_span.is_none() && b.string_note.as_deref().unwrap().contains("computed"));
+        assert!(b.at_lit.is_none() && b.at_note.is_none(), "no `at:` written: it can be inserted");
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!(json["entities"][0]["text"]["font"], "Pacifico");
+        assert!(json["entities"][0]["glyphs"].is_array());
     }
 
     #[test]

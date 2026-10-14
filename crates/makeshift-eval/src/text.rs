@@ -14,19 +14,55 @@ use crate::sketch::{Entity, Loop, PSeg, signed_area};
 /// The font used when `font:` is not given.
 pub const DEFAULT_FONT: &str = "Inter";
 
-/// Bundled fonts (SIL OFL 1.1, see `fonts/OFL.txt`), by the name `font:`
-/// takes. Matching ignores case and repeated spaces; "Inter Regular" is
-/// "Inter".
+/// Bundled fonts (SIL OFL 1.1: Inter's licence is `fonts/OFL.txt`, the
+/// others' `fonts/<Font>-OFL.txt`), by the name `font:` takes. Matching
+/// ignores case and repeated spaces; "Inter Regular" is "Inter".
 const FONTS: &[(&str, &[u8])] = &[
     ("Inter", include_bytes!("../fonts/Inter-Regular.ttf")),
     ("Inter Bold", include_bytes!("../fonts/Inter-Bold.ttf")),
+    (
+        "IBM Plex Mono",
+        include_bytes!("../fonts/IBMPlexMono-Regular.ttf"),
+    ),
+    (
+        "Zilla Slab",
+        include_bytes!("../fonts/ZillaSlab-Regular.ttf"),
+    ),
+    (
+        "Varela Round",
+        include_bytes!("../fonts/VarelaRound-Regular.ttf"),
+    ),
+    (
+        "Bebas Neue",
+        include_bytes!("../fonts/BebasNeue-Regular.ttf"),
+    ),
+    (
+        "Allerta Stencil",
+        include_bytes!("../fonts/AllertaStencil-Regular.ttf"),
+    ),
+    ("Pacifico", include_bytes!("../fonts/Pacifico-Regular.ttf")),
 ];
 
 pub fn font_names() -> impl Iterator<Item = &'static str> {
     FONTS.iter().map(|(n, _)| *n)
 }
 
+/// The bundled name `name` refers to (`"inter regular"` → `"Inter"`).
+pub fn canonical_font(name: &str) -> Option<&'static str> {
+    find(name).map(|(n, _)| n)
+}
+
+/// A bundled font file, by any name `font:` accepts (for the app's font
+/// picker, which shows each font in its own face).
+pub fn font_data(name: &str) -> Option<&'static [u8]> {
+    find(name).map(|(_, d)| d)
+}
+
 fn find_font(name: &str) -> Option<&'static [u8]> {
+    font_data(name)
+}
+
+fn find(name: &str) -> Option<(&'static str, &'static [u8])> {
     let norm = |s: &str| {
         s.split_whitespace()
             .collect::<Vec<_>>()
@@ -37,7 +73,10 @@ fn find_font(name: &str) -> Option<&'static [u8]> {
     if let Some(base) = want.strip_suffix(" regular") {
         want = base.to_string();
     }
-    FONTS.iter().find(|(n, _)| norm(n) == want).map(|(_, d)| *d)
+    FONTS
+        .iter()
+        .find(|(n, _)| norm(n) == want)
+        .map(|(n, d)| (*n, *d))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

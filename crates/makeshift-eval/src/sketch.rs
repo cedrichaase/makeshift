@@ -263,6 +263,11 @@ pub enum Props {
     Text {
         /// Ink bounds of the laid-out string.
         bounds: (Vec2, Vec2),
+        /// Its string, anchor (`at:`), cap height (`size:`) and bundled font.
+        string: String,
+        at: Vec2,
+        size: f64,
+        font: &'static str,
     },
     /// An imported drawing (`svg`, §6.3).
     Svg {
@@ -309,6 +314,9 @@ pub struct Entity {
     /// What turning or scaling the whole sketch rewrites besides the
     /// points (design doc §5.4): `None` when no entity statement made it.
     pub xform: Option<XformLits>,
+    /// A `text`'s string, font, size and anchor (design doc §5.8): `None`
+    /// for other entities.
+    pub text: Option<Result<TextLits, String>>,
 }
 
 /// The angle and length literals of an entity statement that turning or
@@ -389,6 +397,24 @@ pub enum PointLit {
 /// value in mm and mm per unit.
 pub type NumLit = (TextRange, f64, f64);
 
+/// How a `text` statement writes its own values, for editing it from the
+/// viewport (design doc §5.8). Each is `Err` with the reason when it is
+/// computed, so it is changed in code.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLits {
+    /// The string literal, quotes included, when it is one literal
+    /// without interpolation.
+    pub string: Result<TextRange, String>,
+    /// The `font:` string literal, quotes included; `None`: not written.
+    pub font: Result<Option<TextRange>, String>,
+    /// `size:`, a plain literal length.
+    pub size: Result<NumLit, String>,
+    /// `at:`, two plain literal lengths; `None`: not written (the origin).
+    pub at: Result<Option<(NumLit, NumLit)>, String>,
+    /// Where a label that is not written goes (` font: …`, ` at: …`).
+    pub insert_at: TextSize,
+}
+
 /// The size literals of an entity statement that typing a dimension
 /// rewrites (design doc §6.1).
 #[derive(Clone, Debug, PartialEq)]
@@ -437,7 +463,7 @@ impl Entity {
     }
 
     pub fn bounds(&self) -> (Vec2, Vec2) {
-        if let Props::Text { bounds } | Props::Svg { bounds } = self.props {
+        if let Props::Text { bounds, .. } | Props::Svg { bounds } = self.props {
             return bounds;
         }
         bounds_of(&self.samples())
@@ -809,13 +835,14 @@ fn entity(
         points: Vec::new(),
         rot: None,
         xform: None,
+        text: None,
     }
 }
 
 /// A `text` entity from glyph contours already placed in sketch
-/// coordinates. `bounds` is the ink box.
-pub fn text(id: u32, frame: Frame, glyphs: Vec<Loop>, bounds: (Vec2, Vec2)) -> Entity {
-    let mut e = entity(id, "text", frame, None, vec![], Props::Text { bounds });
+/// coordinates. `props` is [`Props::Text`].
+pub fn text(id: u32, frame: Frame, glyphs: Vec<Loop>, props: Props) -> Entity {
+    let mut e = entity(id, "text", frame, None, vec![], props);
     e.glyphs = glyphs;
     e
 }

@@ -316,6 +316,37 @@ button, select {
 @media (pointer: coarse) { .sketch-frame-corner::before, .sketch-frame-rot::before { inset: -16px; } }
 .sketch-frame-corner[hidden], .sketch-frame-rot[hidden] { display: none; }
 .dof-pt { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; border: 2px dotted #3fb950; pointer-events: none; z-index: 1; }
+/* A picked text's bar (design doc §5.8): string, font, size. Placed below the text, not docked. */
+.context-bar.text-bar { flex-wrap: nowrap; z-index: 3; }
+.context-bar.text-bar input.text-string { width: 14em; font-variant-numeric: normal; }
+.context-bar.text-bar input:disabled, .context-bar.text-bar button:disabled { opacity: 0.6; }
+.context-bar.text-bar .text-size { color: var(--muted); white-space: nowrap; }
+.context-bar.text-bar .text-size input { width: 4em; }
+.text-font-wrap { position: relative; }
+.context-bar.text-bar button.text-font { min-width: 9em; justify-content: space-between; }
+.context-bar.text-bar button.text-font::after { content: "▾"; color: var(--muted); margin-left: 6px; font-family: system-ui; }
+.font-list {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  display: flex;
+  flex-direction: column;
+  min-width: 100%;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 8px;
+  background: rgba(28, 31, 38, 0.98);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.font-list.up { top: auto; bottom: calc(100% + 4px); }
+.font-list[hidden] { display: none; }
+.context-bar .font-list button { border: none; background: none; text-align: left; padding: 5px 10px; font-size: 16px; border-radius: 5px; }
+.context-bar .font-list button:hover { background: #2c313b; }
+.context-bar .font-list button.active { color: var(--accent); background: none; }
+@media (pointer: coarse) { .context-bar .font-list button { padding: 9px 12px; } }
+
 .dim-label.line-dim { pointer-events: auto; z-index: 2; display: flex; align-items: center; gap: 4px; }
 .dim-label.line-dim[hidden] { display: none; }
 .dim-label.line-dim .val { cursor: text; }

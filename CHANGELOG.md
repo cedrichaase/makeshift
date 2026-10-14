@@ -7,6 +7,27 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Text in the app** (design doc §5.8, spec §13). A **Text** tool (T) in
+  the sketch strip places a `text` like a shape: on a face, the face being
+  sketched on or the datum plane, into the open sketch there or a new one,
+  so it is moved, extruded and cut as a sketch. A click places it at a
+  size that reads at the zoom; a drag sets the cap height (on the grid).
+  The new text is picked with its string selected, so typing replaces
+  "Text". A picked text (a click in its ink box; a double click edits the
+  string) has a bar below it: the string, previewed while typing and
+  written on Enter (quotes and braces escaped); a font list with each
+  name in its own face, previewed on hover; and the size (cap height).
+  Dragging a corner of its ink box scales it about the opposite corner,
+  rewriting `size:` and `at:` together. Values written as expressions are
+  read-only and say why. The render payload has each text's values and
+  literals (`TextRow`) and its glyph outlines; new `fonts` and `font_file`
+  commands feed the picker. `MAKESHIFT_BENCH=selftest-text` runs it end to
+  end.
+- **Six more bundled fonts** (spec §6.3), all SIL OFL: `"IBM Plex Mono"`,
+  `"Zilla Slab"`, `"Varela Round"`, `"Bebas Neue"`, `"Allerta Stencil"`
+  (bridged counters, for cutting through) and `"Pacifico"` (a joined
+  script: overlapping letters union, §6.4). About 0.95 MB in the binary.
+  Each licence is beside its font in `crates/makeshift-eval/fonts/`.
 - **Copy reference with ⌘C** (Ctrl+C on Windows and Linux; design doc
   §3.4). With faces, edges or a body selected in the viewport and the
   focus outside the editor, ⌘C puts its reference on the clipboard to

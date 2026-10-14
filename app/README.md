@@ -160,7 +160,8 @@ triangles) to stderr and quits.
 | `src/customizer.ts` | the Parameters drawer |
 | `src/intents.ts` | the Simplify panel: verified intent suggestions (ADR 0003) |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
-| `src/selftest-lines.ts` | the `selftest-lines` bench mode |
+| `src/selftest-lines.ts`, `src/selftest-text.ts` | the `selftest-lines` and `selftest-text` bench modes |
+| `src/text-box.ts`, `src/text-edit.ts` | a picked text's box and bar (string, font, size, corner scaling) and their text plans |
 | `src/freehand.ts` | the Freehand tool's suggestion chip and stroke helpers (ADR 0005); recognition is the `freehand` command (`makeshift-freehand`) |
 | `src/examples.ts` | example picker sources (demos and the corpus) |
 | `src/bench.ts` | spike measurements |
@@ -233,7 +234,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   moved and extruded from the bed, and cut into a face in sketch mode),
   `selftest-freehand` (a rough right triangle on a face picked from the
   chip, a rough circle on the bed held at its end, a rough rect dropped
-  with Esc), and
+  with Esc), `selftest-text` (places a text by dragging its height on the
+  bed, types a string with quotes and braces, picks a font from the list,
+  types a size, scales it by a corner, double-clicks it), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

@@ -1063,10 +1063,11 @@ Classes of error:
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
 14. **Manufacturing intent.** **Direction decided 2026-10-14** (ADR 0006,
-    `docs/research/manufacturing-intent.md`). Phases 1 and 2 are specified
+    `docs/research/manufacturing-intent.md`). Phases 1–3 are specified
     in §16 and implemented (2026-10-14): requirements, `for:`, `fdm` and
-    `laser` targets, design rules, remedies. Profiles, slicer configs,
-    order sheets and further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
+    `laser` targets, design rules, remedies, machine profiles, slicer
+    settings in the 3MF, order sheets, `make --pin`. Service profiles and
+    further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
     `for:` links any statement to the requirement it serves. Process
     targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
     derive materials and settings, but never change geometry implicitly.
@@ -1076,14 +1077,15 @@ Classes of error:
 
 ---
 
-## 16. Manufacturing intent (2026-10-14, phases 1 and 2)
+## 16. Manufacturing intent (2026-10-14, phases 1–3)
 
 What a part has to do and how it is made, written next to its geometry
 (ADR 0006, `docs/research/manufacturing-intent.md`). Phase 1 covers
 requirements, `require`, `for:` links, the `fdm` target with the bundled
 material table, and `make`'s derivation. Phase 2 adds the processes'
 design rules (§16.5), remedies (§16.6), the `laser` process, and the
-files `make` writes.
+files `make` writes. Phase 3 adds machine profiles (`via:`), slicer
+settings in the 3MF, order sheets and `makeshift make --pin` (§16.7).
 
 **Everything here is optional.** A file without requirements, targets,
 `make` or `for:` is a plain geometry file: it evaluates, renders and
@@ -1173,7 +1175,7 @@ printer = fdm nozzle: 0.4 enclosure: false materials: [pla, petg]
 | `xy_tolerance:` | 0.1mm | what it holds, ± |
 | `bed:` | not checked | build volume, `(250, 210, 220)` |
 | `max_bridge:` | 10mm | the longest bridge it prints without support |
-| `via:` | | a machine profile: *unsupported* until profiles (phase 3) |
+| `via:` | | a machine profile, `"creality/k1"` (§16.7); the other labels win over it |
 
 Its values are members: `printer.nozzle`, `.layer` (half the nozzle),
 `.min_wall` (three nozzle widths), `.hole_fit`, `.press_fit`,
@@ -1195,7 +1197,7 @@ cutter = laser stock: plywood_6mm
 | `kerf:` | the stock's | the width the beam removes |
 | `xy_tolerance:` | 0.1mm | what it holds, ± |
 | `bed:` | not checked | the bed, `(600, 300)` |
-| `via:` | | *unsupported* until profiles (phase 3) |
+| `via:` | | a machine profile (§16.7); the other labels win over it |
 
 Its values: `.thickness`, `.kerf` and `.min_web` (the narrowest web
 between cuts the stock keeps sound) of its stock, which need a target
@@ -1222,10 +1224,13 @@ and `rotate:` (the print orientation, angles about x, then y, then z, as
 label of the other process is an error.
 
 `makeshift render` writes, next to the source or into `--out-dir`, for
-an `fdm` make `<body>.3mf`, turned by `rotate:` and resting on the bed;
+an `fdm` make `<body>.3mf`, turned by `rotate:` and resting on the bed,
+with the made settings per object (§16.7);
 for a `laser` make `<body>.svg` and `<body>.dxf` (R12, mm), the outline of
 the plate seen from its normal, inner contours first, with a comment
-naming the stock and that the kerf is not compensated. Without any
+naming the stock (and the profile with its hash) and that the kerf is not
+compensated. A target whose profile asks for one also gets
+`<body>.order.md` (§16.7). Without any
 `export`, a body that has a `make` isn't also exported by default; an
 `export` and a `make` that write the same file are an error. With `-o`,
 `render` writes the exports as before and ignores `make`. `export` is
@@ -1272,7 +1277,10 @@ For `laser`, step 1 also keeps only the stock as thick as the plate (within
 `makeshift check` evaluates a file that uses any of this and prints, per
 body with requirements or a `make`, the target, the material (or stock)
 with the reasons it was chosen, the settings, the design rules (§16.5)
-and each requirement's status with its notes.
+and each requirement's status with its notes. With a profile, the
+material or stock row adds its details: `spool:`, a price estimate (an
+upper bound, printed solid, multiplied by `quantity`) or the sheet size
+and price, and the laser `cut` settings (2026-10-14, phase 3).
 
 ### 16.5 Design rules (2026-10-14, phase 2)
 
@@ -1317,3 +1325,92 @@ A body that isn't a plate gets no remedy: a laser-cut part is a
 different design (plates joined with slots), written as such.
 Ids are `kind@line` (`orient@42`); a second remedy of the same kind on
 the same line gets `-2`.
+
+### 16.7 Machine profiles, slicer settings, order sheets and pinning (2026-10-14, phase 3)
+
+A **profile** describes one machine in a TOML file. A target uses one
+with `via:`, whose value is a quoted id: `/`-separated parts of lowercase
+letters, digits, `_` `-` `.`, without `..`; a trailing `.toml` is dropped.
+
+```
+printer = fdm via: "creality/k1"
+cutter = laser via: "makerspace/epilog" stock: plywood_6mm
+```
+
+**Lookup**, first match wins:
+
+1. `profiles/<id>.toml` next to the source file;
+2. the user's profile directory: `$MAKESHIFT_PROFILES`, else
+   `$XDG_CONFIG_HOME/makeshift/profiles`, else `~/.config/makeshift/profiles`
+   (the evaluator's `Options::profile_dir`; not searched when unset);
+3. the profiles bundled with makeshift, versioned with the language like
+   the material table.
+
+A profile that isn't found is an error at the `via:` value, naming where
+it looked and the bundled ids. So are a profile for another process
+(``profile `creality/k1` is for fdm, not laser``), a TOML or schema error,
+and `kind = "service"` (`unsupported: service profiles`). A profile from
+the user directory gets a note in the report: a copy in `profiles/` next
+to the file would make it reproducible.
+
+**Precedence:** the target's labels win over the profile
+(`fdm via: "creality/k1" nozzle: 0.6`). `materials:` and `stock:` narrow
+what the profile has. A material or stock word may be any unbound name in
+that position; the target checks it against what it has.
+
+**Schema.** Quantities as in the language: a bare number is mm or deg,
+other units are strings with a suffix. Unknown keys are errors, except
+in `[values]`.
+
+| Section | Keys |
+|---|---|
+| `[profile]` | `name`, `kind = "machine"`, `process = "fdm"` or `"laser"` (all required); `contact`; `order_sheet` (default false) |
+| `[machine]` | fdm: `bed = [x, y, z]`, `nozzle`, `enclosure`, `hardened_nozzle`, `xy_tolerance`, `max_bridge`. laser: `bed = [w, h]`, `xy_tolerance`, `kerf` |
+| `[values]` | fdm: `min_wall` (default: three nozzle widths, so it follows `nozzle:`), `hole_fit`, `press_fit`, `max_overhang`. Any other lowercase name is a value of the target's own (`snap_clearance = 0.3` → `printer.snap_clearance`): a length, an angle (`"…deg"`) or a bool. A built-in value name can't be reused |
+| `[slicer]` | fdm: `printer`, `print`: the slicer's preset names |
+| `[[material]]` | fdm: `id`; `base` (the bundled id a new id starts from); `spool`; `price` (`"25EUR/kg"`, per `kg` `g` `cm3`); `slicer` (filament preset); `override = { … }` (the table's columns; `chemicals` is merged) |
+| `[[stock]]` | laser: `id` (a bundled stock, whose values are the defaults, or a new one, which then needs `material`, `thickness`, `kerf`, `min_web`); `thickness` (as measured); `kerf`; `min_web`; `sheet = [w, h]`; `price` (`"4EUR/sheet"`); `settings = { power, speed, passes }` |
+
+Listing materials (or stock) makes them the machine's set, and their
+order is the last tie-break. A bundled id with `base`, or an unknown id
+without it, is an error.
+
+**Bundled:** `creality/k1`, the original Creality K1: 0.4mm nozzle, bed
+220 × 220 × 250, enclosed, `hardened_nozzle = false` (a K1 with a
+hardened nozzle sets it in a project copy), `xy_tolerance` 0.1mm;
+materials PLA, PETG, ABS, ASA, TPU in that order, with OrcaSlicer's
+Creality presets.
+
+**Hash and report.** A profile is identified by the FNV-1a 64 hash of
+its bytes (versions, not security), shown as 8 hex digits. The report's
+target line names it: `clip → fdm (profile creality/k1: Creality K1,
+bundled, a3f825a9)`, or with the file's path for a project or user
+profile.
+
+**3MF settings.** An fdm `make`'s 3MF carries the made settings per
+object, for the slicers to apply on top of the user's own presets:
+`Metadata/Slic3r_PE_model.config` (PrusaSlicer: `layer_height`,
+`perimeters`, `fill_density`, `fill_pattern`) and
+`Metadata/model_settings.config` (OrcaSlicer, Bambu Studio:
+`layer_height`, `wall_loops`, `sparse_infill_density`,
+`sparse_infill_pattern`). There is **no project config**: a slicer fills
+every key a project config leaves out with its default, so a partial one
+would replace the user's printer preset. Nozzle and filament are preset
+settings, so the profile's preset names go on the order sheet instead.
+`export` 3MFs are unchanged.
+
+**Order sheet.** With `order_sheet = true`, `make` also writes
+`<body>.order.md`: a table of the process, the machine (name, id, hash),
+contact, quantity, the material or stock with its details, each setting,
+the slicer presets, `finish` requirements with their faces, and the
+files; then sections for `accuracy` tolerances on their faces, the
+requirements with their status, and the design rules. It says "Not
+ready" when a requirement is violated or a rule fails.
+
+**`makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]…`** writes
+the files of the `make` statements only. `--pin` writes each `make`'s
+derived choices into it as labels it doesn't set yet (fdm `material:`
+`perimeters:` `infill:` `layer:`, laser `stock:`), formats and
+re-evaluates, and writes nothing unless the pinned source derives the same
+material and settings. Pinning fixes the choices, not the machine values:
+`printer.min_wall` still follows the profile.

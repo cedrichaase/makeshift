@@ -32,6 +32,7 @@ makeshift fmt --check examples
 | `14_coaster` | coaster and plaque with an emblem | `svg` import (`emblem.svg`) in sketches on faces, scaled with `w:`, engraved with `cut` and raised with `extrude` |
 | `15_bearing_block` | 608 bearing block | manufacturing intent (§16): requirements, `require`, `for:` links before and after their requirement, an `fdm` target's values in geometry, `make` with a print orientation from `makeshift remedies` |
 | `16_tool_rack` | laser-cut screwdriver rack | a `laser` target (§16.3): stock, the plate thickness from `cutter.thickness`, `for:` on a value binding, a kerf-aware press fit; `make` writes SVG and DXF |
+| `17_bag_hook` | bag hook for a table edge | a machine profile (`fdm via: "creality/k1"`, bundled, §16.7): the materials, bed and `printer.hole_fit` / `printer.min_wall` come from the profile; a closed `polyline` side profile printed lying flat; `make` writes a 3MF with the slicer settings |
 
 ## What writing the corpus changed in the spec
 

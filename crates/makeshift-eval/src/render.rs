@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use makeshift_kernel::export::{write_3mf_objects, write_stl};
+use makeshift_kernel::export::{write_3mf_objects, write_3mf_package, write_stl};
 use makeshift_kernel::{Kernel, Mesh, ShapeId, Transform};
 use makeshift_syntax::TextRange;
 
@@ -43,8 +43,8 @@ pub struct PlannedFile {
     pub path: PathBuf,
     pub groups: Vec<Group>,
     pub range: Option<TextRange>,
-    /// Written for this `make` (index into [`Outcome::makes`]) by its
-    /// process, rather than as meshes.
+    /// Written for this `make` (index into [`Outcome::makes`]): by its
+    /// process, or as a mesh with the process's slicer settings.
     pub make: Option<usize>,
 }
 
@@ -153,7 +153,11 @@ pub fn plan(
     }
     for (i, m) in outcome.makes.iter().enumerate() {
         let body = &outcome.bodies[m.body];
-        for o in m.process.outputs() {
+        let mut outputs = m.process.outputs().to_vec();
+        if m.process.profile().is_some_and(|p| p.order_sheet) {
+            outputs.push(makeshift_make::Output::File(ORDER_SHEET));
+        }
+        for o in outputs {
             let name = format!("{}.{}", body.name, o.ext());
             let path = dir.join(&name);
             if let Some(f) = files.iter().find(|f| f.path == path) {
@@ -172,10 +176,7 @@ pub fn plan(
                     on_bed: true,
                 }],
                 range: Some(m.range),
-                make: match o {
-                    makeshift_make::Output::File(_) => Some(i),
-                    makeshift_make::Output::Mesh(_) => None,
-                },
+                make: Some(i),
             });
         }
     }
@@ -298,6 +299,9 @@ pub fn step(
     k.write_step(&parts).map_err(|e| fail("writing", e))
 }
 
+/// The order sheet's extension: `<body>.order.md` (§16.7).
+const ORDER_SHEET: &str = "order.md";
+
 /// What [`write_file`] wrote.
 #[derive(Clone, Debug)]
 pub struct Written {
@@ -326,16 +330,63 @@ pub fn write_file(
         let m = &outcome.makes[i];
         let body = &outcome.bodies[m.body];
         let objects = meshes(k, outcome, file, q)?;
+        let derivation = outcome
+            .intent
+            .bodies
+            .iter()
+            .find(|b| b.body == body.name)
+            .and_then(|b| b.derivation.as_ref());
+        let fname = file.path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+        let ext = fname.split_once('.').map_or("", |(_, e)| e);
+        if m.process
+            .outputs()
+            .contains(&makeshift_make::Output::Mesh("3mf"))
+            && ext == "3mf"
+        {
+            // the slicer settings ride along as per-object configs
+            let tris: Vec<(&str, usize)> = objects
+                .iter()
+                .map(|(n, m)| (n.as_str(), m.triangles.len()))
+                .collect();
+            let extra = makeshift_make::slicer::model_configs(
+                &tris,
+                derivation.map_or(&[][..], |d| &d.slicer),
+            );
+            let extra: Vec<(&str, &[u8])> = extra.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+            let objs: Vec<(&str, &Mesh)> = objects.iter().map(|(n, m)| (n.as_str(), m)).collect();
+            let mut buf = Vec::new();
+            write_3mf_package(&objs, &extra, &mut buf)
+                .map_err(|e| Diagnostic::error(e.to_string(), r))?;
+            write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
+            return Ok(Written {
+                bodies: names(),
+                mesh: Some((
+                    objects.iter().map(|(_, m)| m.triangles.len()).sum(),
+                    objects.iter().all(|(_, m)| m.report().watertight()),
+                )),
+            });
+        }
         let shape = crate::manufacture::shape_of(objects.into_iter().next().map(|(_, m)| m));
-        let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or("");
         let job = makeshift_make::Job {
             shape: Some(&shape),
             ..makeshift_make::Job::new(&body.name, &m.requirements, &m.overrides)
         };
-        let buf = m
-            .process
-            .write(ext, &job)
-            .map_err(|e| Diagnostic::error(e, r))?;
+        let buf = if ext == ORDER_SHEET {
+            let d = derivation.ok_or_else(|| {
+                Diagnostic::error(format!("body `{}` has no derivation", body.name), r)
+            })?;
+            let files: Vec<String> = m
+                .process
+                .outputs()
+                .iter()
+                .map(|o| format!("{}.{}", body.name, o.ext()))
+                .collect();
+            makeshift_make::order::sheet(&*m.process, &job, d, &files).into_bytes()
+        } else {
+            m.process
+                .write(ext, &job)
+                .map_err(|e| Diagnostic::error(e, r))?
+        };
         write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
         return Ok(Written {
             bodies: names(),

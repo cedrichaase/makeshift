@@ -48,6 +48,7 @@ pub fn remedies(args: &[String], reporter: &mut Reporter) -> Result<bool, String
     let opts = Options {
         overrides,
         base_dir: Some(crate::base_dir(&path)),
+        profile_dir: crate::user_profiles(),
         ..Default::default()
     };
     let mut k = OcctKernel::new();

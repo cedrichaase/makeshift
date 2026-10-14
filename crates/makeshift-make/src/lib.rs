@@ -11,12 +11,16 @@ pub mod fdm;
 pub mod geometry;
 pub mod laser;
 pub mod materials;
+pub mod order;
+pub mod profile;
 mod rank;
 mod report;
+pub mod slicer;
 
 pub use fdm::Fdm;
 pub use geometry::Shape;
 pub use laser::Laser;
+pub use profile::Profile;
 pub use report::render;
 
 /// The version of the bundled tables, tied to the `makeshift 0.1` header.
@@ -179,6 +183,8 @@ pub struct Requirement {
     pub line: u32,
     /// Statements with `for: <this requirement>`.
     pub links: Vec<Link>,
+    /// The source text of its `on:` faces, for the order sheet.
+    pub on: Option<String>,
 }
 
 /// A statement that links to a requirement or target with `for:`.
@@ -264,7 +270,11 @@ pub trait Process: std::fmt::Debug {
     /// stocks has no single `thickness`).
     fn value(&self, name: &str) -> Option<Result<Quantity, String>>;
     /// Every name [`Process::value`] answers, for messages.
-    fn value_names(&self) -> &'static [&'static str];
+    fn value_names(&self) -> Vec<String>;
+    /// The machine profile the target was made from (`via:`).
+    fn profile(&self) -> Option<&Profile> {
+        None
+    }
     /// The overrides `make` takes for this process, besides `with:`.
     fn make_labels(&self) -> &'static [&'static str];
     /// Whether `material: <id>` (or `stock:`) names one this target has.
@@ -405,9 +415,21 @@ pub struct Derivation {
     /// Other materials that meet the hard requirements.
     pub also: Vec<String>,
     pub settings: Vec<Choice>,
+    /// What the profile says about the material or stock: the spool, the
+    /// sheet, a price estimate. One line each.
+    pub details: Vec<String>,
     pub statuses: Vec<ReqStatus>,
     /// The design rules, in the process's order.
     pub checks: Vec<Check>,
+    /// The `make` labels that would fix the derived choices, as source
+    /// text (`material: petg`), for `makeshift make --pin`: only the ones
+    /// the `make` doesn't set already.
+    pub pins: Vec<(&'static str, String)>,
+    /// The settings a 3MF carries for the slicer, as made (overrides
+    /// applied). Empty for processes without a slicer.
+    pub slicer: Vec<slicer::Setting>,
+    /// The profile's slicer preset for the chosen material.
+    pub slicer_filament: Option<String>,
 }
 
 impl Derivation {

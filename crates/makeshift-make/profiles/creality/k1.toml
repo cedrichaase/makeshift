@@ -1,0 +1,56 @@
+# Creality K1 (the original K1, not the K1C or K1 Max), stock 0.4mm nozzle.
+# Bundled with makeshift and versioned with the language (spec §16.7):
+# `printer = fdm via: "creality/k1"`. A copy in profiles/creality/k1.toml
+# next to a source file wins over this one, so a makerspace can change it.
+#
+# Sources (checked 2026-10-14): Creality's K1 spec page
+# (creality.com/support/creality-k1-3d-printer) and OrcaSlicer's bundled
+# Creality profiles (resources/profiles/Creality). Quantities follow the
+# language: a bare number is mm (or deg), any other unit a string.
+
+[profile]
+name = "Creality K1"
+kind = "machine"
+process = "fdm"
+
+[machine]
+bed = [220, 220, 250]
+nozzle = 0.4
+# Fully enclosed, actively cooled chamber.
+enclosure = true
+# The 2023 K1 shipped a copper-alloy nozzle; Creality's spec table now says
+# hardened steel. Conservative: CF fills need a hardened nozzle, so not
+# hardened. A K1 with a hardened nozzle sets this in a project copy.
+hardened_nozzle = false
+# Creality: "100mm ±0.1".
+xy_tolerance = 0.1
+
+# Values a .shift file reads as printer.<name>, only where it asks for them.
+[values]
+# min_wall: three nozzle widths unless set here, so it follows `nozzle:`
+hole_fit = 0.2
+press_fit = 0.05
+
+[slicer]
+printer = "Creality K1 (0.4 nozzle)"
+print = "0.20mm Standard @Creality K1 (0.4 nozzle)"
+
+# Creality lists PLA, PETG, ABS and TPU 95A (and CF fills, which need a
+# hardened nozzle); OrcaSlicer's K1 model adds ASA. In ranking order.
+[[material]]
+id = "pla"
+slicer = "Generic PLA @Creality"
+
+[[material]]
+id = "petg"
+slicer = "Generic PETG @Creality"
+
+[[material]]
+id = "abs"
+slicer = "Generic ABS @Creality"
+
+[[material]]
+id = "asa"
+
+[[material]]
+id = "tpu"

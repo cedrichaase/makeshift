@@ -53,7 +53,15 @@ fn check_prints_the_intent_report_only_for_intent_files() {
     // P0: plain geometry files print nothing on stdout
     let plain: Vec<PathBuf> = corpus_files()
         .into_iter()
-        .filter(|p| !p.ends_with("15_bearing_block.shift") && !p.ends_with("16_tool_rack.shift"))
+        .filter(|p| {
+            ![
+                "15_bearing_block.shift",
+                "16_tool_rack.shift",
+                "17_bag_hook.shift",
+            ]
+            .iter()
+            .any(|e| p.ends_with(e))
+        })
         .collect();
     let out = bin().arg("check").args(&plain).output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
@@ -387,4 +395,91 @@ fn remedies_lists_and_applies_a_fix() {
     assert!(src.contains("param wall = 1.2mm for: printer\n"), "{src}");
     let out = bin().arg("check").arg(&f).output().unwrap();
     assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
+}
+
+#[test]
+fn k1_example_writes_slicer_settings_into_its_3mf() {
+    let f = examples().join("17_bag_hook.shift");
+    let out = bin().arg("check").arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let s = stdout(&out);
+    assert!(
+        s.contains("hook → fdm (profile creality/k1: Creality K1, bundled, "),
+        "{s}"
+    );
+    assert!(s.contains("fits the bed 220 × 220 × 250mm: ok"), "{s}");
+    let dir = scratch("render-k1");
+    let out = bin()
+        .arg("render")
+        .arg(&f)
+        .arg("--out-dir")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    // stored zip entries: the configs are readable in the bytes
+    let zip = std::fs::read(dir.join("hook.3mf")).unwrap();
+    let text = String::from_utf8_lossy(&zip);
+    for want in [
+        "Metadata/Slic3r_PE_model.config",
+        "<metadata type=\"object\" key=\"perimeters\" value=\"3\"/>",
+        "<metadata key=\"wall_loops\" value=\"3\"/>",
+        "<metadata key=\"sparse_infill_density\" value=\"25%\"/>",
+        "<Default Extension=\"config\" ContentType=\"text/xml\"/>",
+    ] {
+        assert!(text.contains(want), "{want}");
+    }
+    assert!(!text.contains("project_settings"), "no project config");
+    // no order sheet: the bundled profile doesn't ask for one
+    assert!(!dir.join("hook.order.md").exists());
+}
+
+#[test]
+fn make_writes_order_sheets_and_pins() {
+    let dir = scratch("make-pin");
+    std::fs::create_dir_all(dir.join("profiles/space")).unwrap();
+    std::fs::write(
+        dir.join("profiles/space/k1.toml"),
+        "[profile]\nname = \"Bay 3\"\nkind = \"machine\"\nprocess = \"fdm\"\ncontact = \"3d@space.example\"\norder_sheet = true\n\n[[material]]\nid = \"petg\"\nprice = \"20EUR/kg\"\n",
+    )
+    .unwrap();
+    let f = dir.join("part.shift");
+    std::fs::write(
+        &f,
+        "makeshift 0.1\n\nprinter = fdm via: \"space/k1\"\n\nbody part\n  quantity 3\n  b = box size: (30, 20, 5)\n  accuracy on: b.top tol: 0.2mm\n\nmake part with: printer\n\nexport part file: \"part.stl\"\n",
+    )
+    .unwrap();
+    let out = bin().arg("make").arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(dir.join("part.3mf").exists());
+    assert!(!dir.join("part.stl").exists(), "`make` writes no exports");
+    let sheet = std::fs::read_to_string(dir.join("part.order.md")).unwrap();
+    for want in [
+        "# part\n",
+        "| machine | Bay 3 (profile `space/k1`, ",
+        "| contact | 3d@space.example |",
+        "| quantity | 3 |",
+        "| material | PETG |",
+        "for 3 |",
+        "| files | `part.3mf` |",
+        "- ±0.2mm on `b.top`",
+    ] {
+        assert!(sheet.contains(want), "{want}\n{sheet}");
+    }
+    let out = bin().args(["make", "--pin"]).arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("pinned `make part`: material: petg"),
+        "{}",
+        stderr(&out)
+    );
+    let src = std::fs::read_to_string(&f).unwrap();
+    assert!(
+        src.contains(
+            "make part with: printer material: petg perimeters: 2 infill: 15 layer: 0.2mm\n"
+        ),
+        "{src}"
+    );
+    let out = bin().args(["make", "--pin"]).arg(&f).output().unwrap();
+    assert!(stderr(&out).contains("nothing to pin"), "{}", stderr(&out));
 }

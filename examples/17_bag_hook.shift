@@ -1,0 +1,50 @@
+makeshift 0.1
+
+# Bag hook that slides onto a table edge, printed on a Creality K1.
+# Shows: a machine profile (spec §16.7). `via: "creality/k1"` is bundled
+# with makeshift; a profiles/creality/k1.toml next to this file would win.
+# The profile gives the materials the printer has, its bed, and the values
+# the geometry reads (`printer.min_wall`, `printer.hole_fit`).
+
+printer = fdm via: "creality/k1"
+
+## Thickness of the table top
+param table = 25mm
+param wall = 5mm min: printer.min_wall for: hook.bag
+param width = 20mm
+
+# The jaws slide on: the table plus the printer's fit allowance.
+gap = table + printer.hole_fit for: printer
+
+# Side view on xy, as it hangs: the table edge is at x = 0, its top at y =
+# gap. The spine runs down from the upper jaw and turns into the hook.
+sketch side on: xy
+  outline = polyline
+      points: [
+        (30, gap + wall),
+        (-wall, gap + wall),
+        (-wall, -40),
+        (-20, -40),
+        (-20, -30),
+        (-20 - wall, -30),
+        (-20 - wall, -40 - wall),
+        (0, -40 - wall),
+        (0, -wall),
+        (30, -wall),
+        (30, 0),
+        (0, 0),
+        (0, gap),
+        (30, gap),
+      ]
+      closed: true
+      round: 1.5
+
+body hook
+  cost low
+  bag = load 50N dir: -y
+
+  extrude side by: width
+
+# Extruded along z, it prints lying on its side: the load runs along the
+# layers, not across them.
+make hook with: printer

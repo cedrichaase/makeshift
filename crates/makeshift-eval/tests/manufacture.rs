@@ -182,7 +182,7 @@ fn overrides_win_and_are_checked() {
         error(
             "printer = fdm\nbody b\n  box size: (1, 1, 1)\nmake b with: printer material: wood\n"
         )
-        .contains("neither bound nor a word")
+        .contains("`wood` is not an FDM material")
     );
     assert!(
         error("printer = fdm materials: [pla]\nbody b\n  box size: (1, 1, 1)\nmake b with: printer material: petg\n")
@@ -251,7 +251,7 @@ fn placement_errors() {
     assert!(error("body b\n  printer = fdm\n").contains("top-level value"));
     assert!(
         error("printer = fdm via: \"makerspace/prusa\"\n")
-            .contains("unsupported: machine profiles")
+            .contains("no profile `makerspace/prusa`")
     );
     assert!(
         error("printer = fdm\nbody b\n  box size: (1, 1, 1)\nmake b with: printer\nmake b with: printer\n")

@@ -99,6 +99,40 @@ yet, so changes are grouped by date until 0.1.0.
     geometry change; its `make` writes `block.3mf` in that orientation
     instead of the default export. New `examples/16_tool_rack.shift`, a
     laser-cut rack.
+- **Manufacturing intent, phase 3** (spec §16.7): machine profiles,
+  slicer settings, order sheets and pinning. Still optional.
+  - **Profiles** with `via:` (`printer = fdm via: "creality/k1"`): TOML
+    files with the machine's values, materials or stock (with spool,
+    price, slicer preset and datasheet overrides), values of its own
+    (`printer.snap_clearance`) and slicer preset names. Looked up in
+    `profiles/` next to the file, then the user's profile directory
+    (`$MAKESHIFT_PROFILES`, else `makeshift/profiles` in the XDG config
+    directory), then the
+    bundled ones. Labels win over the profile. `check` names the profile
+    with its content hash, notes a profile that only the user directory
+    has, and shows spool, a price estimate and laser cut settings.
+  - **Bundled `creality/k1`** profile for the original Creality K1 (0.4
+    nozzle, 220 × 220 × 250 bed, enclosed; PLA, PETG, ABS, ASA, TPU with
+    OrcaSlicer's Creality presets). It assumes the stock copper-alloy
+    nozzle (`hardened_nozzle = false`); a K1 with a hardened one sets it
+    in a project copy.
+  - **3MF slicer settings:** a `make`'s 3MF carries layer height,
+    perimeters and infill per object for PrusaSlicer and for
+    OrcaSlicer / Bambu Studio, applied on top of your own printer and
+    filament presets. No project config, which would replace them.
+    `export` 3MFs are unchanged.
+  - **Order sheet** `<body>.order.md` when the profile has
+    `order_sheet = true`: machine, material, settings, presets,
+    tolerances on their faces, requirements and design rules.
+  - **`makeshift make FILE [--pin]`** writes only the `make` files;
+    `--pin` writes the derived material and settings into each `make` as
+    labels, and only if the pinned file derives the same.
+  - Material and stock words accept any name the target has
+    (`materials: [pla_cf]` for a profile's own material).
+  - New `examples/17_bag_hook.shift`, a hook for a table edge printed on the bundled K1.
+  - Not yet: service profiles (phase 4), a printer preset in the 3MF,
+    `cost low` ranked by profile prices, the profile hash in the 3MF, the
+    app searching the user's profile directory, the app's Fix panel.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

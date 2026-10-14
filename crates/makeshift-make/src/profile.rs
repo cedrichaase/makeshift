@@ -37,6 +37,14 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "generic/sheet-metal",
         include_str!("../profiles/generic/sheet-metal.toml"),
     ),
+    (
+        "carbide3d/shapeoko-5-pro-4x4",
+        include_str!("../profiles/carbide3d/shapeoko-5-pro-4x4.toml"),
+    ),
+    (
+        "sienci/longmill-mk2-48x30",
+        include_str!("../profiles/sienci/longmill-mk2-48x30.toml"),
+    ),
 ];
 
 /// Where a profile was found.

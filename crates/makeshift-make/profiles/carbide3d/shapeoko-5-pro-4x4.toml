@@ -1,0 +1,41 @@
+# Carbide 3D Shapeoko 5 Pro, 4x4 work area, with a 1/4" (6.35mm) 2-flute
+# flat end mill. Bundled with makeshift and versioned with the language
+# (spec §16.7): `router = cnc_router via: "carbide3d/shapeoko-5-pro-4x4"`.
+# A copy in profiles/carbide3d/ next to a source file wins over this one.
+#
+# Sources (checked 2026-10-14): carbide3d.com/blog/introducing-shapeoko-5-pro
+# (work area 1237 × 1237mm, z travel 155mm, about 102mm clearance over the
+# hybrid table: 100 here); Amana Tool chip-load charts for the feeds. Feeds
+# are safe starting points for a hobby machine, not tuned values.
+# Quantities follow the language: a bare number is mm.
+
+[profile]
+name = "Carbide 3D Shapeoko 5 Pro 4x4"
+kind = "machine"
+process = "cnc_router"
+
+[machine]
+bed = [1237, 1237, 100]
+tool = 6.35
+flute = 19
+xy_tolerance = 0.2
+
+[[stock]]
+id = "plywood_12mm"
+settings = { rpm = 18000, feed = "1200mm/min", pass = "3mm" }
+
+[[stock]]
+id = "plywood_18mm"
+settings = { rpm = 18000, feed = "1200mm/min", pass = "3mm" }
+
+[[stock]]
+id = "mdf_12mm"
+settings = { rpm = 22000, feed = "1500mm/min", pass = "3mm" }
+
+[[stock]]
+id = "hdpe_12mm"
+settings = { rpm = 16000, feed = "1500mm/min", pass = "3mm" }
+
+[[stock]]
+id = "aluminium_6mm"
+settings = { rpm = 18000, feed = "500mm/min", pass = "0.3mm" }

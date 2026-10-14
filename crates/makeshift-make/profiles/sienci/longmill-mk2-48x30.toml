@@ -1,0 +1,36 @@
+# Sienci LongMill MK2 48x30 with a 1/4" (6.35mm) 2-flute flat end mill.
+# Bundled with makeshift and versioned with the language (spec §16.7):
+# `router = cnc_router via: "sienci/longmill-mk2-48x30"`. A copy in
+# profiles/sienci/ next to a source file wins over this one.
+#
+# Sources (checked 2026-10-14): sienci.com/product/longmill-mk2-5-2 (work
+# area 1280 × 872mm, z travel 114mm); Amana Tool chip-load charts for the
+# feeds. Feeds are safe starting points for a hobby machine, not tuned
+# values. Quantities follow the language: a bare number is mm.
+
+[profile]
+name = "Sienci LongMill MK2 48x30"
+kind = "machine"
+process = "cnc_router"
+
+[machine]
+bed = [1280, 872, 114]
+tool = 6.35
+flute = 19
+xy_tolerance = 0.2
+
+[[stock]]
+id = "plywood_12mm"
+settings = { rpm = 18000, feed = "1000mm/min", pass = "3mm" }
+
+[[stock]]
+id = "plywood_18mm"
+settings = { rpm = 18000, feed = "1000mm/min", pass = "3mm" }
+
+[[stock]]
+id = "mdf_12mm"
+settings = { rpm = 22000, feed = "1200mm/min", pass = "3mm" }
+
+[[stock]]
+id = "hdpe_12mm"
+settings = { rpm = 16000, feed = "1200mm/min", pass = "3mm" }

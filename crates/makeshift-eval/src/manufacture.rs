@@ -628,7 +628,8 @@ impl Evaluator<'_> {
                 return self.unknown_label(&l.name, &args.head, l.name_range);
             };
             let v = self.label_value(*kind, &l.name, &l.value, l.range)?;
-            t.set(&l.name, v).map_err(|e| Diagnostic::error(e, l.range))?;
+            t.set(&l.name, v)
+                .map_err(|e| Diagnostic::error(e, l.range))?;
         }
         Ok(t)
     }
@@ -679,7 +680,10 @@ impl Evaluator<'_> {
         };
         let process = p.process.clone();
         let takes_stock = matches!(process.as_str(), "laser" | "cnc_router");
-        for (l, wrong) in [(materials.as_ref(), takes_stock), (stock.as_ref(), !takes_stock)] {
+        for (l, wrong) in [
+            (materials.as_ref(), takes_stock),
+            (stock.as_ref(), !takes_stock),
+        ] {
             if let Some((_, l)) = l
                 && wrong
             {
@@ -717,7 +721,8 @@ impl Evaluator<'_> {
                 Arc::new(t)
             }
             "laser" => {
-                let mut t = Laser::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;
+                let mut t =
+                    Laser::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;
                 t.kerf_compensated = compensated;
                 narrow(&mut |ids| {
                     for id in &ids {
@@ -730,9 +735,7 @@ impl Evaluator<'_> {
             }
             "resin" => Arc::new(self.narrowed::<Resin>(args, &p, &narrow, "materials")?),
             "sls" | "mjf" => Arc::new(self.narrowed::<Powder>(args, &p, &narrow, "materials")?),
-            "cnc_router" => {
-                Arc::new(self.narrowed::<Router>(args, &p, &narrow, "stock")?)
-            }
+            "cnc_router" => Arc::new(self.narrowed::<Router>(args, &p, &narrow, "stock")?),
             other => {
                 return Err(self.profile_err(
                     args,

@@ -193,6 +193,125 @@ ease = 4
 cost = 3
 needs = []
 
+# --- sls, mjf: powder-bed printing (phase 4), and sheet metal for laser
+# services. Sources (checked 2026-10-14): EOS PA2200 and HP 3D HR PA12 /
+# PA11 datasheets (HDT at 0.45MPa 145–185degC; continuous service is far
+# lower, so temp_max is a conservative 80degC), BASF Ultrasint TPU01, and
+# the design guides of JLC3DP, Xometry, Protolabs and Shapeways. Food
+# contact depends on the service and its certificate (an EU 10/2011
+# declaration exists for PA2200, not for nylon in general), so it is not
+# listed: a service profile can add it with `override`.
+
+[[material]]
+id = "pa12"
+name = "PA12 (nylon 12)"
+processes = ["sls", "mjf"]
+density = "1.0g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+# raw PA12 yellows slowly in sunlight; dyed black lasts longer
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "fair", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+toughness = 4
+ease = 5
+cost = 2
+needs = []
+
+[[material]]
+id = "pa11"
+name = "PA11"
+processes = ["sls", "mjf"]
+density = "1.05g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "fair", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+# elongation at break about 30 % against PA12's 11–13 %
+toughness = 5
+ease = 5
+cost = 3
+needs = []
+
+[[material]]
+id = "tpu_88a"
+name = "TPU 88A"
+processes = ["sls", "mjf"]
+density = "1.1g/cm3"
+temp_max = "60degC"
+temp_min = "-30degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 1
+toughness = 5
+ease = 4
+cost = 4
+needs = []
+
+# Sheet metal, cut by laser services. They list their own stock (see
+# profiles/generic/sheet-metal.toml), so there are no bundled stock rows and
+# a plain `laser` target never offers it. Sources: SendCutSend's and
+# Ponoko's material pages, checked 2026-10-14.
+
+[[material]]
+id = "aluminium_5052"
+name = "aluminium 5052"
+processes = ["laser"]
+density = "2.68g/cm3"
+temp_max = "150degC"
+temp_min = "-80degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 4
+toughness = 4
+ease = 4
+cost = 3
+needs = []
+
+[[material]]
+id = "steel_mild"
+name = "mild steel"
+processes = ["laser"]
+density = "7.85g/cm3"
+temp_max = "300degC"
+temp_min = "-40degC"
+uv = "good"
+# rusts unless coated (powder coat, plating)
+moisture = "poor"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "poor", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 5
+toughness = 4
+ease = 4
+cost = 2
+needs = []
+
+[[material]]
+id = "stainless_304"
+name = "stainless steel 304"
+processes = ["laser"]
+density = "7.93g/cm3"
+temp_max = "400degC"
+temp_min = "-80degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "good", cleaner = "good" }
+contact = ["food", "skin"]
+stiffness = 5
+toughness = 5
+ease = 3
+cost = 4
+needs = []
+
 # Stock: what a laser target cuts (`laser stock: plywood_6mm`). Thicknesses
 # are nominal; a profile (phase 3) gives the measured ones. kerf is the
 # width the beam removes, a typical CO2 value; min_web the narrowest web

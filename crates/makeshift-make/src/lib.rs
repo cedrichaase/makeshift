@@ -12,16 +12,20 @@ pub mod geometry;
 pub mod laser;
 pub mod materials;
 pub mod order;
+pub mod powder;
 pub mod profile;
 mod rank;
 mod report;
+pub mod service;
 pub mod slicer;
 
 pub use fdm::Fdm;
 pub use geometry::Shape;
 pub use laser::Laser;
+pub use powder::Powder;
 pub use profile::Profile;
 pub use report::render;
+pub use service::Service;
 
 /// The version of the bundled tables, tied to the `makeshift 0.1` header.
 pub const TABLE_VERSION: &str = "0.1";

@@ -1,0 +1,45 @@
+# A generic MJF (HP Multi Jet Fusion) nylon service: what most services'
+# design guides agree on, not one company's (their prices and rules
+# change). `part = mjf via: "generic/mjf-pa12"`; a copy in
+# profiles/generic/mjf-pa12.toml next to a source file wins over this one.
+#
+# Sources (checked 2026-10-14): the design guides of JLC3DP
+# (jlc3dp.com/help/article/3D-Printing-Design-Guideline), Xometry
+# (xometry.pro/en/3d-printing-design-guide/quick-guide/), Protolabs and
+# HP's PA12 / PA11 datasheets. Quantities follow the language: a bare
+# number is mm.
+
+[profile]
+name = "Generic MJF service (PA12)"
+kind = "service"
+process = "mjf"
+
+[service]
+upload = ["3mf", "step"]
+# MJF parts come out grey; dyed black is the usual default at services
+finishes = ["raw_grey", "dyed_black", "vapor_smoothed"]
+notes = "Generic values: check the service's own design guide and quote."
+
+[machine]
+# HP 5200 series: JLC3DP 370 × 276 × 360, Xometry 380 × 284 × 380
+bed = [370, 274, 370]
+# ±0.3mm up to 100mm (JLC3DP; Protolabs ±0.3 + 0.1 %)
+xy_tolerance = 0.3
+
+[values]
+# Xometry 0.7, Protolabs 0.5, JLC3DP 1.0–2.0 by part size
+min_wall = 0.8
+min_hole = 1.5
+escape_d = 4
+clearance = 0.5
+hole_fit = 0.3
+
+# In ranking order.
+[[material]]
+id = "pa12"
+
+[[material]]
+id = "pa11"
+
+[[material]]
+id = "tpu_88a"

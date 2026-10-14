@@ -214,6 +214,9 @@ pub struct Options {
     /// (`svg "logo.svg"`, §6.3) are relative to. `None` for unsaved text:
     /// only absolute names work then.
     pub base_dir: Option<std::path::PathBuf>,
+    /// The user's machine profiles (§16.7), searched after `profiles/` next
+    /// to the source and before the bundled ones. `None`: not searched.
+    pub profile_dir: Option<std::path::PathBuf>,
 }
 
 /// How far an evaluation has got, for a progress bar: the start of the
@@ -298,6 +301,8 @@ pub(crate) struct Evaluator<'a> {
     progress: Option<(Progress, u32)>,
     /// See [`Options::base_dir`].
     pub base_dir: Option<std::path::PathBuf>,
+    /// See [`Options::profile_dir`].
+    pub profile_dir: Option<std::path::PathBuf>,
     /// Manufacturing intent (§16): requirements, targets, `make`s, `for:`
     /// links still to resolve and the errors resolving them gave.
     pub reqs: Vec<crate::manufacture::ReqRec>,
@@ -570,6 +575,7 @@ impl<'a> Evaluator<'a> {
             ref_seen: HashMap::new(),
             progress: opts.progress.clone().map(|p| (p, 0)),
             base_dir: opts.base_dir.clone(),
+            profile_dir: opts.profile_dir.clone(),
             reqs: Vec::new(),
             targets: Vec::new(),
             makes: Vec::new(),

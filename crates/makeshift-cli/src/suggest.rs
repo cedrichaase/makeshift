@@ -24,6 +24,7 @@ pub fn suggest_refs(files: &[Input], write: bool, reporter: &mut Reporter) -> Re
         };
         let opts = Options {
             base_dir: Some(input.base_dir()),
+            profile_dir: crate::user_profiles(),
             ..Default::default()
         };
         let mut k = OcctKernel::new();

@@ -1426,6 +1426,7 @@ fn verify<'c>(
     };
     let opts = Options {
         base_dir: w.outcome.base_dir.clone(),
+        profile_dir: w.outcome.profile_dir.clone(),
         ..Default::default()
     };
     let (_, results) = crate::evaluate_probe(k, &probed, &opts, probe)

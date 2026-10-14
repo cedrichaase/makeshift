@@ -8,11 +8,13 @@
 //! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
+//! makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
 //! ```
 
 mod check;
 mod freehand;
 mod intents;
+mod make;
 mod remedies;
 mod render;
 mod report;
@@ -68,8 +70,19 @@ Usage:
       exported body goes into OUT (.3mf, .stl or .step); otherwise each `export`
       names its file, written next to FILE or into --out-dir, and each
       `make` writes its process's files there (spec §16.3): `<body>.3mf`
-      for fdm, `<body>.svg` and `<body>.dxf` for laser. -D overrides
-      a parameter, e.g. `-D wall=3mm`.
+      for fdm, with the derived settings for PrusaSlicer and OrcaSlicer,
+      `<body>.svg` and `<body>.dxf` for laser, and `<body>.order.md` when
+      the target's profile asks for an order sheet (spec §16.7). -D
+      overrides a parameter, e.g. `-D wall=3mm`.
+  makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
+      Write only the files of FILE's `make` statements. With --pin, write
+      each `make`'s derived material (or stock) and settings into it as
+      labels instead, so a new material table or profile can't change
+      them; the result is verified by evaluation.
+
+Machine profiles (`fdm via: \"creality/k1\"`) are looked up in profiles/
+next to the file, then in $MAKESHIFT_PROFILES (default
+~/.config/makeshift/profiles), then among the bundled ones.
 
 Directories are searched for *.shift files. Exit status: 0 when everything
 is fine, 1 when there are problems, 2 for usage errors.";
@@ -88,6 +101,7 @@ fn main() -> ExitCode {
         "remedies" => remedies::remedies(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
         "render" => render::render(rest, &mut reporter),
+        "make" => make::make(rest, &mut reporter),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -133,6 +147,7 @@ fn intent_report(input: &Input, name: &str, src: &str, reporter: &mut Reporter) 
     let mut kernel = makeshift_kernel::OcctKernel::new();
     let opts = makeshift_eval::Options {
         base_dir: Some(input.base_dir()),
+        profile_dir: crate::user_profiles(),
         ..Default::default()
     };
     match makeshift_eval::evaluate(&mut kernel, src, &opts) {
@@ -152,6 +167,20 @@ fn intent_report(input: &Input, name: &str, src: &str, reporter: &mut Reporter) 
             (0, o.warnings.len())
         }
     }
+}
+
+/// The user's machine profiles (spec §16.7): `$MAKESHIFT_PROFILES`, else
+/// `$XDG_CONFIG_HOME/makeshift/profiles`, else
+/// `~/.config/makeshift/profiles`.
+pub(crate) fn user_profiles() -> Option<PathBuf> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    var("MAKESHIFT_PROFILES")
+        .or_else(|| var("XDG_CONFIG_HOME").map(|c| c.join("makeshift/profiles")))
+        .or_else(|| var("HOME").map(|h| h.join(".config/makeshift/profiles")))
 }
 
 /// A source to process: a path, or `-` for standard input.

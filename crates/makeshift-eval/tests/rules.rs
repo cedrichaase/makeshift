@@ -219,7 +219,7 @@ fn laser_values_and_labels() {
         error("printer = fdm\nbody b\n  box size: (10, 10, 3)\nmake b with: printer stock: plywood_3mm\n")
             .contains("`stock:` doesn't apply to a fdm target")
     );
-    assert!(error("cutter = laser via: \"x\"\n").contains("unsupported: machine profiles"));
+    assert!(error("cutter = laser via: \"x\"\n").contains("no profile `x`"));
 }
 
 #[test]

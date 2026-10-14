@@ -1,9 +1,10 @@
 # 0006 — Manufacturing intent: requirements, process targets, `for:` links
 
-- Status: accepted. Phase 1 (language core and `fdm` derivation) and
+- Status: accepted. Phase 1 (language core and `fdm` derivation),
   phase 2 (design rules, remedies, the `laser` process, `make` outputs)
-  are implemented and specified in spec §16 (2026-10-14); later phases
-  are still a strawman.
+  and phase 3 (machine profiles, 3MF slicer settings, order sheets,
+  `make --pin`) are implemented and specified in spec §16 (2026-10-14);
+  later phases are still a strawman.
 - Date: 2026-10-14
 
 ## Context

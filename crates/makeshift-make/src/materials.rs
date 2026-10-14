@@ -26,7 +26,7 @@ impl Rating {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub id: String,
     pub name: String,
@@ -45,10 +45,70 @@ pub struct Material {
     pub ease: u8,
     pub cost: u8,
     pub needs: Vec<String>,
+    /// What a profile says about it: `Prusament PLA, black`.
+    pub spool: Option<String>,
+    /// A profile's price for it.
+    pub price: Option<Price>,
+    /// The slicer's filament preset for it, from a profile.
+    pub slicer: Option<String>,
+}
+
+/// A price from a profile: `"25EUR/kg"`, `"4EUR/sheet"`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Price {
+    pub amount: f64,
+    pub currency: String,
+    /// `kg`, `g`, `cm3` or `sheet`.
+    pub per: String,
+}
+
+impl Price {
+    pub fn parse(s: &str) -> Result<Price, String> {
+        let bad = || {
+            format!("price {s:?}: write an amount, a currency and what it is per, `\"25EUR/kg\"`")
+        };
+        // not `quantity`: the E of EUR would read as an exponent
+        let t = s.trim();
+        let split = t
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(t.len());
+        let amount: f64 = t[..split].parse().map_err(|_| bad())?;
+        let rest = &t[split..];
+        let (currency, per) = rest.split_once('/').ok_or_else(bad)?;
+        if currency.is_empty() || !currency.chars().all(|c| c.is_ascii_uppercase()) {
+            return Err(bad());
+        }
+        if !["kg", "g", "cm3", "sheet"].contains(&per) {
+            return Err(format!("price {s:?}: per kg, g, cm3 or sheet"));
+        }
+        if amount < 0.0 {
+            return Err(bad());
+        }
+        Ok(Price {
+            amount,
+            currency: currency.into(),
+            per: per.into(),
+        })
+    }
+
+    /// The price of `grams` of material of `density` g/cm³, when it is per
+    /// mass or volume.
+    pub fn of_mass(&self, grams: f64, density: f64) -> Option<f64> {
+        match self.per.as_str() {
+            "kg" => Some(self.amount * grams / 1000.0),
+            "g" => Some(self.amount * grams),
+            "cm3" => Some(self.amount * grams / density),
+            _ => None,
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        format!("{}{}/{}", crate::num(self.amount), self.currency, self.per)
+    }
 }
 
 /// Sheet stock a laser cuts: a material at one thickness.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stock {
     pub id: String,
     pub material: String,
@@ -56,6 +116,12 @@ pub struct Stock {
     pub thickness: f64,
     pub kerf: f64,
     pub min_web: f64,
+    /// The sheet size, mm, from a profile.
+    pub sheet: Option<[f64; 2]>,
+    pub price: Option<Price>,
+    /// The machine settings a profile gives for cutting it (`power`,
+    /// `speed`, `passes`), copied into the report and the order sheet.
+    pub settings: Vec<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +201,9 @@ pub fn parse_all(src: &str) -> Result<(String, Vec<Material>, Vec<Stock>), Strin
             thickness: s.thickness,
             kerf: s.kerf,
             min_web: s.min_web,
+            sheet: None,
+            price: None,
+            settings: Vec::new(),
         });
     }
     Ok((version, materials, stock))
@@ -162,6 +231,9 @@ pub fn parse(src: &str) -> Result<(String, Vec<Material>), String> {
             ease: m.ease,
             cost: m.cost,
             needs: m.needs,
+            spool: None,
+            price: None,
+            slicer: None,
         });
     }
     Ok((raw.version, out))
@@ -183,28 +255,115 @@ pub fn stock(id: &str) -> Option<&'static Stock> {
     stock_table().iter().find(|s| s.id == id)
 }
 
-/// Each stock as a material of its own (`birch plywood 6mm`), so that
-/// derivation ranks stock the way it ranks FDM materials. Same order as
-/// [`stock_table`].
-pub fn stock_materials() -> &'static [Material] {
-    static T: OnceLock<Vec<Material>> = OnceLock::new();
-    T.get_or_init(|| {
-        stock_table()
-            .iter()
-            .map(|s| {
-                let m = lookup(&s.material).expect("checked by parse_all");
-                Material {
-                    id: s.id.clone(),
-                    name: format!("{} {}mm", m.name, crate::num(s.thickness)),
-                    ..m.clone()
-                }
-            })
-            .collect()
-    })
+/// A stock as a material of its own (`birch plywood 6mm`), so that
+/// derivation ranks stock the way it ranks FDM materials.
+pub fn stock_as_material(s: &Stock, m: &Material) -> Material {
+    Material {
+        id: s.id.clone(),
+        name: format!("{} {}mm", m.name, crate::num(s.thickness)),
+        price: s.price.clone(),
+        ..m.clone()
+    }
 }
 
-pub fn stock_material(id: &str) -> Option<&'static Material> {
-    stock_materials().iter().find(|m| m.id == id)
+/// Changes to a bundled material, from a profile's `override = {…}`.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MaterialOverride {
+    name: Option<String>,
+    density: Option<String>,
+    temp_max: Option<String>,
+    temp_min: Option<String>,
+    uv: Option<Rating>,
+    moisture: Option<Rating>,
+    chemicals: Option<BTreeMap<String, Rating>>,
+    contact: Option<Vec<String>>,
+    stiffness: Option<u8>,
+    toughness: Option<u8>,
+    ease: Option<u8>,
+    cost: Option<u8>,
+    needs: Option<Vec<String>>,
+}
+
+impl MaterialOverride {
+    /// Applies it to `m`; chemicals are merged, every other field replaced.
+    pub(crate) fn apply(self, m: &mut Material) -> Result<(), String> {
+        let what = |f: &str| format!("material `{}`, {f}", m.id);
+        if let Some(v) = self.name {
+            m.name = v;
+        }
+        if let Some(v) = self.density {
+            m.density = unit(&v, "g/cm3", &what("density"))?;
+        }
+        if let Some(v) = self.temp_max {
+            m.temp_max = unit(&v, "degC", &what("temp_max"))?;
+        }
+        if let Some(v) = self.temp_min {
+            m.temp_min = unit(&v, "degC", &what("temp_min"))?;
+        }
+        if let Some(v) = self.uv {
+            m.uv = v;
+        }
+        if let Some(v) = self.moisture {
+            m.moisture = v;
+        }
+        if let Some(cs) = self.chemicals {
+            for (c, r) in cs {
+                if !crate::CHEMICALS.contains(&c.as_str()) {
+                    return Err(format!(
+                        "{}: no chemical `{c}`; there are {}",
+                        what("chemicals"),
+                        crate::CHEMICALS.join(" ")
+                    ));
+                }
+                m.chemicals.insert(c, r);
+            }
+        }
+        if let Some(v) = self.contact {
+            if let Some(c) = v.iter().find(|c| !crate::CONTACTS.contains(&c.as_str())) {
+                return Err(format!("{}: no contact `{c}`", what("contact")));
+            }
+            m.contact = v;
+        }
+        for (f, v, slot) in [
+            ("stiffness", self.stiffness, &mut m.stiffness),
+            ("toughness", self.toughness, &mut m.toughness),
+            ("ease", self.ease, &mut m.ease),
+            ("cost", self.cost, &mut m.cost),
+        ] {
+            if let Some(v) = v {
+                if !(1..=5).contains(&v) {
+                    return Err(format!("{}: a score from 1 to 5", what(f)));
+                }
+                *slot = v;
+            }
+        }
+        if let Some(v) = self.needs {
+            if let Some(n) = v
+                .iter()
+                .find(|n| !["enclosure", "hardened_nozzle"].contains(&n.as_str()))
+            {
+                return Err(format!(
+                    "{}: `{n}`; a machine can need `enclosure` or `hardened_nozzle`",
+                    what("needs")
+                ));
+            }
+            m.needs = v;
+        }
+        Ok(())
+    }
+}
+
+/// The bundled stock, each with its material: what a laser target has
+/// without a profile.
+pub fn bundled_stock() -> Vec<(Stock, Material)> {
+    stock_table()
+        .iter()
+        .map(|s| {
+            let m = lookup(&s.material).expect("checked by parse_all");
+            (s.clone(), stock_as_material(s, m))
+        })
+        .collect()
 }
 
 /// The bundled materials for a process, in table order.
@@ -247,10 +406,9 @@ mod tests {
         assert!(stock.len() >= 5);
         let p = super::stock("plywood_6mm").unwrap();
         assert_eq!(p.thickness, 6.0);
-        assert_eq!(
-            stock_material("plywood_6mm").unwrap().name,
-            "birch plywood 6mm"
-        );
+        let all = bundled_stock();
+        let (_, m) = all.iter().find(|(s, _)| s.id == "plywood_6mm").unwrap();
+        assert_eq!(m.name, "birch plywood 6mm");
         assert!(for_process("fdm").iter().all(|m| m.id != "mdf"));
     }
 
@@ -261,5 +419,15 @@ mod tests {
         assert_eq!(quantity("1.27g/cm3"), Some((1.27, "g/cm3")));
         assert_eq!(quantity("0.4"), Some((0.4, "")));
         assert!(parse("version = \"0.1\"\n[[material]]\nid = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn prices() {
+        let p = Price::parse("25EUR/kg").unwrap();
+        assert_eq!(p.of_mass(40.0, 1.24), Some(1.0));
+        assert_eq!(Price::parse("4EUR/sheet").unwrap().of_mass(1.0, 1.0), None);
+        assert!(Price::parse("25/kg").is_err());
+        assert!(Price::parse("25EUR").is_err());
+        assert!(Price::parse("25EUR/m").is_err());
     }
 }

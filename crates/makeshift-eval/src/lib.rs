@@ -23,6 +23,7 @@ pub mod locks;
 pub mod manufacture;
 mod members;
 mod offset;
+pub mod pin;
 pub mod provenance;
 pub mod refwriter;
 pub mod remedy;
@@ -91,6 +92,8 @@ pub struct Outcome {
     /// [`Options::base_dir`] of the evaluation, for evaluating variants of
     /// the same source (the reference writer's checks).
     pub base_dir: Option<std::path::PathBuf>,
+    /// [`Options::profile_dir`] of the evaluation.
+    pub profile_dir: Option<std::path::PathBuf>,
     /// Manufacturing intent (spec §16): per body with requirements or a
     /// `make`, the derived material and settings and each requirement's
     /// status. Empty for a plain geometry file.
@@ -381,6 +384,7 @@ fn run(
             entity_dims: entity_dims(&mut ev),
             ref_counts: std::mem::take(&mut ev.ref_counts),
             base_dir: opts.base_dir.clone(),
+            profile_dir: opts.profile_dir.clone(),
             intent: std::mem::take(&mut ev.intent),
             makes,
         },

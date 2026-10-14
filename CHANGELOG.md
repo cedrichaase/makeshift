@@ -544,6 +544,14 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **The mouse wheel orbited instead of zooming on macOS.** The app told a
+  wheel from a trackpad by `wheelDeltaY` in multiples of 120, but WKWebView
+  reports a notch as 0.1 line (`deltaY` 4.000244…, `wheelDeltaY` 12). It
+  now recognises that fingerprint as well as the 120-per-notch and
+  line-mode ones (`wheel.ts`), keeps the verdict for a whole scroll stream
+  so a fast spin or a trackpad's momentum can't flip half way, and zooms
+  about 16% to the cursor per notch. The device log gets one `WHEEL` line
+  per stream, for wheels that are still misread.
 - **Sketch drawing tools showed a hand cursor** over faces that can be
   pushed or pulled, because hovering reset the cursor to the push/pull
   `grab`. With Line, Rect or Circle armed the cursor is now a point (a dot

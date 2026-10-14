@@ -84,8 +84,10 @@ export interface EdgeToolDeps {
   restore(): void;
   status(text: string, error?: boolean): void;
   showInCode(span: Span): void;
-  /** Enter sketch mode on a flat face (design doc §5.1). */
-  sketchOn(face: FaceInfo): void;
+  /** Enter sketch mode on a flat face (design doc §5.1); true if it did. */
+  sketchOn(face: FaceInfo): boolean;
+  /** In sketch mode. */
+  sketching(): boolean;
 }
 
 type Context =
@@ -392,9 +394,20 @@ export class EdgeTool {
   // Context bar
 
   private anchorBar(at: { x: number; y: number }): void {
+    if (this.bar.classList.contains("docked") && this.d.sketching()) return;
     const r = this.d.container.getBoundingClientRect();
+    this.bar.classList.remove("docked");
     this.bar.style.left = `${Math.max(8, Math.min(at.x - r.left - 40, r.width - 340))}px`;
     this.bar.style.top = `${Math.max(8, Math.min(at.y - r.top + 28, r.height - 56))}px`;
+  }
+
+  /**
+   * Sketch mode turns the camera to center the face where the bar was
+   * anchored: dock the bar at the bottom edge of the viewport, out of the
+   * way, until a selection after sketch mode anchors it at the pointer again.
+   */
+  private sketchOn(face: FaceInfo): void {
+    if (this.d.sketchOn(face)) this.bar.classList.add("docked");
   }
 
   private render(): void {
@@ -411,7 +424,7 @@ export class EdgeTool {
     if (ctx.kind === "faces") {
       // One flat face: Sketch on it (design doc §5.1).
       const face = ctx.faces.length === 1 ? this.d.rendered()?.data.meta.faces[ctx.faces[0]] : undefined;
-      if (face?.plane) this.bar.append(group("mode", button("Sketch", () => this.d.sketchOn(face), "sketch on this face (sketch mode)", "sketch")));
+      if (face?.plane) this.bar.append(group("mode", button("Sketch", () => this.sketchOn(face), "sketch on this face (sketch mode)", "sketch")));
       // Faces: widen them (design doc §3.3); Edges between turns them into edges.
       this.bar.append(
         group(

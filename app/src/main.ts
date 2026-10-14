@@ -469,7 +469,8 @@ async function main(): Promise<void> {
   const edgeTool = new EdgeTool({
     ...toolDeps,
     showInCode: (span) => editor.highlightFeature(span, null),
-    sketchOn: (face) => sketchTool.sketchOn(face),
+    sketchOn: (face) => sketchTool.sketchOn(face) && sketchTool.sketching,
+    sketching: () => sketchTool.sketching,
   });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
   const faceDims = new FaceDims({ viewport, container: $("viewport"), rendered: () => current });

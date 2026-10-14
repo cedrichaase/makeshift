@@ -141,6 +141,8 @@ button, select {
   flex-wrap: wrap;
 }
 .context-bar[hidden], .edge-handle[hidden] { display: none; }
+/* In sketch mode: off the face the camera centers, at the bottom edge (overrides the anchor). */
+.context-bar.docked { left: 50% !important; top: auto !important; bottom: 8px; transform: translateX(-50%); }
 .freehand-chip { z-index: 3; max-width: min(560px, calc(100% - 16px)); }
 .freehand-chip button.keep:not(.active) { color: var(--muted); }
 /* Runs of buttons by what they do (mode, operation, select, statement), a divider between runs. */

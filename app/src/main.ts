@@ -1156,6 +1156,79 @@ async function main(): Promise<void> {
     out.sketch_delete_undone = doc() === before4;
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-frame") {
+    // Turning and scaling a whole sketch with its frame (design doc §5.4):
+    // a rectangle on a face is turned a quarter turn by its knob, scaled by
+    // a corner, then turned back by double-clicking the knob. Checks the
+    // written literals, through the real UI and evaluator.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (target: EventTarget, type: string, p: { x: number; y: number }) =>
+      target.dispatchEvent(
+        new PointerEvent(type, { pointerId: 13, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    const centre = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
+    const drag = async (el: Element, to: { x: number; y: number }) => {
+      const from = centre(el);
+      fire(el, "pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire(el, "pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const hud = document.getElementById("hud")?.textContent;
+      fire(el, "pointerup", to);
+      return hud;
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const line = () => doc().split("\n").find((l) => /rect at:/.test(l))?.trim();
+    const written = async (before: string) => {
+      await settle(() => doc() !== before && current?.source === doc());
+      await new Promise((r) => setTimeout(r, 100));
+      return line();
+    };
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.source.includes("body block"));
+
+    sketchTool.setTool("rect");
+    fire(canvas, "pointerdown", P(-14, -2, 20));
+    fire(canvas, "pointermove", P(-4, 6, 20));
+    fire(canvas, "pointerup", P(-4, 6, 20));
+    await settle(() => !!current?.data.meta.sketches?.some((s) => s.name === "sketch1"));
+    out.drawn = line();
+    sketchTool.setTool("select");
+    fire(canvas, "pointerdown", P(-9, 2, 20));
+    fire(canvas, "pointerup", P(-9, 2, 20));
+    await new Promise((r) => setTimeout(r, 100));
+    const knob = document.querySelector<HTMLElement>(".sketch-frame-rot")!;
+    out.frame_shown = !knob.hidden;
+    out.rect_knob_hidden = document.querySelector<HTMLElement>(".sketch-rot")!.hidden;
+
+    // knob (above, +v) to +u of the centre: a quarter turn clockwise
+    let before = doc();
+    out.turn_hud = await drag(knob, P(5, 2, 20));
+    out.turned = await written(before);
+
+    // the far corner of the turned box (8 × 10 about (-9, 2)) out by half
+    const corner = document.querySelectorAll<HTMLElement>(".sketch-frame-corner")[2];
+    before = doc();
+    out.scale_hud = await drag(corner, P(-1, 12, 20));
+    out.scaled = await written(before);
+
+    before = doc();
+    knob.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    out.quarter = await written(before);
+    log(`SELFTEST-FRAME ${JSON.stringify(out)}`);
+    await quit();
   } else if (bench === "selftest-lines") {
     exampleSwitched = true;
     await selftestLines(

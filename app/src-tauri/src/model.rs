@@ -17,10 +17,10 @@ use std::time::Instant;
 use makeshift_eval::geom::Frame;
 use makeshift_eval::provenance::{FaceSource, Term, face_sources};
 use makeshift_eval::refwriter::{self, Expansion, Writer, write_reference};
-use makeshift_eval::sketch::{PointLit, SizeLit, outlines};
+use makeshift_eval::sketch::{AngleLit, LenLit, PointLit, SizeLit, outlines};
 use makeshift_eval::{Diagnostic, Level, Options, Outcome, Progress, Session, evaluate};
 use makeshift_kernel::{Cancel, CurveKind, EdgeIdx, FaceIdx, Kernel, MemoKernel, OcctKernel, SurfaceKind};
-use makeshift_syntax::TextRange;
+use makeshift_syntax::{TextRange, TextSize};
 use makeshift_syntax::ast::{self, AstNode, Stmt};
 
 use crate::mesh::{
@@ -28,7 +28,7 @@ use crate::mesh::{
     PlaneFrame, PointEdit, Radial, RefResult, RefSpan, Region2, SketchRow, SketchShape, Span,
 };
 use crate::edit;
-use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow};
+use crate::mesh::{ConstraintRow, EntityRow, HintRow, LockRow, PointRow, RotRow, XformEdit};
 use makeshift_eval::sketch::Props;
 
 /// Viewport tessellation: coarser than export (0.02 mm, 0.15 rad), which is
@@ -428,6 +428,37 @@ pub fn sketch_rows(
                 }
                 Err(m) => (Vec::new(), Some(m.clone())),
             };
+            let xform = |lits: Result<Vec<XformEdit>, String>, what: &str| match lits {
+                _ if s.evaluations > 1 => (Vec::new(), Some(format!("the sketch is repeated: {what} it in code"))),
+                Ok(v) => (v, None),
+                Err(m) => (Vec::new(), Some(m)),
+            };
+            let missing = |label: &str, at: TextSize, value: f64| XformEdit {
+                lit: num((TextRange::empty(at), value, 1.0)),
+                insert: Some(label.to_string()),
+            };
+            let (turns, turn_note) = xform(
+                s.xform.angles.clone().map(|v| {
+                    v.into_iter()
+                        .map(|a| match a {
+                            AngleLit::Lit(n) => XformEdit { lit: num(n), insert: None },
+                            AngleLit::Missing { label, at } => missing(label, at, 0.0),
+                        })
+                        .collect()
+                }),
+                "turn",
+            );
+            let (scales, scale_note) = xform(
+                s.xform.lengths.clone().map(|v| {
+                    v.into_iter()
+                        .map(|l| match l {
+                            LenLit::Lit(n) => XformEdit { lit: num(n), insert: None },
+                            LenLit::Missing { label, at, mm } => missing(label, at, mm),
+                        })
+                        .collect()
+                }),
+                "scale",
+            );
             let sizes = |size: &Result<SizeLit, String>| -> (Vec<NumSpan>, bool, Option<String>) {
                 match size {
                     _ if s.evaluations > 1 => (Vec::new(), false, Some("the sketch is repeated: change it in code".into())),
@@ -462,6 +493,10 @@ pub fn sketch_rows(
                 shapes,
                 moves,
                 move_note,
+                turns,
+                turn_note,
+                scales,
+                scale_note,
                 entities: s.entities.iter().map(|e| entity_row(e, &num)).collect(),
                 constraints: s
                     .constraints
@@ -1407,6 +1442,13 @@ mod tests {
         assert!(m[1].insert && m[1].x.from == m[1].x.to);
         assert_eq!(String::from_utf16(&utf16[..m[1].x.from as usize]).unwrap(), "# ä😀\nsketch plate on: xy\n  r = rect at: (-2, 1cm) size: (40, 30)\n  c = circle");
         assert_eq!((text(&m[3].x), m[3].x.value_mm), ("5".into(), 5.0));
+        // turning inserts the rect's `angle:`; scaling rewrites its size and the diameter
+        assert_eq!((s.turn_note.as_deref(), s.scale_note.as_deref()), (None, None));
+        let [t] = &s.turns[..] else { panic!("{:?}", s.turns) };
+        assert_eq!(t.insert.as_deref(), Some("angle"));
+        assert_eq!(String::from_utf16(&utf16[..t.lit.from as usize]).unwrap(), "# ä😀\nsketch plate on: xy\n  r = rect at: (-2, 1cm) size: (40, 30)");
+        let scaled: Vec<String> = s.scales.iter().map(|x| text(&x.lit)).collect();
+        assert_eq!(scaled, ["40", "30", "10"]);
         let json = serde_json::to_value(s).unwrap();
         assert_eq!(json["shapes"][1]["kind"], "circle");
 

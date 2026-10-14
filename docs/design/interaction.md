@@ -489,6 +489,24 @@ With the Select tool, in an active sketch:
   mode a sketch can't be extruded or cut (the handle
   is hidden); leave sketch mode for that. A selected sketch's size can be
   typed (§6.1): w and h for a rectangle, ⌀ for a circle.
+- **Turning and scaling the whole sketch** *(2026-10-14, user)*: a
+  selected sketch shows a frame, its box in the sketch plane. A corner
+  scales it uniformly about the opposite corner (the larger side snaps to
+  the grid; Alt: free). The knob above the frame turns it about the
+  frame's centre, with the detents of §5.5; double-clicking the knob turns
+  it a quarter turn (like the body's rings, §4.3). No double-click gesture
+  on the sketch itself, and no non-uniform scale (a stretched circle is
+  no longer a circle). The text gets **every literal rewritten** (option
+  A): points turn and scale, `angle:` (rect, polygon, svg) and an arc's
+  `start:`/`end:` turn, sizes, radii, widths, `round:` and offset
+  distances scale; a missing `at:`, `angle:` or an svg's `w:` is
+  inserted. What a move refuses (constraints, computed positions) refuses
+  both; a computed length refuses only scaling, a `text` (no `angle:`)
+  only turning. The alternative, a placement on the sketch header
+  (`sketch on: f at: … angle: … scale: …`, option B), is deferred until A
+  proves annoying in use: it keeps round numbers and works on constrained
+  sketches, but changes spec §6.2, and a header `scale:` would silently
+  scale hole diameters. The live label is not yet an input.
 - Dragging a corner, endpoint or circle rim resizes (rewrites `size:`,
   `to:`, `d:`), keeping the opposite side fixed, as for faces in spec §13.
 - Values marked `~` are hints: dragging rewrites the hint, the solver
@@ -510,6 +528,7 @@ that is an input:
 | Corner of two chained lines | arc handle between them, label `120°` | the shared point | the far end of the second line, keeping its length |
 | A rectangle | rotation knob above its top edge | its centre | `angle:` |
 | A slot | rotation knob at one end | its midpoint | `from:` and `to:` |
+| A whole sketch | knob above its frame (§5.4) | the frame's centre | every point, `angle:`, an arc's `start:` / `end:` (2026-10-14) |
 | A body | rotation rings (§4.3) | the world axis through the origin (2026-10-12, §4.3) | `rotate axis: … angle: …` |
 
 Detents every 15°, and stronger ones at 0°/90°/180° relative to the

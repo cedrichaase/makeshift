@@ -79,6 +79,12 @@ export interface SketchRow {
   /** What dragging the whole sketch rewrites; empty when it can't move, and `move_note` says why. */
   moves?: PointEdit[];
   move_note?: string | null;
+  /** What turning the whole sketch rewrites besides `moves` (angles); `turn_note` says why it can't. */
+  turns?: XformEdit[];
+  turn_note?: string | null;
+  /** What scaling the whole sketch rewrites besides `moves` (lengths); `scale_note` says why it can't. */
+  scales?: XformEdit[];
+  scale_note?: string | null;
   /** Every entity (lines, arcs, …), for drawing, picking and editing them. Absent in older payloads. */
   entities?: EntityRow[];
   /** The block's `constrain` statements, with the locks among them. */
@@ -168,6 +174,16 @@ export interface PointEdit {
   x: NumSpan;
   y: NumSpan;
   insert: boolean;
+}
+
+/**
+ * An angle (degrees; `unit_mm` = degrees per unit) or a length a turn or
+ * scale of a whole sketch rewrites; `insert`: write `<insert>: …` at
+ * `lit.from`, `lit.value_mm` being its current value.
+ */
+export interface XformEdit {
+  lit: NumSpan;
+  insert: string | null;
 }
 
 export interface FaceInfo {

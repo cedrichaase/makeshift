@@ -7,6 +7,17 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
+  shows a dashed frame: drag a corner to scale it uniformly about the
+  opposite corner (the larger side snaps to the grid, Alt: free), drag the
+  knob above it to turn it about its centre (15° detents, Alt: 1°), or
+  double-click the knob for a quarter turn. The release rewrites the
+  literals themselves (points, `angle:`, sizes, radii, widths), inserting
+  `at:`, `angle:` or an svg's `w:` where they were left out, after a
+  preview render. Constrained or computed sketches are refused with the
+  reason, as for moving; `text` scales but can't be turned. A sketch of a
+  single rectangle no longer shows the rectangle's own knob, since the
+  frame's does the same. `MAKESHIFT_BENCH=selftest-frame` covers it.
 - **Freehand tool: draw a shape, get the real one** (design doc §5.2,
   ADR 0005). With the Freehand tool (F, ✎ in the tool strip) a shape is
   drawn by hand on a face or a datum plane. Lifting the pointer offers

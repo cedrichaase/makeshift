@@ -306,6 +306,42 @@ pub struct Entity {
     pub points: Vec<PointCtl>,
     /// A rectangle's `angle:`, for rotating it (design doc §5.5).
     pub rot: Option<Result<RotLit, String>>,
+    /// What turning or scaling the whole sketch rewrites besides the
+    /// points (design doc §5.4): `None` when no entity statement made it.
+    pub xform: Option<XformLits>,
+}
+
+/// The angle and length literals of an entity statement that turning or
+/// scaling its whole sketch rewrites (design doc §5.4). Its points are
+/// [`Entity::place`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct XformLits {
+    /// The angles that turn with the sketch, or why it can't turn.
+    pub angles: Result<Vec<AngleLit>, String>,
+    /// The lengths that scale with it, or why it can't scale.
+    pub lengths: Result<Vec<LenLit>, String>,
+}
+
+/// An angle label that turns with the sketch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AngleLit {
+    /// The digits' range, the value in degrees and degrees per unit.
+    Lit(NumLit),
+    /// None written (0°): ` <label>: …` is inserted here.
+    Missing { label: &'static str, at: TextSize },
+}
+
+/// A length label that scales with the sketch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LenLit {
+    Lit(NumLit),
+    /// None written: ` <label>: …` is inserted here, `mm` being its
+    /// current value (an `svg`'s own width).
+    Missing {
+        label: &'static str,
+        at: TextSize,
+        mm: f64,
+    },
 }
 
 /// One point label of an entity statement (design doc §5.4).
@@ -772,6 +808,7 @@ fn entity(
         size: None,
         points: Vec::new(),
         rot: None,
+        xform: None,
     }
 }
 

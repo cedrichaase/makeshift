@@ -1,8 +1,8 @@
 # Manufacturing intent: requirements, processes, and traceable changes
 
-Date: 2026-10-14. Status: **proposal**, not implemented. Nothing here is
-normative until it moves into `docs/language/spec.md`. ADR 0006 records the
-direction; this note is the detailed design and the strawman syntax.
+Date: 2026-10-14. Status: **direction accepted** (ADR 0006, user decisions
+2026-10-14, §11), not implemented. The syntax is still a strawman and
+nothing here is normative until it moves into `docs/language/spec.md`.
 
 ## 1. What we want
 
@@ -28,6 +28,31 @@ service"). From that, makeshift should:
 
 ## 2. Principles
 
+- **P0: Everything here is optional** (user, 2026-10-14). Someone who
+  only wants to model geometry never has to write engineering intent, and
+  is never nudged to. Concretely:
+  - A file with no requirement, `for:`, target or `make` is a plain
+    geometry file. It parses, checks, renders and exports exactly as
+    before: the same output bytes, no new diagnostics, no "consider adding
+    a requirement" hints. The corpus in `examples/` stays as it is and acts
+    as the regression test for this.
+  - Each piece can be used on its own:
+    - **Requirements without a target** report only what can be decided
+      without a process. Everything else is "not checked: no target", and
+      that line only appears in `check` because requirements exist.
+    - **A target without requirements** gets the process rules and the
+      process's default material and settings. Remedies link
+      `for: target`.
+    - **`for:` is never required.** Remedies write it, but hand-written
+      code doesn't have to. It is only an error when it names something
+      unknown or something that isn't a requirement or target.
+  - **Process rules run only for bodies that have a `make`.** The print
+    lints spec §14 plans (min wall, overhangs) become FDM rules, so they
+    switch on with an `fdm` target and stay silent otherwise. `export`
+    keeps working without a `make`.
+  - **In the app**, the requirements and Fix panels stay out of the way
+    until a file uses them. The load gesture is a tool you pick, not a
+    prompt. The customizer is unaffected.
 - **P1: Geometry never changes implicitly.** A requirement or a process
   never alters a body unless the text says so. A process may *derive*
   settings and materials, because those don't move faces. Any value that
@@ -99,8 +124,8 @@ written, first is most important, so the order in the code is the
 priority.
 
 New units: force `N` `kN`, torque `Nm`, mass `g` `kg`, temperature `degC`
-(ASCII, the same way the language spells `deg`; `°C` could be an alias
-but is not canonical).
+(decided 2026-10-14: ASCII, the same way the language spells `deg`, with
+no `°C` alias).
 
 ### 3.2 `for:` links
 
@@ -163,9 +188,20 @@ make bracket with: target material: petg perimeters: 5 for: shelf
   core grammar. The core only knows "a target is a process name plus
   labels". Spec §15.4's printer compensation becomes `target.xy_comp` /
   `target.hole_fit`, used only where the code asks for it (P1).
-- `param target = fdm options: [fdm, resin, laser]` works for variants.
-  `if target.process == laser` gives explicit per-process geometry. This
-  would need a target value to be a `param` option, which is TBD.
+- **Targets can be `param` options** (decided 2026-10-14). Bind the
+  candidates first, then choose with a param:
+
+  ```
+  printer = fdm via: "makerspace/prusa-mk4"
+  cutter = laser via: "makerspace/epilog" stock: plywood_6mm
+  param target = printer options: [printer, cutter]
+  ```
+
+  `-D target=cutter` and the customizer pick one.
+  `if target.process == laser` writes explicit per-process geometry,
+  and `target.process` is the process name. This extends spec §5's
+  params: a param's options may be any value bound before it, compared by
+  name. Today options are literals.
 - Relationship to `export`: `export` stays the raw "write this body to
   this file". `make` writes whatever its process produces (a 3MF with
   settings, SVG/DXF for the laser, STEP plus an order sheet for a
@@ -180,10 +216,15 @@ tool list, the minimum feature size, the kerf, the accepted upload
 formats, and an optional price per gram or per area for rough cost
 ranking.
 
-- **Format (recommendation): TOML**, one file per profile, so a makerspace
-  can publish its set in a git repo and members can vendor it. A `.shift`
-  subset would also work, but profiles have no geometry and gain nothing
-  from it. *Open.*
+- **Format: TOML** (decided 2026-10-14), one file per profile, so a
+  makerspace can publish its set in a repository and members can vendor
+  it. Quantities follow the language's unit rules: a bare number is mm
+  (or deg), and any other unit is a string with a suffix (`"80degC"`,
+  `"25EUR"` for prices). Examples are in §7.1.
+- **Materials:** a generic material table is bundled and versioned with
+  the language, like the fastener table (decided 2026-10-14). A profile
+  lists which materials or stock it has, and can override their
+  properties with its own datasheet values.
 - **Lookup:** `profiles/` next to the source first, then the user config
   directory. A user-level profile makes the file depend on the machine,
   so `check` notes when a project-local copy would be more reproducible.
@@ -363,6 +404,250 @@ and the L), names the faces, and offers nothing automatic. That's
 correct: a laser-cut bracket is a different design (two plates with
 finger joints), and the file should say so explicitly.
 
+### 7.1 A complete small part, with its profiles
+
+A shaft support for a 608 bearing (22 × 8 × 7 mm), held by two M4 screws,
+printed at the makerspace.
+
+**Geometry only.** This is today's language. Under P0 it keeps working
+exactly like this, and nobody has to add anything:
+
+```
+makeshift 0.1
+
+# Shaft support for a 608 bearing (22 × 8 × 7 mm), two M4 screws.
+
+## Shaft axis above the mounting face
+param shaft_h = 20mm
+param wall = 5mm min: 2mm max: 10mm
+param screw = m4
+
+bearing_d = 22mm
+bearing_w = 7mm
+
+body block
+  base = box size: (56, 14, 6)
+  tower = box size: (bearing_d + 2 * wall, 14, shaft_h + bearing_d / 2 + wall)
+  fillet edge(base.top, tower.left) + edge(base.top, tower.right) r: 3
+
+  # Front face: u = +x, v = +z (spec §15.12 on the origin).
+  sketch bore on: tower.front
+    seat = circle at: (0, shaft_h) d: bearing_d
+  b = cut bore depth: bearing_w
+  hole 12mm at: b.end.center on: b.end
+
+  hole screw at: [(-21, 0), (21, 0)] on: base.top
+
+export block
+```
+
+**With intent.** The added lines are the target, the requirements, the
+`for:` links and the explicit profile values. Every geometry difference
+from the version above has a `for:`:
+
+```
+makeshift 0.1
+
+# Shaft support for a 608 bearing (22 × 8 × 7 mm), two M4 screws.
+
+printer = fdm via: "makerspace/prusa-mk4"
+
+shop = environment indoor
+warm = temperature 5degC..45degC
+
+## Shaft axis above the mounting face
+param shaft_h = 20mm
+param wall = 5mm min: printer.min_wall max: 10mm for: block.radial
+param screw = m4
+
+bearing_d = 22mm
+bearing_w = 7mm
+
+body block
+  require shop
+  require warm
+  cost low
+
+  base = box size: (56, 14, 6)
+  tower = box size: (bearing_d + 2 * wall, 14, shaft_h + bearing_d / 2 + wall)
+  fillet edge(base.top, tower.left) + edge(base.top, tower.right) r: 3 for: radial
+
+  # Front face: u = +x, v = +z (spec §15.12 on the origin).
+  sketch bore on: tower.front
+    seat = circle at: (0, shaft_h) d: bearing_d + printer.press_fit for: fit
+  b = cut bore depth: bearing_w
+  hole 12mm at: b.end.center on: b.end
+
+  fit = accuracy on: b.side(seat) tol: 0.05mm
+  radial = load 80N on: b.side(seat) dir: -z duty: cyclic
+
+  hole screw at: [(-21, 0), (21, 0)] on: base.top fit: printer.hole_fit
+
+make block with: printer
+```
+
+`fillet … for: radial` comes before `radial` is bound. That's allowed,
+because `for:` links resolve after the whole file evaluates (§3.2).
+
+**What `check` says:**
+
+```
+$ makeshift check bearing_block.shift
+block → fdm (makerspace/prusa-mk4, profile 9c1e…)
+  material   PLA (derived)
+             shop, 5–45degC: PLA, PETG and ASA pass
+             cost low: PLA (cheapest stocked, 25EUR/kg)
+             also possible: PETG
+  settings   perimeters 4, infill 25 % gyroid (for radial, cyclic), layer 0.2 mm
+  shop       met (material)
+  warm       met (PLA: 50degC > 45degC)
+  radial     unverified: no strength estimate for this shape
+             orientation: load presses across the layers as exported (compression) ✓
+             addressed by: wall (line 12), fillet (line 25)
+  fit        violated: this profile holds ±0.1mm in xy; required ±0.05mm
+             options: relax tol:, or a target that holds it
+             (profiles/makerspace/form3.toml: resin, ±0.05mm)
+warning[fdm/overhang]: line 29: the top of the bearing seat overhangs up to 90°
+  = 2 remedies: makeshift remedies bearing_block.shift
+```
+
+**What `remedies` offers, best first:**
+
+```
+$ makeshift remedies bearing_block.shift
+1  fdm/overhang   teardrop the seat (geometry, line 29)
+     -    seat = circle at: (0, shaft_h) d: bearing_d + printer.press_fit for: fit
+     +    seat = teardrop at: (0, shaft_h) d: bearing_d + printer.press_fit angle: 45deg for: [fit, printer]
+     verified: renders, valid, overhang ≤ 45°
+2  fdm/overhang   print lying on its back (no geometry change)
+     -make block with: printer
+     +make block with: printer rotate: (-90, 0, 0)
+     verified: overhang ≤ 45°; conflicts with radial: the load would then
+     shear between layers, which ranks it second
+```
+
+`--apply 1` writes the first one. `teardrop` doesn't exist yet as a sketch
+entity (§5.1). Until it does, the remedy writes the shape as a polyline
+and an arc.
+
+**The machine profile** (TOML). Quantities follow the language: a bare
+number is mm or deg, and any other unit is a string with its suffix.
+
+```toml
+# profiles/makerspace/prusa-mk4.toml
+[profile]
+name = "Prusa MK4, bay 2"
+kind = "machine"
+process = "fdm"
+contact = "3d-printing@makerspace.example"
+
+[machine]
+bed = [250, 210, 220]
+nozzle = 0.4
+enclosure = false
+hardened_nozzle = false
+xy_tolerance = 0.1
+
+# Values a .shift file reads as target.<name>, only where it asks for them.
+[values]
+min_wall = 1.2          # three perimeters at 0.4
+hole_fit = 0.2          # diametral, added by `fit: target.hole_fit`
+press_fit = 0.05        # bearing seats, from the space's calibration print
+max_overhang = 45
+
+[[material]]
+id = "pla"              # an entry of the bundled table
+spool = "Prusament PLA, black"
+price = "25EUR/kg"
+
+[[material]]
+id = "petg"
+spool = "Prusament PETG, orange"
+price = "28EUR/kg"
+override = { temp_max = "75degC" }   # this blend's datasheet
+```
+
+**A laser cutter** at the same space provides stock instead of
+materials:
+
+```toml
+# profiles/makerspace/epilog.toml
+[profile]
+name = "Epilog Fusion Edge 24"
+kind = "machine"
+process = "laser"
+
+[machine]
+bed = [610, 305]
+
+[[stock]]
+id = "plywood_6mm"      # `stock: plywood_6mm` in a target
+material = "birch_plywood"
+thickness = 6.2         # measured; nominal 6
+kerf = 0.18             # target.kerf
+sheet = [600, 300]
+price = "4EUR/sheet"
+settings = { power = 100, speed = 12, passes = 1 }   # copied into the job notes
+
+[[stock]]
+id = "acrylic_3mm"
+material = "pmma"
+thickness = 3
+kerf = 0.12
+sheet = [600, 300]
+price = "9EUR/sheet"
+settings = { power = 80, speed = 8, passes = 1 }
+```
+
+**A service** says what it accepts and how it prices. Makeshift never
+fetches anything from it:
+
+```toml
+# profiles/services/example-sls.toml
+[profile]
+name = "Example SLS service"
+kind = "service"
+process = "sls"
+upload = ["3mf", "step"]
+order_sheet = true
+url = "https://example.com/upload"   # shown to the user, never fetched
+
+[values]
+min_wall = 0.8
+escape_hole_d = 3.5
+xy_tolerance = 0.15
+
+[[material]]
+id = "pa12"
+price = "0.35EUR/cm3"
+finishes = ["raw", "dyed_black", "vapor_smoothed"]
+```
+
+**The bundled material table** ships with makeshift and is versioned with
+the `makeshift 0.1` header. Each entry looks like this:
+
+```toml
+[[material]]
+id = "petg"
+name = "PETG"
+processes = ["fdm"]
+density = "1.27g/cm3"
+temp_max = "70degC"            # continuous service, conservative
+uv = "fair"                    # none | poor | fair | good
+moisture = "good"
+chemicals = { oil = "good", ipa = "good", acetone = "poor", water = "good" }
+contact = ["food"]             # the material permits it; the print process may not
+# Relative 1–5 scores, for ranking only, never shown as engineering values.
+stiffness = 3
+toughness = 4
+ease = 4
+needs = []                     # ["enclosure"] for ASA, ["hardened_nozzle"] for CF fills
+```
+
+Mechanical properties are scores, not MPa. Pretending to know a printed
+part's modulus would go against P4. Real numbers can come later, along
+with anything that actually computes with them.
+
 ## 8. Fit with what exists
 
 - **ADR 0003 (intents):** remedies reuse the rewrite → verify → rank
@@ -375,7 +660,9 @@ finger joints), and the file should say so explicitly.
 - **Spec §14 print lints** (min wall, 45° overhang) become the first FDM
   rules, now with a source for the thresholds.
 - **Spec §15.4 (printer compensation)** is answered by target values used
-  explicitly (`fit: target.hole_fit`), not by a global setting.
+  explicitly (`fit: target.hole_fit`), not by a global setting. The same
+  goes for the §10.2 print-fit variants: the fastener table stays nominal
+  ISO, and allowances come from the profile (decided 2026-10-14).
 - **GUI (design doc):** a load is a gesture: pick a face, drag an arrow,
   type the force, and it writes `load … on: … dir:`. This works with
   Apple Pencil. The requirements panel lists statuses. Selecting one
@@ -407,16 +694,20 @@ finger joints), and the file should say so explicitly.
 5. **New features remedies want:** `pocket … pattern:`, library
    `gusset` / `dogbone` / `teardrop` (after `use`).
 
-## 11. Open questions (for the user)
+## 11. Decisions (user, 2026-10-14)
 
-1. **Profile format:** TOML (recommended) or a `.shift` subset?
-2. **Fits:** do fastener print-fit variants (spec §10.2 [open]) become
-   `target.hole_fit` and friends from profiles, so the fastener table
-   stays ISO? (Recommended: yes.)
-3. **Temperature spelling:** `degC`, or allow `°C` as canonical?
-4. **`make` vs. `export`:** two statements (recommended), or `export …
-   with: target`?
-5. **Material table:** a bundled generic table plus per-profile
-   overrides (recommended), or profiles only?
-6. **Can a target be a `param` option** (`-D target=laser`), and does
-   `if` on the process belong in v1?
+1. **Optional throughout:** see P0.
+2. **Profile format:** TOML.
+3. **Fits:** print allowances come from the profile (`target.hole_fit`
+   and similar), used explicitly. The fastener table stays nominal ISO.
+   This replaces the print-fit variants proposed for spec §10.2.
+4. **Temperature unit:** `degC`, with no `°C` alias.
+5. **`make` and `export`** stay two statements.
+6. **Materials:** a bundled generic table plus per-profile availability
+   and overrides.
+7. **Targets as `param` options:** yes, including `if target.process == …`
+   (§3.3).
+
+Still open: everything the strawman leaves loose, settled when each phase
+moves into the spec. That includes exact requirement labels, the process
+module interface, the profile schema, and the remedy ranking.

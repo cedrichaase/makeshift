@@ -646,6 +646,13 @@ yet, so changes are grouped by date until 0.1.0.
   face's outward normal, planar faces only; positive joins, negative cuts.
 - **Nut traps** are exactly `nut_af + fit` across flats, no hidden
   allowance (user decision 2026-10-12).
+- **Manufacturing intent** (ADR 0006, spec §15.14, user decision
+  2026-10-14): a direction only, not implemented yet. Requirements are
+  values, `for:` links say why a statement exists, and process targets
+  with TOML profiles derive materials and settings but never change
+  geometry implicitly. All of it is optional, temperatures are `degC`,
+  targets can be `param` options, and print allowances come from
+  profiles, not fastener-table variants (spec §15.4, §10.2).
 
 ### Changed
 - **Fit, Parameters and Simplify moved into the viewport; the toolbar

@@ -1,6 +1,6 @@
 # 0006 — Manufacturing intent: requirements, process targets, `for:` links
 
-- Status: proposed
+- Status: accepted (direction; not implemented, syntax still a strawman)
 - Date: 2026-10-14
 
 ## Context
@@ -19,10 +19,16 @@ The user wants intent to be formulated and choices derived from it, while
 staying configurable. Every geometry change must be explicit in the code,
 with its reason visible there.
 
-## Decision (proposed)
+## Decision
 
-Details and strawman syntax are in `docs/research/manufacturing-intent.md`.
+Details, strawman syntax and a worked example with profiles (§7.1) are in
+`docs/research/manufacturing-intent.md`.
 
+0. **All of it is optional.** A file without requirements, `for:`,
+   targets or `make` is a plain geometry file. It behaves exactly as
+   before (the same output bytes, no new diagnostics) and is never nudged
+   to add intent. Process rules, including the planned §14 print lints,
+   run only for bodies that have a `make`.
 1. **Requirements are values** from a closed, spec-level vocabulary
    (`environment`, `temperature`, `chemical`, `contact`, `load`, `flex`,
    `accuracy`, `finish`, `weight`, `cost`, `quantity`). Hard ones filter,
@@ -42,8 +48,8 @@ Details and strawman syntax are in `docs/research/manufacturing-intent.md`.
    choices (material, settings), with explanations, overridable and
    pinnable. Geometry changes are **remedies**: verified rewrites, using
    ADR 0003's machinery, that carry `for:`.
-5. **Machine and service profiles are declared data inputs** (TOML
-   proposed), found next to the source first. No network access from the
+5. **Machine and service profiles are declared data inputs** (TOML),
+   found next to the source first. No network access from the
    evaluator.
 6. **Honest statuses:** each requirement is met, violated or unverified.
    Strength is unverified in v1 unless a rule can decide it.
@@ -61,9 +67,20 @@ Details and strawman syntax are in `docs/research/manufacturing-intent.md`.
   record the profile hash, and `make --pin` exists for files that must not
   drift.
 
-## Open
+## Settled by the user (2026-10-14)
 
-The open questions are in the research note, §11: profile format, fits
-from profiles vs. fastener print-fit variants, the temperature spelling,
-`make` vs. `export`, the material table's home, and targets as `param`
-options.
+- Profiles are TOML. Quantities follow the language's unit rules: a bare
+  number is mm or deg, and any other unit is a string with its suffix.
+- Print allowances come from the profile and are used explicitly
+  (`fit: target.hole_fit`). The fastener table stays nominal ISO, which
+  replaces the §10.2 print-fit variants.
+- Temperatures are written `degC`, with no `°C` alias.
+- `make` and `export` stay separate statements.
+- A generic material table is bundled with makeshift, and profiles add
+  availability and overrides.
+- A target can be a `param` option (`-D target=cutter`), and geometry
+  can branch on `target.process`.
+
+Everything else (exact labels, the process module interface, the profile
+schema, remedy ranking) is settled phase by phase as it moves into the
+spec.

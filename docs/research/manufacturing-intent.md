@@ -1,9 +1,9 @@
 # Manufacturing intent: requirements, processes, and traceable changes
 
 Date: 2026-10-14. Status: **direction accepted** (ADR 0006, user decisions
-2026-10-14, §11). **Phase 1 is implemented** and normative in spec §16
-(2026-10-14); see §10 for what it settled and how it differs from the
-strawman below. The rest is still a strawman.
+2026-10-14, §11). **Phases 1 and 2 are implemented** and normative in
+spec §16 (2026-10-14); see §10 for what they settled and how they differ
+from the strawman below. The rest is still a strawman.
 
 ## 1. What we want
 
@@ -698,6 +698,33 @@ with anything that actually computes with them.
    writes no files yet, and `check` evaluates only files that use intent.
 2. **FDM rules and remedies + the laser process** (plate check, stock,
    kerf, SVG/DXF output). Proves the process interface early.
+   **Done 2026-10-14** (spec §16.3–§16.6). Settled on the way:
+   - Rules work on the **mesh** in the made orientation, handed to
+     `makeshift-make` as plain data with each face's generator reference,
+     so the crate stays kernel-free. Wall thickness is ray-cast from
+     points on every face (BVH); hits closer than 0.05mm are tessellation
+     slivers at tangent edges and are passed through.
+   - **Bridges:** a hole's ceiling is bridged up to `max_bridge` across
+     its axis; a flat ceiling only where walls go down on both sides
+     within `max_bridge` (a cantilever is never a bridge). The first
+     try, the narrower side of the ceiling's bounding box, let a T's
+     wings through.
+   - The process interface carries both processes: `derive` gets the
+     shape and returns `checks` with findings and a `Fix` kind;
+     `outputs` / `write` name and write files; `make_labels` says which
+     overrides apply. Stock is ranked by the same code as materials
+     (each stock is a material of its own in the table).
+   - **The laser picks stock by the plate's thickness first.** Kerf is
+     never compensated in the output (P1): fits write `cutter.kerf`.
+   - Remedies: thicken (literal or param, rounded up to 0.1mm),
+     orient (`make … rotate:`, which phase 1 didn't have), thickness
+     (`cutter.thickness`). Teardrops and chamfers wait for phase 5's
+     features; the note's §7.1 remedy 1 is not offered yet.
+   - Value bindings needed `for:` for the thickness remedy
+     (`t = cutter.thickness for: cutter`): a grammar fix.
+   - Not yet: the app's Fix panel (the CLI and `--json` are there), arcs
+     in SVG/DXF (circles are written as polylines at the render
+     tolerance), engraving and scoring.
 3. **Profiles:** machine/service files, 3MF slicer-config embedding,
    order sheet, `make --pin`.
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).

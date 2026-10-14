@@ -1,14 +1,18 @@
-//! FDM printing: the first process (phase 1 of the note).
+//! FDM printing: the first process (spec §16.3–§16.5).
 //!
 //! Derivation is filter-then-rank (§4 of the note): the bundled materials
 //! the target can print are filtered by the hard requirements, then the
 //! soft ones narrow what is left in the order they are written, then the
-//! table order breaks ties. Settings follow from `load` and `finish`.
+//! table order breaks ties. Settings follow from `load` and `finish`. The
+//! design rules (minimum wall, overhangs, bed size) run on the body as it
+//! will be printed.
 
-use crate::materials::{self, Material, Rating};
+use crate::geometry::{self, Shape, dot};
+use crate::materials::{self, Material};
+use crate::rank::{self, Noun, accuracy_status, finish};
 use crate::{
-    Choice, Cost, Derivation, Duty, Environment, Finish, FlexKind, Job, Process, Quantity, ReqKind,
-    ReqStatus, Requirement, Status, and_list, num,
+    Check, CheckOutcome, Choice, Cost, Derivation, Duty, Finding, Finish, Fix, Job, Output,
+    Process, Quantity, ReqKind, Requirement, Status, and_list, num,
 };
 
 /// An `fdm` target. Without a profile (phase 3) these are generic values,
@@ -27,6 +31,10 @@ pub struct Fdm {
     pub press_fit: f64,
     /// What it holds in xy, ± mm.
     pub xy_tolerance: f64,
+    /// The build volume, mm; `None`: not checked.
+    pub bed: Option<[f64; 3]>,
+    /// The longest bridge it prints without support, mm.
+    pub max_bridge: f64,
 }
 
 impl Default for Fdm {
@@ -39,6 +47,8 @@ impl Default for Fdm {
             hole_fit: 0.2,
             press_fit: 0.05,
             xy_tolerance: 0.1,
+            bed: None,
+            max_bridge: 10.0,
         }
     }
 }
@@ -52,6 +62,8 @@ pub const LABELS: &[&str] = &[
     "hole_fit",
     "press_fit",
     "xy_tolerance",
+    "bed",
+    "max_bridge",
 ];
 
 const VALUES: &[&str] = &[
@@ -63,107 +75,25 @@ const VALUES: &[&str] = &[
     "press_fit",
     "xy_tolerance",
     "max_overhang",
+    "max_bridge",
     "enclosure",
     "hardened_nozzle",
 ];
 
-/// The share of hard-requirement filters a material is judged against.
-fn material_filter(k: &ReqKind) -> bool {
-    matches!(
-        k,
-        ReqKind::Environment(_)
-            | ReqKind::Temperature { .. }
-            | ReqKind::Chemical(_)
-            | ReqKind::Contact(_)
-    )
-}
+const MAKE_LABELS: &[&str] = &["material", "perimeters", "infill", "layer", "rotate"];
 
-/// Whether `m` meets a material requirement: `Ok` with a detail for the
-/// report, or `Err` with why not.
-fn judge(m: &Material, k: &ReqKind) -> Result<String, String> {
-    let at_least = |r: Rating, what: &str| {
-        if r >= Rating::Fair {
-            Ok(format!("{what} {}", r.word()))
-        } else {
-            Err(format!("{what} {}", r.word()))
-        }
-    };
-    match k {
-        ReqKind::Environment(Environment::Indoor) => Ok("indoors, no material limit".into()),
-        ReqKind::Environment(Environment::Outdoor) => {
-            let uv = at_least(m.uv, "UV")?;
-            let wet = at_least(m.moisture, "moisture")?;
-            Ok(format!("{uv}, {wet}"))
-        }
-        ReqKind::Environment(e) => {
-            let water = m.chemicals.get("water").copied().unwrap_or(Rating::None);
-            let need = if *e == Environment::Submerged {
-                Rating::Good
-            } else {
-                Rating::Fair
-            };
-            if m.moisture < Rating::Good {
-                return Err(format!("moisture {}", m.moisture.word()));
-            }
-            if water < need {
-                return Err(format!("water {}", water.word()));
-            }
-            Ok(format!(
-                "moisture {}, water {}",
-                m.moisture.word(),
-                water.word()
-            ))
-        }
-        ReqKind::Temperature { min, max } => {
-            if let Some(max) = max
-                && m.temp_max < *max
-            {
-                return Err(format!("rated to {}degC", num(m.temp_max)));
-            }
-            if let Some(min) = min
-                && m.temp_min > *min
-            {
-                return Err(format!("brittle below {}degC", num(m.temp_min)));
-            }
-            Ok(format!("rated {}–{}degC", num(m.temp_min), num(m.temp_max)))
-        }
-        ReqKind::Chemical(c) => {
-            let r = m.chemicals.get(c).copied().unwrap_or(Rating::None);
-            at_least(r, c)
-        }
-        ReqKind::Contact(c) => {
-            let what = c.replace('_', " ");
-            if m.contact.iter().any(|x| x == c) {
-                Ok(format!(
-                    "the material permits {what} contact; makeshift can't certify a printed part"
-                ))
-            } else {
-                Err(format!("not rated for {what} contact"))
-            }
-        }
-        _ => Ok(String::new()),
-    }
-}
+const NOUN: Noun = Noun {
+    label: "material",
+    what: "FDM material",
+};
 
-/// A soft requirement's score for a material (higher is better) and what
-/// it prefers, for the report. `None`: it doesn't rank materials.
-fn score(m: &Material, k: &ReqKind) -> Option<(i32, &'static str)> {
-    let (s, t) = (m.stiffness as i32, m.toughness as i32);
-    Some(match k {
-        ReqKind::Cost(Cost::Low) => (-(m.cost as i32), "cheapest"),
-        ReqKind::Flex(FlexKind::Hinge) => (t, "toughest"),
-        ReqKind::Flex(_) => (t + s, "tough and stiff"),
-        ReqKind::Load {
-            duty: Duty::Static, ..
-        } => (s, "stiffest"),
-        ReqKind::Load { .. } => (t, "toughest"),
-        _ => return None,
-    })
-}
+/// The overhang an FDM printer prints without support, degrees from
+/// vertical.
+const MAX_OVERHANG: f64 = 45.0;
 
-fn names(ms: &[&Material]) -> Vec<String> {
-    ms.iter().map(|m| m.name.clone()).collect()
-}
+/// How much thinner than the minimum a wall may measure before it is
+/// reported: the mesh's chords cut curved walls slightly.
+const WALL_SLACK: f64 = 0.05;
 
 impl Fdm {
     /// What the target can print, and why the rest can't be.
@@ -207,33 +137,221 @@ impl Fdm {
     fn layer_base(&self) -> f64 {
         round2(self.nozzle * 0.5)
     }
+
+    /// Three perimeters.
+    pub fn min_wall(&self) -> f64 {
+        round2(3.0 * self.nozzle)
+    }
+
+    /// The design rules on the body as printed.
+    fn checks(&self, job: &Job) -> Vec<Check> {
+        let mut out = vec![
+            Check {
+                rule: "fdm/min_wall",
+                title: format!("min wall ≥ {}mm", num(self.min_wall())),
+                outcome: CheckOutcome::NotChecked,
+                note: None,
+                findings: Vec::new(),
+            },
+            Check {
+                rule: "fdm/overhang",
+                title: format!(
+                    "overhang ≤ {}deg, bridges ≤ {}mm",
+                    num(MAX_OVERHANG),
+                    num(self.max_bridge)
+                ),
+                outcome: CheckOutcome::NotChecked,
+                note: None,
+                findings: Vec::new(),
+            },
+        ];
+        if let Some(b) = self.bed {
+            out.push(Check {
+                rule: "fdm/bed",
+                title: format!(
+                    "fits the bed {} × {} × {}mm",
+                    num(b[0]),
+                    num(b[1]),
+                    num(b[2])
+                ),
+                outcome: CheckOutcome::NotChecked,
+                note: None,
+                findings: Vec::new(),
+            });
+        }
+        let Some(s) = job.shape else {
+            for c in &mut out {
+                c.note = Some("the body has no geometry to check".into());
+            }
+            return out;
+        };
+        self.check_walls(s, &mut out[0]);
+        self.check_overhangs(s, &mut out[1]);
+        if let Some(c) = out.get_mut(2) {
+            self.check_bed(s, c);
+        }
+        out
+    }
+
+    fn check_walls(&self, s: &Shape, c: &mut Check) {
+        let need = self.min_wall();
+        let (thin, thinnest) = geometry::thin_walls(s, need - WALL_SLACK);
+        c.note = thinnest.map(|t| format!("thinnest {}mm", num(round2(t.thickness))));
+        c.outcome = if thin.is_empty() {
+            CheckOutcome::Pass
+        } else {
+            CheckOutcome::Fail
+        };
+        let n = thin.len();
+        for (i, t) in thin.iter().take(3).enumerate() {
+            let between = if t.from == t.to {
+                format!("at {}", s.face_name(t.from))
+            } else {
+                format!("between {} and {}", s.face_name(t.from), s.face_name(t.to))
+            };
+            let more = if i == 2 && n > 3 {
+                format!(" ({} more thin spots)", n - 3)
+            } else {
+                String::new()
+            };
+            c.findings.push(Finding {
+                rule: c.rule,
+                message: format!(
+                    "the wall {between} is {}mm thick; this printer needs {}mm (three {}mm perimeters){more}",
+                    num(round2(t.thickness)),
+                    num(need),
+                    num(self.nozzle)
+                ),
+                faces: vec![t.from, t.to],
+                help: Some("thicken it, and link the change to the target or a requirement with `for:`".into()),
+                fix: Some(Fix::Thicken {
+                    measured: t.thickness,
+                    needed: need,
+                }),
+            });
+        }
+    }
+
+    fn check_overhangs(&self, s: &Shape, c: &mut Check) {
+        let all = geometry::overhangs(s, MAX_OVERHANG);
+        let (bridged, bad): (Vec<_>, Vec<_>) = all
+            .into_iter()
+            .partition(|o| o.bridgeable && o.span <= self.max_bridge + 1e-6);
+        c.outcome = if bad.is_empty() {
+            CheckOutcome::Pass
+        } else {
+            CheckOutcome::Fail
+        };
+        if !bridged.is_empty() {
+            c.note = Some(format!(
+                "{} bridged: {}",
+                if bridged.len() == 1 {
+                    "1 face"
+                } else {
+                    "faces"
+                },
+                s.face_names(&bridged.iter().map(|o| o.face).collect::<Vec<_>>())
+                    .join(", ")
+            ));
+        }
+        // a face split by a later feature is still one face to the reader
+        let mut merged: Vec<(String, geometry::Overhang, Vec<u32>)> = Vec::new();
+        for o in bad {
+            let name = s.face_name(o.face);
+            match merged.iter_mut().find(|m| m.0 == name && name != "a face") {
+                Some(m) => {
+                    m.1.area += o.area;
+                    m.1.angle = m.1.angle.max(o.angle);
+                    m.1.span = m.1.span.max(o.span);
+                    m.2.push(o.face);
+                }
+                None => {
+                    let f = o.face;
+                    merged.push((name, o, vec![f]));
+                }
+            }
+        }
+        for (name, o, faces) in merged {
+            let what = if o.bridgeable && o.span.is_finite() {
+                format!(
+                    "; as a bridge it would span {}mm, more than {}mm",
+                    num(o.span.round()),
+                    num(self.max_bridge)
+                )
+            } else {
+                String::new()
+            };
+            c.findings.push(Finding {
+                rule: c.rule,
+                message: format!(
+                    "{name} overhangs up to {}deg over {}mm² as printed{what}",
+                    num(o.angle.round()),
+                    num(o.area.round())
+                ),
+                faces,
+                help: Some(format!(
+                    "it needs support; or print it turned (`make … rotate:`), or change the shape so it stays within {}deg",
+                    num(MAX_OVERHANG)
+                )),
+                fix: Some(Fix::Orient),
+            });
+        }
+    }
+
+    fn check_bed(&self, s: &Shape, c: &mut Check) {
+        let Some(bed) = self.bed else { return };
+        let (lo, hi) = s.bbox();
+        let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        c.note = Some(format!(
+            "{} × {} × {}mm",
+            num(round2(size[0])),
+            num(round2(size[1])),
+            num(round2(size[2]))
+        ));
+        // the slicer may turn it about z
+        let fits = |a: f64, b: f64| a <= b + 1e-6;
+        let xy = (fits(size[0], bed[0]) && fits(size[1], bed[1]))
+            || (fits(size[0], bed[1]) && fits(size[1], bed[0]));
+        if xy && fits(size[2], bed[2]) {
+            c.outcome = CheckOutcome::Pass;
+        } else {
+            c.outcome = CheckOutcome::Fail;
+            c.findings.push(Finding {
+                rule: c.rule,
+                message: format!(
+                    "the body is {} × {} × {}mm as printed; the bed is {} × {} × {}mm",
+                    num(round2(size[0])),
+                    num(round2(size[1])),
+                    num(round2(size[2])),
+                    num(bed[0]),
+                    num(bed[1]),
+                    num(bed[2])
+                ),
+                faces: Vec::new(),
+                help: Some("split it into parts, or print it turned (`make … rotate:`)".into()),
+                fix: Some(Fix::Orient),
+            });
+        }
+    }
 }
 
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// `name (description)` for a requirement in the report, or just the
-/// description when it is unbound.
-fn label(r: &Requirement) -> String {
-    let d = r.kind.describe();
-    if r.name == d {
-        d
+/// How a load runs relative to the layers, as printed.
+pub(crate) fn layer_note(dir: [f64; 3], up: [f64; 3]) -> String {
+    let c = dot(dir, up).abs().min(1.0);
+    if c > 0.9 {
+        "as printed it runs across the layers, where the layer bonds carry it".into()
+    } else if c < 0.1 {
+        "as printed it runs along the layers".into()
     } else {
-        format!("{} ({d})", r.name)
+        format!(
+            "as printed it runs at {}deg to the layers",
+            num(c.asin().to_degrees().round())
+        )
     }
-}
-
-fn links_note(r: &Requirement) -> Option<String> {
-    if r.links.is_empty() {
-        return None;
-    }
-    let l: Vec<String> = r
-        .links
-        .iter()
-        .map(|l| format!("{} (line {})", l.what, l.line))
-        .collect();
-    Some(format!("addressed by: {}", l.join(", ")))
 }
 
 impl Process for Fdm {
@@ -245,25 +363,29 @@ impl Process for Fdm {
         "generic machine values".into()
     }
 
-    fn value(&self, name: &str) -> Option<Quantity> {
-        Some(match name {
+    fn value(&self, name: &str) -> Option<Result<Quantity, String>> {
+        Some(Ok(match name {
             "process" => Quantity::Word("fdm"),
             "nozzle" => Quantity::Length(self.nozzle),
             "layer" => Quantity::Length(self.layer_base()),
-            // three perimeters
-            "min_wall" => Quantity::Length(round2(3.0 * self.nozzle)),
+            "min_wall" => Quantity::Length(self.min_wall()),
             "hole_fit" => Quantity::Length(self.hole_fit),
             "press_fit" => Quantity::Length(self.press_fit),
             "xy_tolerance" => Quantity::Length(self.xy_tolerance),
-            "max_overhang" => Quantity::Angle(45.0),
+            "max_overhang" => Quantity::Angle(MAX_OVERHANG),
+            "max_bridge" => Quantity::Length(self.max_bridge),
             "enclosure" => Quantity::Bool(self.enclosure),
             "hardened_nozzle" => Quantity::Bool(self.hardened_nozzle),
             _ => return None,
-        })
+        }))
     }
 
     fn value_names(&self) -> &'static [&'static str] {
         VALUES
+    }
+
+    fn make_labels(&self) -> &'static [&'static str] {
+        MAKE_LABELS
     }
 
     fn check_material(&self, id: &str) -> Result<(), String> {
@@ -286,70 +408,21 @@ impl Process for Fdm {
         Ok(())
     }
 
+    fn outputs(&self) -> &'static [Output] {
+        &[Output::Mesh("3mf")]
+    }
+
+    fn write(&self, ext: &str, _job: &Job) -> Result<Vec<u8>, String> {
+        Err(format!("fdm writes no `.{ext}` itself"))
+    }
+
     fn derive(&self, job: &Job) -> Derivation {
         let reqs = job.requirements;
-        let (available, mut reasons) = self.available();
-
-        // hard filters, one report line per material requirement
-        let mut candidates: Vec<&Material> = available.clone();
-        let mut hard_lines = Vec::new();
-        for r in reqs.iter().filter(|r| material_filter(&r.kind)) {
-            let out: Vec<String> = available
-                .iter()
-                .filter_map(|m| judge(m, &r.kind).err().map(|e| format!("{} ({e})", m.name)))
-                .collect();
-            candidates.retain(|m| judge(m, &r.kind).is_ok());
-            hard_lines.push(if out.is_empty() {
-                format!("{}: every material passes", label(r))
-            } else {
-                format!("{}: excludes {}", label(r), out.join(", "))
-            });
-        }
-        reasons.splice(0..0, hard_lines);
-
-        // soft ranking in written order
-        let mut narrowed = candidates.clone();
-        for r in reqs {
-            // only a choice between several candidates is worth a line
-            if narrowed.len() < 2 {
-                break;
-            }
-            let Some((_, prefers)) = narrowed.first().and_then(|m| score(m, &r.kind)) else {
-                continue;
-            };
-            let best = narrowed
-                .iter()
-                .map(|m| score(m, &r.kind).expect("score").0)
-                .max()
-                .expect("candidates");
-            narrowed.retain(|m| score(m, &r.kind).expect("score").0 == best);
-            reasons.push(format!(
-                "{}: {} ({prefers})",
-                label(r),
-                and_list(&names(&narrowed))
-            ));
-        }
-
-        let derived = narrowed.first().copied();
         let ov = job.overrides;
-        let picked: Option<&Material> = match &ov.material {
-            Some(id) => materials::lookup(id),
-            None => derived,
-        };
-        let material = picked.map(|m| Choice {
-            name: "material",
-            value: m.name.clone(),
-            overridden: ov.material.is_some(),
-            why: ov.material.as_ref().map(|_| match derived {
-                Some(d) => format!("derived: {}", d.name),
-                None => "nothing meets the hard requirements".into(),
-            }),
-        });
-        let also: Vec<String> = candidates
-            .iter()
-            .filter(|m| picked.is_none_or(|p| p.id != m.id))
-            .map(|m| m.name.clone())
-            .collect();
+        let (available, reasons) = self.available();
+        let chosen = ov.material.as_deref().and_then(materials::lookup);
+        let sel = rank::select(&available, reqs, reasons, chosen, NOUN);
+        let picked = sel.picked;
 
         // settings
         let loads: Vec<(&Requirement, Duty)> = reqs
@@ -435,62 +508,13 @@ impl Process for Fdm {
 
         // statuses, in written order
         let mut statuses = Vec::new();
-        let material_reqs: Vec<&Requirement> =
-            reqs.iter().filter(|r| material_filter(&r.kind)).collect();
         for r in reqs {
             let mut notes = Vec::new();
             let status = match &r.kind {
-                k if material_filter(k) => match picked {
-                    Some(m) => match judge(m, k) {
-                        Ok(d) => {
-                            notes.push(format!("{}: {d}", m.name));
-                            Status::Met
-                        }
-                        Err(e) => {
-                            notes.push(format!("{}: {e}", m.name));
-                            if ov.material.is_some() {
-                                notes.push(
-                                    "the material is set by `material:` on the `make` line".into(),
-                                );
-                            }
-                            Status::Violated
-                        }
-                    },
-                    None => {
-                        let alone = available.iter().any(|m| judge(m, k).is_ok());
-                        if alone {
-                            let others: Vec<String> = material_reqs
-                                .iter()
-                                .filter(|o| o.line != r.line || o.name != r.name)
-                                .map(|o| o.name.clone())
-                                .collect();
-                            notes.push(format!(
-                                "no FDM material this target has meets it together with {}",
-                                and_list(&others)
-                            ));
-                        } else {
-                            notes.push("no FDM material this target has meets it".into());
-                        }
-                        Status::Violated
-                    }
-                },
-                ReqKind::Accuracy { tol } => {
-                    if *tol + 1e-9 >= self.xy_tolerance {
-                        notes.push(format!(
-                            "this target holds ±{}mm in xy",
-                            num(self.xy_tolerance)
-                        ));
-                        Status::Met
-                    } else {
-                        notes.push(format!(
-                            "this target holds ±{}mm in xy; required ±{}mm",
-                            num(self.xy_tolerance),
-                            num(*tol)
-                        ));
-                        notes.push("options: relax `tol:`, or a more accurate target".into());
-                        Status::Violated
-                    }
+                k if rank::material_filter(k) => {
+                    sel.material_status(r, reqs, &available, NOUN, &mut notes)
                 }
+                ReqKind::Accuracy { tol } => accuracy_status(*tol, self.xy_tolerance, &mut notes),
                 ReqKind::Weight { max } => match (job.volume, picked) {
                     (Some(v), Some(m)) => {
                         let solid = v / 1000.0 * m.density;
@@ -519,24 +543,26 @@ impl Process for Fdm {
                         Status::Unverified
                     }
                 },
-                ReqKind::Load { .. } | ReqKind::Flex(_) => {
-                    notes.push(match r.kind {
-                        ReqKind::Load { .. } => "no strength estimate for this shape".into(),
-                        _ => "no deflection estimate for this shape".to_string(),
-                    });
-                    if let ReqKind::Load { .. } = r.kind
-                        && ov.perimeters.is_none()
-                    {
+                ReqKind::Load { dir, .. } => {
+                    notes.push("no strength estimate for this shape".into());
+                    if ov.perimeters.is_none() {
                         notes.push(format!(
                             "settings: perimeters {perimeters}, infill {} % {pattern}",
                             num(infill)
                         ));
                     }
-                    if let Some(n) =
-                        ranking_note(r, reqs, ov.material.is_some(), picked, &candidates)
-                    {
-                        notes.push(n);
+                    if let Some(d) = dir {
+                        notes.push(format!("orientation: {}", layer_note(*d, job.up)));
                     }
+                    notes.extend(sel.ranking(r, reqs));
+                    if r.links.is_empty() {
+                        notes.push("nothing links to it with `for:`".into());
+                    }
+                    Status::Unverified
+                }
+                ReqKind::Flex(_) => {
+                    notes.push("no deflection estimate for this shape".into());
+                    notes.extend(sel.ranking(r, reqs));
                     if r.links.is_empty() {
                         notes.push("nothing links to it with `for:`".into());
                     }
@@ -553,104 +579,33 @@ impl Process for Fdm {
                     notes.push("no cost preference".into());
                     Status::Met
                 }
-                ReqKind::Cost(Cost::Low) => {
-                    match ranking_note(r, reqs, ov.material.is_some(), picked, &candidates) {
-                        Some(n) if n.starts_with("traded") => {
-                            notes.push(n);
-                            Status::TradedOff
-                        }
-                        _ => {
-                            if let Some(m) = picked {
-                                notes.push(format!(
-                                    "{}: the cheapest material that meets the hard requirements",
-                                    m.name
-                                ));
-                            }
-                            Status::Met
-                        }
-                    }
-                }
+                ReqKind::Cost(Cost::Low) => sel.cost_status(r, reqs, NOUN, &mut notes),
                 ReqKind::Quantity(_) => {
                     notes.push("fdm doesn't use quantity".into());
                     Status::Unverified
                 }
                 _ => Status::Unverified,
             };
-            let status = if status == Status::Unverified
-                && matches!(r.kind, ReqKind::Flex(_))
-                && notes.iter().any(|n| n.starts_with("traded"))
-            {
-                Status::TradedOff
-            } else {
-                status
-            };
-            notes.extend(links_note(r));
-            statuses.push(ReqStatus {
-                name: r.name.clone(),
-                line: r.line,
-                status,
-                notes,
-            });
+            statuses.push(finish(r, status, notes));
         }
 
         Derivation {
             process: "fdm",
             source: self.source(),
-            material,
-            reasons,
-            also,
+            material: sel.choice(NOUN),
+            reasons: sel.reasons,
+            also: sel.also,
             settings,
             statuses,
+            checks: self.checks(job),
         }
-    }
-}
-
-/// How a ranking requirement fared: chosen for it, or traded off against
-/// one written before it (or a `material:` override).
-fn ranking_note(
-    r: &Requirement,
-    reqs: &[Requirement],
-    overridden: bool,
-    picked: Option<&Material>,
-    candidates: &[&Material],
-) -> Option<String> {
-    let m = picked?;
-    let (mine, prefers) = score(m, &r.kind)?;
-    let best = candidates
-        .iter()
-        .filter_map(|c| score(c, &r.kind).map(|s| s.0))
-        .max()
-        .unwrap_or(mine);
-    if mine >= best {
-        Some(format!("material ranked for it ({prefers})"))
-    } else {
-        let better: Vec<String> = candidates
-            .iter()
-            .filter(|c| score(c, &r.kind).is_some_and(|s| s.0 == best))
-            .map(|c| c.name.clone())
-            .collect();
-        let by = if overridden {
-            "`material:` on the `make` line".to_string()
-        } else {
-            // the first ranking requirement written before this one
-            reqs.iter()
-                .take_while(|o| !std::ptr::eq(*o, r))
-                .find(|o| score(m, &o.kind).is_some())
-                .map(|o| format!("`{}`, written before it,", o.name))
-                .unwrap_or_else(|| "the table order".into())
-        };
-        Some(format!(
-            "traded off: {} would be {prefers}; {by} chose {}",
-            and_list(&better),
-            m.name
-        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Link, Overrides};
+    use crate::{Cost, Environment, Link, Overrides};
 
     fn req(name: &str, kind: ReqKind) -> Requirement {
         Requirement {
@@ -663,10 +618,8 @@ mod tests {
 
     fn derive(t: &Fdm, reqs: &[Requirement], ov: &Overrides) -> Derivation {
         t.derive(&Job {
-            body: "b",
-            requirements: reqs,
-            overrides: ov,
             volume: Some(10_000.0),
+            ..Job::new("b", reqs, ov)
         })
     }
 
@@ -718,6 +671,7 @@ mod tests {
                 force: 10.0,
                 duty: Duty::Impact,
                 on: false,
+                dir: None,
             },
         );
         let cheap = req("cheap", ReqKind::Cost(Cost::Low));
@@ -800,8 +754,8 @@ mod tests {
     #[test]
     fn values_and_materials() {
         let t = Fdm::default();
-        assert_eq!(t.value("min_wall"), Some(Quantity::Length(1.2)));
-        assert_eq!(t.value("process"), Some(Quantity::Word("fdm")));
+        assert_eq!(t.value("min_wall"), Some(Ok(Quantity::Length(1.2))));
+        assert_eq!(t.value("process"), Some(Ok(Quantity::Word("fdm"))));
         assert!(t.check_material("petg").is_ok());
         assert!(t.check_material("wood").is_err());
         let t = Fdm {

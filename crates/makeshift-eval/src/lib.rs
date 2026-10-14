@@ -25,6 +25,7 @@ mod members;
 mod offset;
 pub mod provenance;
 pub mod refwriter;
+pub mod remedy;
 pub mod render;
 pub mod sketch;
 pub mod solver;
@@ -94,6 +95,9 @@ pub struct Outcome {
     /// `make`, the derived material and settings and each requirement's
     /// status. Empty for a plain geometry file.
     pub intent: makeshift_make::Report,
+    /// The `make` statements (spec §16.3), in source order: what `render`
+    /// writes for them.
+    pub makes: Vec<manufacture::MakeReq>,
 }
 
 /// Whether a reference is a face or an edge set.
@@ -353,6 +357,7 @@ fn run(
             diagnostics: warnings,
         });
     }
+    let makes = ev.make_reqs();
     Ok((
         Outcome {
             refs: ev.final_refs(),
@@ -377,6 +382,7 @@ fn run(
             ref_counts: std::mem::take(&mut ev.ref_counts),
             base_dir: opts.base_dir.clone(),
             intent: std::mem::take(&mut ev.intent),
+            makes,
         },
         std::mem::take(&mut ev.probe_results),
     ))

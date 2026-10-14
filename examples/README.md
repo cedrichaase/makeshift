@@ -30,7 +30,8 @@ makeshift fmt --check examples
 | `12_wall_hook` | single or double hook | `if … then … else`, `mirror`, placing primitives at a face centre |
 | `13_gridfinity_baseplate` | gridfinity baseplate | a helper body subtracted from another, a macro with `if`/`else` and a nested `for`, drafted extrusions that overshoot on purpose, region arithmetic on list elements, filleting edges between two generator-named face sets |
 | `14_coaster` | coaster and plaque with an emblem | `svg` import (`emblem.svg`) in sketches on faces, scaled with `w:`, engraved with `cut` and raised with `extrude` |
-| `15_bearing_block` | 608 bearing block | manufacturing intent (§16): requirements, `require`, `for:` links before and after their requirement, an `fdm` target's values in geometry, `make` |
+| `15_bearing_block` | 608 bearing block | manufacturing intent (§16): requirements, `require`, `for:` links before and after their requirement, an `fdm` target's values in geometry, `make` with a print orientation from `makeshift remedies` |
+| `16_tool_rack` | laser-cut screwdriver rack | a `laser` target (§16.3): stock, the plate thickness from `cutter.thickness`, `for:` on a value binding, a kerf-aware press fit; `make` writes SVG and DXF |
 
 ## What writing the corpus changed in the spec
 

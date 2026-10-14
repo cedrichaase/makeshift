@@ -77,7 +77,9 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "scale": ["by"],
     // manufacturing intent (§16)
     Statement "require": [],
-    Statement "make": ["with", "material", "perimeters", "infill", "layer"],
+    Statement "make": [
+        "with", "material", "stock", "perimeters", "infill", "layer", "rotate",
+    ],
     Requirement "environment": [],
     Requirement "temperature": ["min", "max"],
     Requirement "chemical": [],
@@ -91,8 +93,9 @@ pub static SIGNATURES: &[Signature] = sigs![
     Requirement "quantity": [],
     Process "fdm": [
         "via", "nozzle", "enclosure", "hardened_nozzle", "materials", "hole_fit", "press_fit",
-        "xy_tolerance",
+        "xy_tolerance", "bed", "max_bridge",
     ],
+    Process "laser": ["via", "stock", "kerf", "xy_tolerance", "bed"],
     // standard library (§6.5, §9, §10.1)
     Function "grid": ["count", "pitch", "at"],
     Function "polar": ["count", "r", "start"],
@@ -137,6 +140,8 @@ pub enum Words {
     Fixed(&'static [&'static str]),
     /// A material id of the bundled table (`pla`, `petg`, ...).
     Materials,
+    /// A laser stock id of the bundled table (`plywood_6mm`, ...).
+    Stock,
 }
 
 /// The words `cmd` takes in `label` (`None`: its subject).
@@ -151,13 +156,14 @@ pub fn words(cmd: &str, label: Option<&str>) -> Option<Words> {
         ("finish", None) => Fixed(&["visible", "smooth"]),
         ("cost", None) => Fixed(&["low", "any"]),
         ("fdm", Some("materials")) | ("make", Some("material")) => Materials,
+        ("laser", Some("stock")) | ("make", Some("stock")) => Stock,
         _ => return None,
     })
 }
 
 /// Process names: a target command, and in an expression the process's
 /// name as a symbol (`if target.process == fdm`, spec §16.3).
-pub const PROCESSES: &[&str] = &["fdm"];
+pub const PROCESSES: &[&str] = &["fdm", "laser"];
 
 #[cfg(test)]
 mod tests {

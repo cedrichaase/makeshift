@@ -504,7 +504,7 @@ impl Checker {
                 if let Some(t) = n.ident() {
                     let word = match w {
                         Words::Fixed(ws) => ws.contains(&t.text()),
-                        Words::Materials => true,
+                        Words::Materials | Words::Stock => true,
                     };
                     if word && !self.is_bound(t.text()) {
                         return;

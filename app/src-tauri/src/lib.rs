@@ -28,6 +28,9 @@
 //!   `param_list`: text-only editor services (`edit.rs`): rename, delete a
 //!   feature and its dependants, formatting GUI-written statements, the
 //!   customizer's params (spec §13).
+//! - `freehand(points, grid, source)` → `FreehandRow`s: what a stroke drawn
+//!   with the Freehand tool could be written as, best first
+//!   (`makeshift-freehand`, ADR 0005). No kernel, so it works on iOS too.
 //! - `easter_eggs()` → which easter eggs `makeshift.ini` in the app config
 //!   directory switches on (`easter_eggs.rs`).
 //! - `log`, `bench_config`, `app_ready`, `quit`: spike instrumentation, so
@@ -388,6 +391,11 @@ async fn param_list(source: String) -> Vec<edit::ParamRow> {
     edit::params(&source)
 }
 
+#[tauri::command]
+async fn freehand(points: Vec<[f64; 2]>, grid: f64, source: String) -> Vec<edit::FreehandRow> {
+    edit::freehand(&points, grid, &source)
+}
+
 /// A synthetic mesh of about `triangles` triangles (benchmark).
 #[tauri::command]
 async fn bench_mesh(triangles: usize) -> Response {
@@ -479,6 +487,7 @@ pub fn run() {
             unresolved_uses,
             format_touched,
             param_list,
+            freehand,
             easter_eggs::easter_eggs,
             bench_mesh,
             bench_mesh_json,

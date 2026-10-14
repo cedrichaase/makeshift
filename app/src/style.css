@@ -141,6 +141,8 @@ button, select {
   flex-wrap: wrap;
 }
 .context-bar[hidden], .edge-handle[hidden] { display: none; }
+.freehand-chip { z-index: 3; max-width: min(560px, calc(100% - 16px)); }
+.freehand-chip button.keep:not(.active) { color: var(--muted); }
 .context-bar .segmented { display: flex; }
 .context-bar .segmented button { border-radius: 0; }
 .context-bar .segmented button:first-child { border-radius: 5px 0 0 5px; }

@@ -275,6 +275,7 @@ dependencies = [
  "codespan-reporting",
  "makeshift-eval",
  "makeshift-fmt",
+ "makeshift-freehand",
  "makeshift-kernel",
  "makeshift-syntax",
  "serde_json",
@@ -285,6 +286,7 @@ name = "makeshift-eval"
 version = "0.0.1"
 dependencies = [
  "makeshift-fmt",
+ "makeshift-freehand",
  "makeshift-kernel",
  "makeshift-syntax",
  "rustybuzz",
@@ -296,6 +298,13 @@ name = "makeshift-fmt"
 version = "0.0.1"
 dependencies = [
  "makeshift-syntax",
+]
+
+[[package]]
+name = "makeshift-freehand"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

@@ -212,6 +212,24 @@ export async function benchConfig(): Promise<string | null> {
 }
 
 /** Easter eggs switched on in `makeshift.ini` (`easter_eggs.rs`); in a browser, by `?clippy`. */
+/** One way to write a freehand stroke (`makeshift-freehand`, ADR 0005). */
+export interface FreehandRow {
+  kind: string;
+  title: string;
+  score: number;
+  /** One statement per line, line names fresh in the source. */
+  statements: string[];
+  /** The shape to preview, in sketch coordinates. */
+  outline: [number, number][];
+  closed: boolean;
+}
+
+/** What a stroke (sketch coordinates, mm) could be written as, best first; nothing outside Tauri. */
+export async function recognizeStroke(points: [number, number][], grid: number, source: string): Promise<FreehandRow[]> {
+  if (!inTauri) return [];
+  return invoke<FreehandRow[]>("freehand", { points, grid, source });
+}
+
 export async function easterEggs(): Promise<{ clippy: boolean }> {
   if (inTauri) return invoke<{ clippy: boolean }>("easter_eggs");
   return { clippy: new URLSearchParams(location.search).has("clippy") };

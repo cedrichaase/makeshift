@@ -5,10 +5,12 @@
 //! makeshift fmt --suggest-refs [--write] FILES...
 //! makeshift check FILES...
 //! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
+//! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! ```
 
 mod check;
+mod freehand;
 mod intents;
 mod render;
 mod report;
@@ -41,6 +43,13 @@ Usage:
       default only rewrites that keep the shape exactly; --near also lists
       shapes drawn by eye made exact (they change the shape slightly).
       --apply ID writes one into FILE.
+  makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
+      Recognise a stroke drawn with the app's Freehand tool and list what
+      it could be written as, best first: a circle, a rect, a right
+      triangle with its lock, ... The chip's copy button gives the JSON,
+      {\"grid\": 1, \"points\": [[x, y], ...]} in sketch coordinates; `-`
+      reads it from standard input. With --source, new line names avoid
+      the names FILE already uses.
   makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]... [--tolerance MM] [-q]
       Evaluate FILE and write its exports (spec §11). With -o, every
       exported body goes into OUT (.3mf, .stl or .step); otherwise each `export`
@@ -61,6 +70,7 @@ fn main() -> ExitCode {
         "fmt" => fmt(rest, &mut reporter),
         "check" => check(rest, &mut reporter),
         "intents" => intents::intents(rest, &mut reporter),
+        "freehand" => freehand::freehand(rest),
         "render" => render::render(rest, &mut reporter),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

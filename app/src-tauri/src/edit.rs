@@ -1,7 +1,8 @@
 //! Text-only editor services (spec §13), on the syntax tree, no kernel:
 //! rename, delete a statement, delete dependants, range formatting of
 //! GUI-written edits, and the params for the customizer. Offsets in and out
-//! are UTF-16 (CodeMirror positions).
+//! are UTF-16 (CodeMirror positions). Also freehand shape recognition,
+//! which needs no kernel either.
 
 use makeshift_syntax::{TextRange, TextSize};
 use serde::Serialize;
@@ -363,4 +364,36 @@ mod tests {
         assert_eq!(String::from_utf16(&u[n.from as usize..n.to as usize]).unwrap(), "4");
         assert_eq!(n.unit, "mm");
     }
+}
+
+/// One way to write a stroke drawn with the Freehand tool (ADR 0005).
+#[derive(Debug, Clone, Serialize)]
+pub struct FreehandRow {
+    pub kind: &'static str,
+    pub title: String,
+    pub score: f64,
+    /// One statement per line, line names fresh in `source`.
+    pub statements: Vec<String>,
+    /// The shape to preview, in sketch coordinates.
+    pub outline: Vec<[f64; 2]>,
+    pub closed: bool,
+}
+
+/// What a stroke (sketch coordinates, mm) could be written as, best first.
+pub fn freehand(points: &[[f64; 2]], grid: f64, source: &str) -> Vec<FreehandRow> {
+    let o = makeshift_freehand::Options { grid };
+    makeshift_freehand::recognize(points, &o)
+        .into_iter()
+        .map(|c| {
+            let (outline, closed) = c.outline();
+            FreehandRow {
+                kind: c.kind,
+                statements: c.statements(source),
+                title: c.title,
+                score: c.score,
+                outline,
+                closed,
+            }
+        })
+        .collect()
 }

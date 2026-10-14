@@ -7,6 +7,22 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Freehand tool: draw a shape, get the real one** (design doc §5.2,
+  ADR 0005). With the Freehand tool (F, ✎ in the tool strip) a shape is
+  drawn by hand on a face or a datum plane. Lifting the pointer offers
+  what it looks like, best first: a line or chained lines, a circle, a
+  rect or square (tilted with `angle:`), a right triangle (three chained
+  lines with their right angle locked), an equilateral triangle or a
+  regular polygon (`polygon sides: n`), any polygon as chained lines, or
+  "keep freehand" as a simplified `polyline`. The first is previewed;
+  click, 1–5 or Enter writes one, like the shape tools, with round values
+  close to what was drawn (40 × 25, not 38.7 × 26.1); Esc drops the
+  stroke. Holding still at the end of a stroke takes the best shape
+  straight away. ⧉ copies the stroke. Works with every pointer for now.
+  Recognition is the new kernel-free crate `makeshift-freehand`, so it
+  runs on iOS too, and `makeshift freehand STROKE.json` replays a copied
+  stroke from the command line. The app's `selftest-freehand` bench mode
+  draws, picks, holds and drops strokes through the real UI.
 - **`scale` feature** (spec §7.1). `scale by: 2` or `scale by: (1, 1, 0.1)`
   scales the body about the world origin, uniformly or along each axis
   (OCCT `BRepBuilderAPI_GTransform`), which is how OpenSCAD's

@@ -159,6 +159,7 @@ triangles) to stderr and quits.
 | `src/intents.ts` | the Simplify panel: verified intent suggestions (ADR 0003) |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
 | `src/selftest-lines.ts` | the `selftest-lines` bench mode |
+| `src/freehand.ts` | the Freehand tool's suggestion chip and stroke helpers (ADR 0005); recognition is the `freehand` command (`makeshift-freehand`) |
 | `src/examples.ts` | example picker sources (demos and the corpus) |
 | `src/bench.ts` | spike measurements |
 | `src/pointer-log.ts` | logs pen/touch Pointer Events (pressure, tilt, hover) |
@@ -225,7 +226,10 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   selects a face and rests on Whole feature, shows a caret reference: each
   highlight read back from the real canvas),
   `selftest-svg` (example 14 finds its `emblem.svg`; an imported `svg` is
-  moved and extruded from the bed, and cut into a face in sketch mode), and
+  moved and extruded from the bed, and cut into a face in sketch mode),
+  `selftest-freehand` (a rough right triangle on a face picked from the
+  chip, a rough circle on the bed held at its end, a rough rect dropped
+  with Esc), and
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.

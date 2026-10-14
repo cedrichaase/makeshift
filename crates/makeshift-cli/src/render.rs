@@ -111,8 +111,11 @@ pub fn run(args: &[String], reporter: &mut Reporter, only_makes: bool) -> Result
                     }
                 ),
                 None if f.path.to_string_lossy().ends_with(".order.md") => "order sheet".into(),
-                None if f.make.is_some() => "cut outline".into(),
-                None => "B-rep".into(),
+                None if render::is_step(&f.path) => "B-rep".into(),
+                None => match f.make.map(|i| outcome.makes[i].process.name()) {
+                    Some("cnc_router") => "a layer per depth".into(),
+                    _ => "cut outline".into(),
+                },
             };
             reporter.note(&format!(
                 "wrote {} ({}; {what})",

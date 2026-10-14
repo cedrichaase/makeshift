@@ -235,7 +235,7 @@ fn profile_errors_point_at_via() {
         (
             "x/svc",
             "[profile]\nname = \"X\"\nkind = \"service\"\nprocess = \"sls\"\n",
-            "unsupported: service profiles",
+            "is a service: someone else makes the part, so write `service via: \"x/svc\"`",
         ),
         (
             "x/mat",

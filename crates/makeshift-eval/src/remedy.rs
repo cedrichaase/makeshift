@@ -560,14 +560,16 @@ fn radius(
         return out;
     };
     // after the body's last statement, at its indentation
+    let name = &o.bodies[body].name;
     let Some(block) = tree
         .descendants()
-        .find(|n| trim(n) == o.bodies[body].range)
-        .and_then(|n| n.descendants().find(|c| c.kind() == SyntaxKind::BLOCK))
+        .filter_map(ast::Body::cast)
+        .find(|b| b.name().is_some_and(|n| n.text() == name))
+        .and_then(|b| b.block())
     else {
         return out;
     };
-    let Some(last) = block.children().filter(is_statement).last() else {
+    let Some(last) = block.syntax().children().last() else {
         return out;
     };
     let at = trim(&last);

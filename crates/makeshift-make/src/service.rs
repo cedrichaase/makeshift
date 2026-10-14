@@ -175,6 +175,10 @@ impl Service {
 }
 
 impl Process for Service {
+    fn check_finish(&self, id: &str) -> Result<(), String> {
+        Service::check_finish(self, id)
+    }
+
     fn name(&self) -> &'static str {
         self.inner.name()
     }
@@ -221,11 +225,8 @@ impl Process for Service {
             }
             d.settings.push(f.clone());
         }
-        let exts: Vec<&str> = self.outputs.iter().map(|o| o.ext()).collect();
-        d.details.push(format!("upload: {}", exts.join(", ")));
-        if let Some(u) = &self.info.url {
-            d.details.push(format!("url: {u}"));
-        }
+        // the upload and the url are the order sheet's rows, not details of
+        // the material
         for (r, s) in job.requirements.iter().zip(d.statuses.iter_mut()) {
             match (&r.kind, &finish) {
                 (ReqKind::Finish(Finish::Smooth), Some(f)) if f.value.contains("smooth") => {
@@ -300,7 +301,11 @@ mod tests {
         let f = d.settings.iter().find(|c| c.name == "finish").unwrap();
         assert_eq!(f.value, "raw");
         assert!(d.pins.contains(&("finish", "raw".to_string())));
-        assert!(d.details.contains(&"upload: 3mf, step".to_string()));
+        assert_eq!(
+            t.outputs(),
+            vec![Output::Mesh("3mf"), Output::Step],
+            "from `upload`"
+        );
         assert!(d.source.starts_with("service "));
         // a smooth finish chooses vapor smoothing and is met
         let reqs = [

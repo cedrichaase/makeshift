@@ -1,0 +1,34 @@
+makeshift 0.1
+
+# A 1u keycap for an MX-style switch, printed in resin on an Elegoo Saturn
+# 4 Ultra 16K. Shows: a resin target with a bundled profile (spec §16.8),
+# `finish smooth` (a finer layer), and a cross socket widened by the
+# printer's own hole allowance (`printer.hole_fit`).
+
+printer = resin via: "elegoo/saturn-4-ultra-16k"
+
+param size = 18mm
+param height = 8mm
+param wall = 1.2mm min: printer.min_wall for: printer
+
+# The MX stem is a cross of two 1.17 x 4.1 mm arms
+arm = 1.17mm + printer.hole_fit for: printer
+reach = 4.1mm + printer.hole_fit for: printer
+
+body cap
+  smooth = finish smooth
+  cost low
+
+  b = box size: (size, size, height)
+  fillet b.edges.parallel(z) r: 2
+  shell thickness: wall open: b.bottom
+
+  stem = cylinder d: 5.8 h: height - wall at: (0, 0, 0)
+  sketch along on: stem.bottom
+    rect size: (arm, reach)
+  cut along depth: 3.6mm
+  sketch across on: stem.bottom
+    rect size: (reach, arm)
+  cut across depth: 3.6mm
+
+make cap with: printer

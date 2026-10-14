@@ -23,6 +23,10 @@ use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, erange};
 use crate::value::{Dim, Num, Value};
 
+/// Applies a service's `materials:` or `stock:` ids through a setter.
+type Narrow<'a> =
+    dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()> + 'a;
+
 /// A requirement made by a requirement command.
 #[derive(Clone, Debug)]
 pub(crate) struct ReqRec {
@@ -462,12 +466,19 @@ impl Evaluator<'_> {
                         args.head_range,
                     );
                 };
-                Arc::new(self.service(&args, p)?)
+                // a target is shared within one evaluation, never across threads
+                #[allow(clippy::arc_with_non_send_sync)]
+                let s = Arc::new(self.service(&args, p)?);
+                s
             }
             "resin" => Arc::new(self.configured(&args, profile, Resin::generic)?),
             "cnc_router" => Arc::new(self.configured(&args, profile, Router::generic)?),
-            "sls" => Arc::new(self.configured(&args, profile, || Powder::generic_for("sls"))?),
-            "mjf" => Arc::new(self.configured(&args, profile, || Powder::generic_for("mjf"))?),
+            "sls" => Arc::new(self.configured(&args, profile, || {
+                Powder::generic_for("sls").unwrap_or_else(Powder::generic)
+            })?),
+            "mjf" => Arc::new(self.configured(&args, profile, || {
+                Powder::generic_for("mjf").unwrap_or_else(Powder::generic)
+            })?),
             "laser" => {
                 let base = match profile {
                     Some(p) => Laser::from_profile(p).map_err(|e| self.profile_err(&args, e))?,
@@ -754,7 +765,7 @@ impl Evaluator<'_> {
         &self,
         args: &Args,
         p: &Arc<Profile>,
-        narrow: &dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()>,
+        narrow: &Narrow,
         label: &str,
     ) -> EResult<T> {
         let mut t = T::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;

@@ -292,17 +292,37 @@ fn syntax_vocabulary_matches_the_make_crate() {
         signature("laser").unwrap().labels[1..],
         *makeshift_make::laser::LABELS
     );
+    // the processes that read their own labels (§16.8)
+    use makeshift_make::Configure;
+    fn names<T: Configure>() -> Vec<&'static str> {
+        T::labels().iter().map(|(n, _)| *n).collect()
+    }
+    for (cmd, labels) in [
+        ("resin", names::<makeshift_make::Resin>()),
+        ("cnc_router", names::<makeshift_make::Router>()),
+        ("sls", names::<makeshift_make::Powder>()),
+        ("mjf", names::<makeshift_make::Powder>()),
+    ] {
+        assert_eq!(signature(cmd).unwrap().labels[1..], labels[..], "{cmd}");
+    }
     // every process's `make` labels are in the signature
     let make = signature("make").unwrap().labels;
     for p in [
         &makeshift_make::Fdm::default() as &dyn makeshift_make::Process,
         &makeshift_make::Laser::default(),
+        &makeshift_make::Resin::generic(),
+        &makeshift_make::Router::generic(),
+        &makeshift_make::Powder::generic(),
     ] {
         for l in p.make_labels() {
             assert!(make.contains(l), "{l}");
         }
     }
-    assert_eq!(makeshift_syntax::signatures::PROCESSES, ["fdm", "laser"]);
+    assert!(make.contains(&"finish"), "a service's");
+    assert_eq!(
+        makeshift_syntax::signatures::PROCESSES,
+        ["fdm", "laser", "resin", "cnc_router", "sls", "mjf"]
+    );
 }
 
 #[test]

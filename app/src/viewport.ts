@@ -129,6 +129,8 @@ export interface PointerTool {
   move(e: PointerEvent): void;
   up(e: PointerEvent, cancelled: boolean): void;
   orbitStarted?(): void;
+  /** The CSS cursor while the tool is armed; null leaves the viewport's own. */
+  cursor?(): string | null;
 }
 
 const COLORS = {
@@ -1082,7 +1084,8 @@ export class Viewport {
     if (item === this.hovered || (item && this.hovered && sameItem(item, this.hovered))) return;
     this.hovered = item;
     this.refreshOverlays();
-    this.renderer.domElement.style.cursor = item?.kind === "face" && hit?.face && dragEdit(hit.face) ? "grab" : "default";
+    this.renderer.domElement.style.cursor =
+      this.tool?.cursor?.() ?? (item?.kind === "face" && hit?.face && dragEdit(hit.face) ? "grab" : "default");
     this.cb.hoverChanged(item);
     this.requestRender();
   }
@@ -1272,7 +1275,7 @@ export class Viewport {
     const d = this.drag!;
     this.drag = null;
     this.mode = "none";
-    this.renderer.domElement.style.cursor = "default";
+    this.renderer.domElement.style.cursor = this.tool?.cursor?.() ?? "default";
     this.hideHud();
     if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 4) {
       // Not a drag but a click on a draggable face: select like any click,

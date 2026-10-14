@@ -88,6 +88,21 @@ const DATUM: Record<DatumPlane, PlaneFrame> = {
   xz: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1], n: [0, -1, 0] },
   yz: { origin: [0, 0, 0], u: [0, 1, 0], v: [0, 0, 1], n: [1, 0, 0] },
 };
+/**
+ * The drawing tools' cursor: a dot with hairlines, hotspot at its centre,
+ * white over a dark outline so it reads on the background and on parts.
+ */
+const POINT_CURSOR = (() => {
+  const hair = "M12 2v6M12 16v6M2 12h6M16 12h6";
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">` +
+    `<path d="${hair}" stroke="#15181d" stroke-width="3" stroke-linecap="round"/>` +
+    `<path d="${hair}" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>` +
+    `<circle cx="12" cy="12" r="2.5" fill="#fff" stroke="#15181d" stroke-width="1.2"/>` +
+    `</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`;
+})();
+
 const GRIDS = [0.1, 0.5, 1, 5, 10];
 
 export interface SketchToolDeps {
@@ -256,7 +271,12 @@ export class SketchTool implements PointerTool {
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
     this.showDatum();
-    this.d.viewport.renderer.domElement.style.cursor = t === "select" ? "default" : "crosshair";
+    this.d.viewport.renderer.domElement.style.cursor = this.cursor() ?? "default";
+  }
+
+  /** Drawing tools show a point, not the viewport's hand over draggable faces. */
+  cursor(): string | null {
+    return this.tool === "select" ? null : POINT_CURSOR;
   }
 
   /** The datum plane for shapes drawn off the model (design doc §5.1). */

@@ -1,10 +1,15 @@
-// Moving a sketch on its plane, and centring it on what it sits on (design
-// doc §5.3, §5.4): the face's outline (or a hole in it) and the rectangles
-// and circles of other sketches on the same plane. Snaps write literals, not
-// constraints. Pure, so the snap and the text plan are unit-tested.
+// Moving a sketch on its plane, and where it snaps (design doc §5.3, §5.4):
+// - centred on the face it sits on, a hole in it, or a rectangle or circle
+//   of another sketch on the same plane, or on one of their centre lines;
+// - flush with a straight edge of the face (its outline or a hole's);
+// - on a quarter line of the face, when the sketch fits twice across it;
+// - mirrored across one of the face's centre lines from an identical
+//   sketch (drawn, or under an extrude or cut) on the same face.
+// Snaps write literals, not constraints. Pure, so the snap and the text
+// plan are unit-tested.
 
 import type { TextChange } from "./editor";
-import type { MeshData, NumSpan, PlaneFrame, PointEdit, SketchRow, XformEdit } from "./mesh";
+import type { MeshData, NumSpan, PlaneFrame, PointEdit, Region2, SketchRow, XformEdit } from "./mesh";
 import { formatLiteral, parseLiteral } from "./numbers";
 
 export type P2 = [number, number];
@@ -25,62 +30,212 @@ export type SnapTarget =
 export type Guide =
   /** Concentric with a circle: its centre and a radius. */
   | { kind: "radius"; c: P2; r: number }
-  /** Centred between two opposite edges: the line joining their midpoints. */
-  | { kind: "axis"; a: P2; b: P2 };
+  /** Centred between two opposite edges (or on a quarter line): the line across, edge to edge. */
+  | { kind: "axis"; a: P2; b: P2 }
+  /** Flush with a face edge: the edge. */
+  | { kind: "edge"; a: P2; b: P2 }
+  /** Mirrored: the mirror line (`a`–`b`), and the two centres it swaps (`from`, the other sketch; `to`). */
+  | { kind: "mirror"; a: P2; b: P2; from: P2; to: P2 }
+  /** A line that can be snapped to, shown faintly while dragging (centre and quarter lines). */
+  | { kind: "helper"; a: P2; b: P2 };
 
 export interface Snapped {
   p: P2;
   guides: Guide[];
-  /** "b.top", "sketch2 (across)"… for the HUD; empty when nothing snapped. */
+  /** "centred on b.top", "flush with an edge of b.top"… for the HUD; empty when nothing snapped. */
   on: string[];
+  /** Faint lines of the face under the sketch, shown while dragging whether snapped or not. */
+  helpers: Guide[];
+}
+
+/** A face on the sketch's plane, in its (u, v) coordinates. */
+export interface FaceGeom {
+  label: string;
+  outer: P2[];
+  holes: P2[][];
+  /** The middle of the face's box, and the box's axes: along its longest straight edge, and across. */
+  c: P2;
+  axes: [P2, P2];
+  /** Half the box's size along each axis. */
+  half: [number, number];
+  /** Straight B-rep edges; `out` points away from the face's material. */
+  edges: { a: P2; b: P2; out: P2 }[];
+}
+
+/** Another sketch the moving one may mirror: its centre and shape. */
+export interface Partner {
+  label: string;
+  c: P2;
+  shape: ShapeSig;
+}
+
+/** What a drag snaps against, gathered once when it starts. */
+export interface SnapScene {
+  targets: SnapTarget[];
+  faces: FaceGeom[];
+  partners: Partner[];
+}
+
+/** The sketch being moved, as it was at the press. */
+export interface Mover {
+  c0: P2;
+  /** Every point of its outline (regions and entities), for its extent. */
+  outline: P2[];
+  shape: ShapeSig | null;
+}
+
+/** A line the centre can snap onto: `dot(c, n) = off`, while `|dot(c - o, d)| <= half`. */
+interface LineSnap {
+  n: P2;
+  off: number;
+  d: P2;
+  o: P2;
+  half: number;
+  guide: Guide;
+  on: string;
+}
+
+interface PointSnap {
+  p: P2;
+  guides: Guide[];
+  on: string;
 }
 
 /**
- * Snap the moving sketch's centre `p` to the centres of `targets` (both
- * axes), or else to a rectangle's centre lines (one or two of them, the
- * point inside the rectangle along the line). `tol` is in mm.
+ * Snap the moving sketch's centre `p`: onto a point (a centre, a mirrored
+ * position) when one is within `tol` (mm), else onto up to two lines that
+ * cross (centre lines, face edges, quarter lines).
  */
-export function snapCenter(p: P2, targets: SnapTarget[], tol: number): Snapped {
-  let best: SnapTarget | null = null;
-  let bestD = tol;
-  for (const t of targets) {
-    const d = Math.hypot(p[0] - t.c[0], p[1] - t.c[1]);
-    if (d <= bestD) {
-      best = t;
-      bestD = d;
+export function snapSketch(p: P2, m: Mover, scene: SnapScene, tol: number): Snapped {
+  const face = parentFace(p, scene.faces);
+  const helpers: Guide[] = [];
+  const points: PointSnap[] = [];
+  const lines: LineSnap[] = [];
+  for (const t of scene.targets) {
+    if (t.kind === "circle") points.push({ p: t.c, guides: [{ kind: "radius", c: t.c, r: t.r }], on: `centred on ${t.label}` });
+    else {
+      const axes = axesOf(t);
+      points.push({ p: t.c, guides: axes.map((ax) => ax.guide), on: `centred on ${t.label}` });
+      for (const ax of axes) lines.push({ n: ax.n, off: dot(ax.c, ax.n), d: ax.d, o: ax.c, half: ax.half, guide: ax.guide, on: `centred on ${t.label}` });
     }
   }
-  if (best) {
-    const guides: Guide[] =
-      best.kind === "circle" ? [{ kind: "radius", c: best.c, r: best.r }] : axesOf(best).map((ax) => ax.guide);
-    return { p: [...best.c], guides, on: [best.label] };
+  for (const f of scene.faces) {
+    const centre = [0, 1].map((k) => faceLine(f, k, 0));
+    points.push({ p: f.c, guides: centre.map((l) => l.guide), on: `centred on ${f.label}` });
+    lines.push(...centre.map((l) => ({ ...l, on: `centred on ${f.label}` })));
   }
-  const lines = targets.flatMap((t) => (t.kind === "rect" ? axesOf(t).map((ax) => ({ ...ax, label: t.label })) : []));
-  const near = (q: P2, skip: (typeof lines)[number] | null) => {
-    let pick: (typeof lines)[number] | null = null;
+  if (face) {
+    /** The sketch's extent along `n`, from its centre. */
+    const ext = (n: P2): [number, number] => {
+      let lo = 0;
+      let hi = 0;
+      for (const q of m.outline) {
+        const s = dot(sub(q, m.c0), n);
+        lo = Math.min(lo, s);
+        hi = Math.max(hi, s);
+      }
+      return [lo, hi];
+    };
+    for (const k of [0, 1]) {
+      const centre = faceLine(face, k, 0).guide;
+      helpers.push({ kind: "helper", a: centre.a, b: centre.b });
+      // a quarter line is the middle of one half: offered when two of the sketch fit across
+      const [lo, hi] = ext(face.axes[1 - k]);
+      if (hi - lo > face.half[1 - k] + 1e-6) continue;
+      for (const side of [-0.5, 0.5]) {
+        const l = faceLine(face, k, side);
+        lines.push({ ...l, on: `on a quarter line of ${face.label}` });
+        helpers.push({ kind: "helper", a: l.guide.a, b: l.guide.b });
+      }
+    }
+    for (const e of face.edges) {
+      // the sketch's own extreme along `out` touches the edge, while the two overlap along it
+      const d = norm(sub(e.b, e.a));
+      const [, hi] = ext(e.out);
+      const [lo2, hi2] = ext(d);
+      const len = Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+      lines.push({
+        n: e.out,
+        off: dot(e.a, e.out) - hi,
+        d,
+        o: sub(scale(add(e.a, e.b), 0.5), scale(d, (lo2 + hi2) / 2)),
+        half: len / 2 + (hi2 - lo2) / 2,
+        guide: { kind: "edge", a: e.a, b: e.b },
+        on: `flush with an edge of ${face.label}`,
+      });
+    }
+    if (m.shape)
+      for (const pt of scene.partners) {
+        if (!insidePoly(pt.c, face.outer)) continue;
+        for (const k of [0, 1]) {
+          // across the centre line along axis k
+          const n = face.axes[1 - k];
+          const t = dot(sub(pt.c, face.c), n);
+          if (Math.abs(t) < tol || !sameShape(m.shape, pt.shape, face.axes[k])) continue;
+          const to = sub(pt.c, scale(n, 2 * t));
+          const g = faceLine(face, k, 0).guide;
+          points.push({ p: to, guides: [{ kind: "mirror", a: g.a, b: g.b, from: pt.c, to }], on: `mirroring ${pt.label} across ${face.label}` });
+        }
+      }
+  }
+
+  let best: PointSnap | null = null;
+  let bestD = tol;
+  for (const s of points) {
+    const d = Math.hypot(p[0] - s.p[0], p[1] - s.p[1]);
+    if (d < bestD || (!best && d <= bestD)) [best, bestD] = [s, d];
+  }
+  if (best) return { p: [...best.p], guides: best.guides, on: [best.on], helpers };
+
+  const near = (q: P2, skip: LineSnap | null) => {
+    let pick: LineSnap | null = null;
     let pickD = tol;
     for (const l of lines) {
       if (skip && Math.abs(dot(l.n, skip.n)) > 0.99) continue;
-      const rel = sub(q, l.c);
-      const d = Math.abs(dot(rel, l.n));
-      if (d <= pickD && Math.abs(dot(rel, l.d)) <= l.half + 1e-9) {
-        pick = l;
-        pickD = d;
-      }
+      const d = Math.abs(dot(q, l.n) - l.off);
+      if (d <= pickD && Math.abs(dot(sub(q, l.o), l.d)) <= l.half + 1e-9) [pick, pickD] = [l, d];
     }
     return pick;
   };
   const first = near(p, null);
-  if (!first) return { p, guides: [], on: [] };
-  let q = add(p, scale(first.n, -dot(sub(p, first.c), first.n)));
+  if (!first) return { p, guides: [], on: [], helpers };
+  let q = add(p, scale(first.n, first.off - dot(p, first.n)));
   const second = near(q, first);
   if (second) {
     // slide along the first line onto the second
-    const t = -dot(sub(q, second.c), second.n) / dot(first.d, second.n);
+    const t = (second.off - dot(q, second.n)) / dot(first.d, second.n);
     q = add(q, scale(first.d, t));
   }
   const hit = second ? [first, second] : [first];
-  return { p: q, guides: hit.map((l) => l.guide), on: hit.map((l) => l.label) };
+  return { p: q, guides: hit.map((l) => l.guide), on: [...new Set(hit.map((l) => l.on))], helpers };
+}
+
+/** Snap a bare point (no extent, nothing to mirror) to centres and centre lines. */
+export function snapCenter(p: P2, targets: SnapTarget[], tol: number): Snapped {
+  return snapSketch(p, { c0: p, outline: [], shape: null }, { targets, faces: [], partners: [] }, tol);
+}
+
+/** The face whose outline the point is in (the smallest, if they nest). */
+function parentFace(p: P2, faces: FaceGeom[]): FaceGeom | null {
+  let best: FaceGeom | null = null;
+  let size = Infinity;
+  for (const f of faces) {
+    if (!insidePoly(p, f.outer)) continue;
+    const a = Math.abs(area(f.outer));
+    if (a < size) [best, size] = [f, a];
+  }
+  return best;
+}
+
+/**
+ * The line along axis `k` of a face's box, `at` half sizes across it: 0 is
+ * a centre line, ±0.5 a quarter line.
+ */
+function faceLine(f: FaceGeom, k: number, at: number): Omit<LineSnap, "on" | "guide"> & { guide: { kind: "axis"; a: P2; b: P2 } } {
+  const d = f.axes[k];
+  const n = f.axes[1 - k];
+  const o = add(f.c, scale(n, at * f.half[1 - k]));
+  return { n, off: dot(o, n), d, o, half: f.half[k], guide: { kind: "axis", a: sub(o, scale(d, f.half[k])), b: add(o, scale(d, f.half[k])) } };
 }
 
 /** A rectangle's two centre lines: through its centre, parallel to a pair of edges. */
@@ -114,6 +269,85 @@ export function sketchCenter(row: SketchRow): P2 | null {
     }
   if (u0 > u1) return shapes.length ? [...shapes[0].center] : null;
   return [(u0 + u1) / 2, (v0 + v1) / 2];
+}
+
+/** Every point of a sketch's regions and entities. */
+export function sketchOutline(row: SketchRow): P2[] {
+  return [...row.regions.flatMap((r) => r.outer), ...(row.entities ?? []).flatMap((e) => e.path)].map((p) => [p[0], p[1]] as P2);
+}
+
+/** The sketch as a drag starts; null when it has no centre. */
+export function moverOf(row: SketchRow): Mover | null {
+  const c0 = sketchCenter(row);
+  return c0 ? { c0, outline: sketchOutline(row), shape: shapeSig(row.regions, c0) } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Same shape
+
+/**
+ * A sketch's material, enough to tell copies apart: area, second moments
+ * about the centroid, and where its centre (`sketchCenter`) sits from the
+ * centroid.
+ */
+export interface ShapeSig {
+  area: number;
+  /** ∫x², ∫y², ∫xy about the centroid. */
+  m: [number, number, number];
+  off: P2;
+}
+
+/** The signature of `regions` with centre `c`; null without material. */
+export function shapeSig(regions: Region2[], c: P2): ShapeSig | null {
+  const s = [0, 0, 0, 0, 0, 0]; // area, ∫x, ∫y, ∫x², ∫y², ∫xy
+  const addLoop = (poly: [number, number][], sign: number) => {
+    const t = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < poly.length; i++) {
+      const [x0, y0] = poly[i];
+      const [x1, y1] = poly[(i + 1) % poly.length];
+      const cr = x0 * y1 - x1 * y0;
+      t[0] += cr / 2;
+      t[1] += ((x0 + x1) * cr) / 6;
+      t[2] += ((y0 + y1) * cr) / 6;
+      t[3] += ((x0 * x0 + x0 * x1 + x1 * x1) * cr) / 12;
+      t[4] += ((y0 * y0 + y0 * y1 + y1 * y1) * cr) / 12;
+      t[5] += ((x0 * y1 + 2 * x0 * y0 + 2 * x1 * y1 + x1 * y0) * cr) / 24;
+    }
+    // whatever way a loop runs, outlines add and holes take away
+    const k = sign * Math.sign(t[0]);
+    for (let i = 0; i < 6; i++) s[i] += k * t[i];
+  };
+  for (const r of regions) {
+    addLoop(r.outer, 1);
+    for (const h of r.holes) addLoop(h, -1);
+  }
+  const [a, sx, sy, xx, yy, xy] = s;
+  if (!(a > 1e-9)) return null;
+  const cx = sx / a;
+  const cy = sy / a;
+  return { area: a, m: [xx - a * cx * cx, yy - a * cy * cy, xy - a * cx * cy], off: [c[0] - cx, c[1] - cy] };
+}
+
+/** `a` is `b` moved, or `b` mirrored across a line along `axis` (a unit vector). */
+export function sameShape(a: ShapeSig, b: ShapeSig, axis: P2): boolean {
+  const n: P2 = [-axis[1], axis[0]];
+  const close = (x: number, y: number, unit: number) => Math.abs(x - y) <= 1e-3 * unit + 1e-6;
+  const size = Math.max(a.area, b.area);
+  if (!close(a.area, b.area, size)) return false;
+  const mUnit = Math.max(...a.m.map(Math.abs), ...b.m.map(Math.abs));
+  const len = Math.sqrt(size);
+  // moments and centre offset along the axis and across it
+  const along = (s: ShapeSig) => {
+    const [xx, yy, xy] = s.m;
+    const q = (u: P2, v: P2) => u[0] * v[0] * xx + u[1] * v[1] * yy + (u[0] * v[1] + u[1] * v[0]) * xy;
+    return { dd: q(axis, axis), nn: q(n, n), dn: q(axis, n), od: dot(s.off, axis), on: dot(s.off, n) };
+  };
+  const fa = along(a);
+  const fb = along(b);
+  if (!close(fa.dd, fb.dd, mUnit) || !close(fa.nn, fb.nn, mUnit) || !close(fa.od, fb.od, len)) return false;
+  const moved = close(fa.dn, fb.dn, mUnit) && close(fa.on, fb.on, len);
+  const mirrored = close(fa.dn, -fb.dn, mUnit) && close(fa.on, -fb.on, len);
+  return moved || mirrored;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,32 +384,147 @@ export function sketchTargets(rows: SketchRow[], self: SketchRow, frame: PlaneFr
 }
 
 /**
- * The outline and holes of every face on `frame`'s plane that is a
- * rectangle or a circle, from the B-rep edges in the payload.
+ * Other sketches on `frame`'s plane (drawn ones, and those under an
+ * extrude or cut) with their centres and shapes, in its coordinates.
  */
-export function faceTargets(d: MeshData, frame: PlaneFrame): SnapTarget[] {
-  const out: SnapTarget[] = [];
-  for (const f of d.meta.faces) {
-    if (!f.plane || !coplanar(frame, f.plane)) continue;
-    const edges = new Set((d.meta.edges ?? []).filter((e) => !e.seam && e.faces.includes(f.id)).map((e) => e.id));
-    const segs: [P2, P2][] = [];
-    for (let i = 0; i < d.edgeIds.length; i++) {
-      if (!edges.has(d.edgeIds[i])) continue;
-      const o = i * 6;
-      const e = d.edgePoints;
-      segs.push([toFrame(frame, [e[o], e[o + 1], e[o + 2]]), toFrame(frame, [e[o + 3], e[o + 4], e[o + 5]])]);
-    }
-    const ls = loops(segs);
-    const outer = Math.max(...ls.map((l) => Math.abs(area(l))));
-    for (const loop of ls) {
-      const t = classify(loop, Math.abs(area(loop)) < outer ? `hole in ${f.name}` : f.name);
-      if (t) out.push(t);
-    }
+export function sketchPartners(rows: SketchRow[], self: SketchRow, frame: PlaneFrame): Partner[] {
+  const out: Partner[] = [];
+  for (const row of rows) {
+    if (row === self || (row.name !== null && row.name === self.name) || row.repeated || !coplanar(frame, row.frame)) continue;
+    const map = (p: P2) => toFrame(frame, fromFrame(row.frame, p));
+    const c = sketchCenter(row);
+    if (!c) continue;
+    const regions = row.regions.map((r) => ({ outer: r.outer.map(map), holes: r.holes.map((h) => h.map(map)) }));
+    const shape = shapeSig(regions, map(c));
+    if (shape) out.push({ label: row.name ?? "sketch", c: map(c), shape });
   }
   return out;
 }
 
-/** Chain segments into closed loops by their end points (open chains are dropped). */
+/** A face's loops on a plane: the outline, its holes, and its straight B-rep edges. */
+export interface FaceLoops {
+  label: string;
+  outer: P2[];
+  holes: P2[][];
+  straight: [P2, P2][];
+}
+
+/** The loops of every face on `frame`'s plane, from the B-rep edges in the payload. */
+export function faceLoops(d: MeshData, frame: PlaneFrame): FaceLoops[] {
+  const out: FaceLoops[] = [];
+  for (const f of d.meta.faces) {
+    if (!f.plane || !coplanar(frame, f.plane)) continue;
+    const edges = new Set((d.meta.edges ?? []).filter((e) => !e.seam && e.faces.includes(f.id)).map((e) => e.id));
+    const segs: [P2, P2][] = [];
+    const byEdge = new Map<number, [P2, P2][]>();
+    for (let i = 0; i < d.edgeIds.length; i++) {
+      if (!edges.has(d.edgeIds[i])) continue;
+      const o = i * 6;
+      const e = d.edgePoints;
+      const s: [P2, P2] = [toFrame(frame, [e[o], e[o + 1], e[o + 2]]), toFrame(frame, [e[o + 3], e[o + 4], e[o + 5]])];
+      segs.push(s);
+      byEdge.set(d.edgeIds[i], [...(byEdge.get(d.edgeIds[i]) ?? []), s]);
+    }
+    const ls = loops(segs);
+    if (!ls.length) continue;
+    const sizes = ls.map((l) => Math.abs(area(l)));
+    const k = sizes.indexOf(Math.max(...sizes));
+    out.push({ label: f.name, outer: ls[k], holes: ls.filter((_, i) => i !== k), straight: [...byEdge.values()].flatMap(straightRun) });
+  }
+  return out;
+}
+
+/** An edge's segments as one straight piece, end to end; nothing if they bend. */
+export function straightRun(segs: [P2, P2][]): [P2, P2][] {
+  const pts = segs.flat();
+  if (!pts.length) return [];
+  // the two points furthest apart are the ends
+  const far = (from: P2) => pts.reduce((m, p) => (Math.hypot(p[0] - from[0], p[1] - from[1]) > Math.hypot(m[0] - from[0], m[1] - from[1]) ? p : m), from);
+  const b = far(pts[0]);
+  const a = far(b);
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < 1e-6) return [];
+  const n: P2 = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+  return pts.every((p) => Math.abs(dot(sub(p, a), n)) <= 1e-4 * Math.max(1, len)) ? [[a, b]] : [];
+}
+
+/** A face's box, centre lines and straight edges, for edge, quarter and mirror snaps. */
+export function faceGeom(f: FaceLoops): FaceGeom {
+  const inMaterial = (p: P2) => insidePoly(p, f.outer) && !f.holes.some((h) => insidePoly(p, h));
+  const onOuter = (p: P2) => f.outer.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3);
+  // the box follows the outline's longest straight edge (the frame's u for a round face)
+  let axis: P2 = [1, 0];
+  let longest = 0;
+  for (const [a, b] of f.straight) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > longest + 1e-6 && onOuter(a) && onOuter(b)) [longest, axis] = [len, norm(sub(b, a))];
+  }
+  // one direction per line, so a face's axes don't depend on which way its edges run
+  if (Math.abs(axis[1]) > Math.abs(axis[0])) axis = [-axis[1], axis[0]];
+  if (axis[0] < 0) axis = [-axis[0], -axis[1]];
+  const across: P2 = [-axis[1], axis[0]];
+  const lo: P2 = [Infinity, Infinity];
+  const hi: P2 = [-Infinity, -Infinity];
+  for (const p of f.outer) {
+    const s: P2 = [dot(p, axis), dot(p, across)];
+    for (const k of [0, 1]) [lo[k], hi[k]] = [Math.min(lo[k], s[k]), Math.max(hi[k], s[k])];
+  }
+  const c = add(scale(axis, (lo[0] + hi[0]) / 2), scale(across, (lo[1] + hi[1]) / 2));
+  const edges: FaceGeom["edges"] = [];
+  for (const [a, b] of f.straight) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n: P2 = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+    const mid = scale(add(a, b), 0.5);
+    const eps = Math.min(0.01, len / 10);
+    const left = inMaterial(add(mid, scale(n, eps)));
+    if (left === inMaterial(add(mid, scale(n, -eps)))) continue; // not on this face's boundary
+    edges.push({ a, b, out: left ? scale(n, -1) : n });
+  }
+  return { label: f.label, outer: f.outer, holes: f.holes, c, axes: [axis, across], half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2], edges };
+}
+
+/** What to centre on in faces: rectangular and round holes, and round faces. */
+export function faceTargets(fl: FaceLoops[]): SnapTarget[] {
+  const out: SnapTarget[] = [];
+  for (const f of fl) {
+    for (const h of f.holes) {
+      const t = classify(h, `hole in ${f.label}`);
+      if (t) out.push(t);
+    }
+    const t = classify(f.outer, f.label);
+    if (t?.kind === "circle") out.push(t);
+  }
+  return out;
+}
+
+/** Everything a sketch moved on `frame`'s plane snaps against. */
+export function snapScene(d: MeshData | null, rows: SketchRow[], self: SketchRow, frame: PlaneFrame): SnapScene {
+  return sceneFrom(d ? faceLoops(d, frame) : [], rows, self, frame);
+}
+
+/** `snapScene`, from the loops of the faces on the plane. */
+export function sceneFrom(faces: FaceLoops[], rows: SketchRow[], self: SketchRow, frame: PlaneFrame): SnapScene {
+  // A sketch under an extrude or cut leaves its own footprint in the face as
+  // a hole: not something to centre on or sit flush with when it moves.
+  const own = boxOf(self.regions.flatMap((r) => r.outer).map(([u, v]) => toFrame(frame, fromFrame(self.frame, [u, v]))));
+  const same = (loop: P2[]) => {
+    const b = boxOf(loop);
+    return !!own && !!b && [0, 1].every((i) => [0, 1].every((k) => Math.abs(own[i][k] - b[i][k]) < 1e-2));
+  };
+  const fl = faces.map((f) => {
+    const gone = f.holes.filter(same);
+    if (!gone.length) return f;
+    const onGone = (p: P2) => gone.some((h) => h.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3));
+    return { ...f, holes: f.holes.filter((h) => !same(h)), straight: f.straight.filter(([a, b]) => !(onGone(a) && onGone(b))) };
+  });
+  return {
+    // a round face's centre comes from its circle (a radius guide), not its box
+    targets: [...faceTargets(fl), ...sketchTargets(rows, self, frame)],
+    faces: fl.map(faceGeom),
+    partners: sketchPartners(rows, self, frame),
+  };
+}
+
 export function loops(segs: [P2, P2][]): P2[][] {
   const key = (p: P2) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)}`;
   const at = new Map<string, number[]>();
@@ -400,6 +749,22 @@ function area(p: P2[]): number {
     s += x0 * y1 - x1 * y0;
   }
   return s / 2;
+}
+function boxOf(pts: P2[]): [P2, P2] | null {
+  if (!pts.length) return null;
+  const lo: P2 = [Infinity, Infinity];
+  const hi: P2 = [-Infinity, -Infinity];
+  for (const p of pts) for (const k of [0, 1]) [lo[k], hi[k]] = [Math.min(lo[k], p[k]), Math.max(hi[k], p[k])];
+  return [lo, hi];
+}
+function insidePoly(p: P2, poly: P2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 function dot3(a: V3, b: V3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

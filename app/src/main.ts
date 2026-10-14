@@ -42,6 +42,7 @@ import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
 import { BodyGizmo } from "./body-gizmo";
+import { FeatureMove } from "./feature-move";
 import { planFaceDrag } from "./face-push";
 import { applyChanges as applyTextChanges } from "./edge-ops";
 import { SketchTool } from "./sketch-tool";
@@ -145,6 +146,7 @@ async function main(): Promise<void> {
       edgeTool.onSelection(items, at);
       faceDims.onSelection(items, edgeTool.active);
       bodyGizmo.onSelection(items);
+      featureMove.onSelection(items);
     },
     pointerInfo(text) {
       $("status-pointer").textContent = text;
@@ -227,6 +229,7 @@ async function main(): Promise<void> {
       edgeTool.afterRender(current);
       sketchTool.afterRender();
       bodyGizmo.afterRender();
+      featureMove.afterRender();
       viewport.setDimmed(false);
       const tris = data.indices.length / 3;
       const warnings = meta.diagnostics.length;
@@ -470,7 +473,11 @@ async function main(): Promise<void> {
   const edgeTool = new EdgeTool({
     ...toolDeps,
     showInCode: (span) => editor.highlightFeature(span, null),
-    sketchOn: (face) => sketchTool.sketchOn(face) && sketchTool.sketching,
+    sketchOn: (face) => {
+      const on = sketchTool.sketchOn(face) && sketchTool.sketching;
+      featureMove.refresh(); // the knob hides while sketching
+      return on;
+    },
     sketching: () => sketchTool.sketching,
   });
   const sketchTool = new SketchTool({ ...toolDeps, strip: $("tool-strip") });
@@ -486,6 +493,20 @@ async function main(): Promise<void> {
       return res;
     },
     status: toolDeps.status,
+  });
+  // Moving an extrude or cut on its face by its sketch (design doc §5.4).
+  const featureMove = new FeatureMove({
+    viewport,
+    container: $("viewport"),
+    doc: toolDeps.doc,
+    rendered: () => current,
+    apply: toolDeps.apply,
+    check: async (source) => {
+      const { data: _data, ...res } = await renderCandidate(source);
+      return res;
+    },
+    status: toolDeps.status,
+    sketching: () => sketchTool.sketching,
   });
   installDeleteKeys();
 
@@ -1117,7 +1138,7 @@ async function main(): Promise<void> {
         await new Promise((r) => setTimeout(r, 60));
       }
       const hud = document.getElementById("hud")?.textContent;
-      const guides = viewport.overlays.children.filter((o) => o.userData.guide).length;
+      const guides = viewport.overlays.children.filter((o) => o.userData.guide && !o.userData.helper).length;
       fire("pointerup", to);
       return { hud, guides };
     };
@@ -1191,6 +1212,95 @@ async function main(): Promise<void> {
     undo(editor.view);
     out.sketch_delete_undone = doc() === before4;
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-snap") {
+    // Snaps while moving on a face (design doc §5.3, §5.4): a sketch dragged
+    // near the face's left edge goes flush with it, then onto a quarter
+    // line, then onto the mirror of an identical sketch across the centre
+    // line. Then a cut is moved by its knob onto the mirror of an identical
+    // cut. Checks the HUD and the written literals, through the real UI and
+    // evaluator. On `b.top` the sketch frame is world x, y.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const canvas = viewport.renderer.domElement;
+    const fire = (target: EventTarget, type: string, p: { x: number; y: number }) =>
+      target.dispatchEvent(
+        new PointerEvent(type, { pointerId: 14, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const P = (x: number, y: number) => viewport.toClient(new Vector3(x, y, 20));
+    /** Drag on `target` with the pointer, and report the HUD just before the release. */
+    const drag = async (target: EventTarget, from: { x: number; y: number }, to: { x: number; y: number }) => {
+      fire(target, "pointerdown", from);
+      for (let i = 1; i <= 8; i++) {
+        fire(target, "pointermove", { x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8 });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const hud = document.getElementById("hud")?.textContent;
+      fire(target, "pointerup", to);
+      return hud;
+    };
+    const doc = () => editor.view.state.doc.toString();
+    /** The `rect at:` line of sketch `name`. */
+    const rectOf = (name: string) => {
+      const lines = doc().split("\n");
+      const i = lines.findIndex((l) => l.includes(`sketch ${name} `));
+      return lines.slice(i + 1).find((l) => /rect at:/.test(l))?.trim();
+    };
+    const centre = (name: string) => current?.data.meta.sketches?.find((r) => r.name === name)?.shapes?.[0]?.center ?? null;
+    const step = async (what: string, target: EventTarget, from: { x: number; y: number }, to: { x: number; y: number }) => {
+      const before = doc();
+      out[`${what}_hud`] = await drag(target, from, to);
+      await settle(() => doc() !== before && current?.source === doc());
+    };
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+    editor.setText(`makeshift 0.1
+
+body block
+  b = box size: (40, 30, 20)
+  sketch pad on: b.top
+    rect at: (-12, 3) size: (6, 6)
+  sketch twin on: b.top
+    rect at: (5, 7) size: (6, 6)
+  sketch hole_a on: b.top
+    rect at: (-10, -8) size: (4, 4)
+  sketch hole_b on: b.top
+    rect at: (4, -9) size: (4, 4)
+  cut hole_a depth: 3
+  cut hole_b depth: 3
+`);
+    await settle(() => !!current?.source.includes("hole_b depth"));
+    out.tol_mm = Math.round(8 * viewport.mmPerPx() * 100) / 100;
+    sketchTool.setTool("select");
+
+    // flush with the left edge (centre x = -20 + 3), and on the centre line y = 0
+    let c = centre("pad")!;
+    await step("edge", canvas, P(c[0], c[1]), P(-16.7, 0.3));
+    out.edge = rectOf("pad");
+    // the quarter line x = 10 (the sketch fits twice across the face)
+    c = centre("pad")!;
+    await step("quarter", canvas, P(c[0], c[1]), P(10.3, 3.5));
+    out.quarter = rectOf("pad");
+    // twin at (5, 7) mirrored across the centre line x = 0
+    c = centre("pad")!;
+    await step("mirror", canvas, P(c[0], c[1]), P(-5.3, 7.2));
+    out.mirror = rectOf("pad");
+
+    // a face of the cut hole_b: its knob moves the cut onto hole_a's mirror (10, -8)
+    const meta = current!.data.meta;
+    const face = meta.faces.find((f) => f.feature && current!.source.slice(f.feature.from, f.feature.to).startsWith("cut hole_b"));
+    viewport.setSelection(face ? [{ kind: "face", id: face.id }] : []);
+    await new Promise((r) => setTimeout(r, 100));
+    out.knob_sketch = featureMove.knobSketch;
+    const knob = document.querySelector(".feature-knob")!;
+    const at = featureMove.knobAt();
+    if (at) await step("feature", knob, at, P(10.3, -7.8));
+    out.feature = rectOf("hole_b");
+    out.feature_cut_faces = current?.data.meta.faces.filter((f) => f.feature && current!.source.slice(f.feature.from, f.feature.to).startsWith("cut hole_b")).length;
+    log(`SELFTEST-SNAP ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-frame") {
     // Turning and scaling a whole sketch with its frame (design doc §5.4):

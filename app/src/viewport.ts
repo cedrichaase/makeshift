@@ -810,8 +810,11 @@ export class Viewport {
 
   /** One body of the last real render, as a translucent ghost mesh (for previews). */
   bodyGhostMesh(name: string): Group | null {
-    if (!this.full) return null;
-    const data = onlyBody(this.full, name);
+    return this.full ? this.ghostMeshOf(onlyBody(this.full, name)) : null;
+  }
+
+  /** Some triangles (one feature's faces, say) as a translucent ghost mesh with their edges. */
+  ghostMeshOf(data: MeshData): Group | null {
     if (!data.indices.length) return null;
     const g = new Group();
     const mesh = new Mesh(meshGeometry(data), this.ghostMat);

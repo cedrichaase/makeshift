@@ -210,6 +210,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), `selftest-move` (drags a sketch onto a face's
   centre and another onto its centre line, then deletes one with Backspace),
+  `selftest-snap` (drags a sketch flush with a face edge, onto a quarter
+  line and into the mirror of an identical one, then moves a cut by its
+  knob into the mirror of another cut),
   `selftest-frame` (turns a sketch with its frame's knob, scales it by a
   corner, double-clicks the knob for a quarter turn), `selftest-lines` (draws and
   closes a triangle with the line tool, locks, drags and rotates, unlocks,

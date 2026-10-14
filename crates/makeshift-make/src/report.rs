@@ -64,6 +64,7 @@ fn derivation(out: &mut String, d: &Derivation, row: &dyn Fn(&mut String, &str, 
     if !d.also.is_empty() {
         lines.push(format!("also possible: {}", d.also.join(", ")));
     }
+    lines.extend(d.details.iter().cloned());
     row(out, noun, &lines);
     let settings: Vec<String> = d
         .settings
@@ -132,6 +133,7 @@ mod tests {
             kind: ReqKind::Cost(Cost::Low),
             line: 3,
             links: vec![],
+            on: None,
         }];
         let ov = Overrides::default();
         let d = Fdm::default().derive(&Job::new("block", &reqs, &ov));

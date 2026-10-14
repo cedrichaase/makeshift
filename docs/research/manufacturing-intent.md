@@ -1,7 +1,7 @@
 # Manufacturing intent: requirements, processes, and traceable changes
 
 Date: 2026-10-14. Status: **direction accepted** (ADR 0006, user decisions
-2026-10-14, §11). **Phases 1 and 2 are implemented** and normative in
+2026-10-14, §11). **Phases 1–3 are implemented** and normative in
 spec §16 (2026-10-14); see §10 for what they settled and how they differ
 from the strawman below. The rest is still a strawman.
 
@@ -227,7 +227,8 @@ ranking.
   lists which materials or stock it has, and can override their
   properties with its own datasheet values.
 - **Lookup:** `profiles/` next to the source first, then the user config
-  directory. A user-level profile makes the file depend on the machine,
+  directory, then (2026-10-14, phase 3) the profiles bundled with
+  makeshift, such as `creality/k1`. A user-level profile makes the file depend on the machine,
   so `check` notes when a project-local copy would be more reproducible.
   Outputs record the profile name and a content hash.
 - **No network.** Fetching a service's current capabilities or a quote is
@@ -727,6 +728,43 @@ with anything that actually computes with them.
      tolerance), engraving and scoring.
 3. **Profiles:** machine/service files, 3MF slicer-config embedding,
    order sheet, `make --pin`.
+   **Done 2026-10-14** (spec §16.7). Settled on the way:
+   - Lookup: `profiles/<id>.toml` next to the source, then the user's
+     directory (`$MAKESHIFT_PROFILES`, else the XDG config directory),
+     then the profiles bundled with makeshift, versioned with the
+     language like the material table. Ids are quoted, `/`-separated.
+   - The target's labels win over its profile; `materials:` and `stock:`
+     narrow what the profile has.
+   - `[values]` is open: any key besides the built-in ones is a value of
+     the target's own (`printer.snap_clearance`), for fits a makerspace
+     has measured.
+   - The 3MF carries **per-object** settings for PrusaSlicer
+     (`Slic3r_PE_model.config`) and OrcaSlicer / Bambu Studio
+     (`model_settings.config`), not a project config: a slicer fills every
+     key a project config leaves out with its default, so a partial one
+     would replace the user's printer preset. Nozzle and filament are
+     preset settings, so the profile's preset names go on the order
+     sheet. Checked against the slicers' 3MF readers, not by opening the
+     files in the apps.
+   - The order sheet is written only when the profile asks
+     (`order_sheet = true`); it is for a machine someone else runs.
+   - `make --pin` verifies: it writes nothing unless the pinned source
+     derives the same material and settings. It pins choices, not
+     machine values.
+   - The content hash is FNV-1a 64, to tell versions apart, not for
+     security.
+   - Material and stock words accept any unbound name in their position,
+     so a profile's own materials (`pla_cf`) can be named; the target
+     checks them.
+   - **Creality K1** is bundled at the user's request (`creality/k1`),
+     from Creality's spec page and OrcaSlicer's Creality profiles
+     (checked 2026-10-14). It sets `hardened_nozzle = false`: the 2023 K1
+     shipped a copper-alloy nozzle, though Creality's table now says
+     hardened steel. A K1 with a hardened nozzle sets it in a project copy.
+   - Not yet: service profiles (phase 4), a printer preset selection or
+     project config in the 3MF, ranking `cost low` by profile prices, the
+     profile hash in the 3MF (the order sheet and SVG/DXF record it), the
+     app searching the user's profile directory, the app's Fix panel.
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).
 5. **New features remedies want:** `pocket … pattern:`, library
    `gusset` / `dogbone` / `teardrop` (after `use`).
@@ -744,6 +782,7 @@ with anything that actually computes with them.
    and overrides.
 7. **Targets as `param` options:** yes, including `if target.process == …`
    (§3.3).
+8. **Bundled printer profile** (phase 3): include the Creality K1.
 
 Still open: everything the strawman leaves loose, settled when each phase
 moves into the spec. That includes exact requirement labels, the process

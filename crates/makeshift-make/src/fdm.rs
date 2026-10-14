@@ -7,16 +7,20 @@
 //! design rules (minimum wall, overhangs, bed size) run on the body as it
 //! will be printed.
 
+use std::sync::Arc;
+
 use crate::geometry::{self, Shape, dot};
 use crate::materials::{self, Material};
+use crate::profile::{self, Profile};
 use crate::rank::{self, Noun, accuracy_status, finish};
+use crate::slicer::Setting;
 use crate::{
     Check, CheckOutcome, Choice, Cost, Derivation, Duty, Finding, Finish, Fix, Job, Output,
     Process, Quantity, ReqKind, Requirement, Status, and_list, num,
 };
 
-/// An `fdm` target. Without a profile (phase 3) these are generic values,
-/// set with the target's labels.
+/// An `fdm` target: generic values, or a profile's (`via:`), and the
+/// target's labels over either.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fdm {
     /// mm.
@@ -35,6 +39,16 @@ pub struct Fdm {
     pub bed: Option<[f64; 3]>,
     /// The longest bridge it prints without support, mm.
     pub max_bridge: f64,
+    /// `None`: three nozzle widths.
+    pub min_wall: Option<f64>,
+    /// Degrees from vertical.
+    pub max_overhang: f64,
+    /// What the machine can have: the bundled FDM materials, or a
+    /// profile's, in ranking order. `materials:` narrows it.
+    pub catalog: Vec<Material>,
+    /// A profile's own `[values]` (`snap_clearance = 0.3`).
+    pub extra: Vec<(String, Quantity)>,
+    pub profile: Option<Arc<Profile>>,
 }
 
 impl Default for Fdm {
@@ -49,9 +63,28 @@ impl Default for Fdm {
             xy_tolerance: 0.1,
             bed: None,
             max_bridge: 10.0,
+            min_wall: None,
+            max_overhang: MAX_OVERHANG,
+            catalog: materials::for_process("fdm").into_iter().cloned().collect(),
+            extra: Vec::new(),
+            profile: None,
         }
     }
 }
+
+/// The `[machine]` keys of an fdm profile.
+const MACHINE_KEYS: &[&str] = &[
+    "bed",
+    "nozzle",
+    "enclosure",
+    "hardened_nozzle",
+    "xy_tolerance",
+    "max_bridge",
+];
+
+/// The `[values]` keys an fdm profile can set; any other key is a value of
+/// its own.
+const VALUE_KEYS: &[&str] = &["min_wall", "hole_fit", "press_fit", "max_overhang"];
 
 /// The labels `fdm` takes besides `via:`, in canonical order.
 pub const LABELS: &[&str] = &[
@@ -88,7 +121,7 @@ const NOUN: Noun = Noun {
 };
 
 /// The overhang an FDM printer prints without support, degrees from
-/// vertical.
+/// vertical, unless a profile says otherwise.
 const MAX_OVERHANG: f64 = 45.0;
 
 /// How much thinner than the minimum a wall may measure before it is
@@ -96,15 +129,68 @@ const MAX_OVERHANG: f64 = 45.0;
 const WALL_SLACK: f64 = 0.05;
 
 impl Fdm {
+    /// The target a profile describes, before the target's labels.
+    pub fn from_profile(p: Arc<Profile>) -> Result<Fdm, String> {
+        let m = &p.machine;
+        let mut t = Fdm::default();
+        if let Some(b) = profile::lengths(m, "machine", "bed", 3)? {
+            t.bed = Some([b[0], b[1], b[2]]);
+        }
+        if let Some(n) = profile::length(m, "machine", "nozzle")? {
+            if n <= 0.0 {
+                return Err("machine.nozzle must be positive".into());
+            }
+            t.nozzle = n;
+        }
+        if let Some(b) = profile::boolean(m, "machine", "enclosure")? {
+            t.enclosure = b;
+        }
+        if let Some(b) = profile::boolean(m, "machine", "hardened_nozzle")? {
+            t.hardened_nozzle = b;
+        }
+        if let Some(x) = profile::length(m, "machine", "xy_tolerance")? {
+            t.xy_tolerance = x;
+        }
+        if let Some(x) = profile::length(m, "machine", "max_bridge")? {
+            t.max_bridge = x;
+        }
+        let v = &p.values;
+        t.min_wall = profile::length(v, "values", "min_wall")?;
+        if let Some(x) = profile::length(v, "values", "hole_fit")? {
+            t.hole_fit = x;
+        }
+        if let Some(x) = profile::length(v, "values", "press_fit")? {
+            t.press_fit = x;
+        }
+        if let Some(a) = profile::angle(v, "values", "max_overhang")? {
+            if !(0.0..90.0).contains(&a) {
+                return Err("values.max_overhang: from 0 to 90deg".into());
+            }
+            t.max_overhang = a;
+        }
+        p.known_keys(MACHINE_KEYS)?;
+        t.extra = profile::extra_values(v, VALUE_KEYS, VALUES)?;
+        let ms = p.materials()?;
+        if !ms.is_empty() {
+            t.catalog = ms;
+        }
+        t.profile = Some(p);
+        Ok(t)
+    }
+
+    fn material(&self, id: &str) -> Option<&Material> {
+        self.catalog.iter().find(|m| m.id == id)
+    }
+
     /// What the target can print, and why the rest can't be.
-    fn available(&self) -> (Vec<&'static Material>, Vec<String>) {
+    fn available(&self) -> (Vec<&Material>, Vec<String>) {
         let mut out = Vec::new();
         let mut why: Vec<(String, Vec<String>)> = Vec::new();
         let mut note = |reason: &str, m: &Material| match why.iter_mut().find(|w| w.0 == reason) {
             Some(w) => w.1.push(m.name.clone()),
             None => why.push((reason.to_string(), vec![m.name.clone()])),
         };
-        for m in materials::for_process("fdm") {
+        for m in &self.catalog {
             if let Some(list) = &self.materials
                 && !list.contains(&m.id)
             {
@@ -124,9 +210,12 @@ impl Fdm {
         if let Some(list) = &self.materials {
             let names: Vec<String> = list
                 .iter()
-                .filter_map(|id| materials::lookup(id).map(|m| m.name.clone()))
+                .filter_map(|id| self.material(id).map(|m| m.name.clone()))
                 .collect();
             reasons.push(format!("this target has {}", and_list(&names)));
+        } else if let Some(p) = self.profile.as_ref().filter(|p| p.lists_materials()) {
+            let names: Vec<String> = self.catalog.iter().map(|m| m.name.clone()).collect();
+            reasons.push(format!("the profile {} has {}", p.id, and_list(&names)));
         }
         for (r, ms) in why {
             reasons.push(format!("{r}: excludes {}", ms.join(", ")));
@@ -138,9 +227,9 @@ impl Fdm {
         round2(self.nozzle * 0.5)
     }
 
-    /// Three perimeters.
+    /// Three perimeters, unless a profile says otherwise.
     pub fn min_wall(&self) -> f64 {
-        round2(3.0 * self.nozzle)
+        self.min_wall.unwrap_or_else(|| round2(3.0 * self.nozzle))
     }
 
     /// The design rules on the body as printed.
@@ -157,7 +246,7 @@ impl Fdm {
                 rule: "fdm/overhang",
                 title: format!(
                     "overhang ≤ {}deg, bridges ≤ {}mm",
-                    num(MAX_OVERHANG),
+                    num(self.max_overhang),
                     num(self.max_bridge)
                 ),
                 outcome: CheckOutcome::NotChecked,
@@ -233,7 +322,7 @@ impl Fdm {
     }
 
     fn check_overhangs(&self, s: &Shape, c: &mut Check) {
-        let all = geometry::overhangs(s, MAX_OVERHANG);
+        let all = geometry::overhangs(s, self.max_overhang);
         let (bridged, bad): (Vec<_>, Vec<_>) = all
             .into_iter()
             .partition(|o| o.bridgeable && o.span <= self.max_bridge + 1e-6);
@@ -291,7 +380,7 @@ impl Fdm {
                 faces,
                 help: Some(format!(
                     "it needs support; or print it turned (`make … rotate:`), or change the shape so it stays within {}deg",
-                    num(MAX_OVERHANG)
+                    num(self.max_overhang)
                 )),
                 fix: Some(Fix::Orient),
             });
@@ -339,6 +428,11 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// An amount of money, to the cent, rounded up.
+pub(crate) fn money(v: f64) -> String {
+    format!("{:.2}", (v * 100.0 - 1e-9).ceil() / 100.0)
+}
+
 /// How a load runs relative to the layers, as printed.
 pub(crate) fn layer_note(dir: [f64; 3], up: [f64; 3]) -> String {
     let c = dot(dir, up).abs().min(1.0);
@@ -360,10 +454,20 @@ impl Process for Fdm {
     }
 
     fn source(&self) -> String {
-        "generic machine values".into()
+        match &self.profile {
+            Some(p) => p.describe(),
+            None => "generic machine values".into(),
+        }
+    }
+
+    fn profile(&self) -> Option<&Profile> {
+        self.profile.as_deref()
     }
 
     fn value(&self, name: &str) -> Option<Result<Quantity, String>> {
+        if let Some((_, q)) = self.extra.iter().find(|(n, _)| n == name) {
+            return Some(Ok(q.clone()));
+        }
         Some(Ok(match name {
             "process" => Quantity::Word("fdm"),
             "nozzle" => Quantity::Length(self.nozzle),
@@ -372,7 +476,7 @@ impl Process for Fdm {
             "hole_fit" => Quantity::Length(self.hole_fit),
             "press_fit" => Quantity::Length(self.press_fit),
             "xy_tolerance" => Quantity::Length(self.xy_tolerance),
-            "max_overhang" => Quantity::Angle(MAX_OVERHANG),
+            "max_overhang" => Quantity::Angle(self.max_overhang),
             "max_bridge" => Quantity::Length(self.max_bridge),
             "enclosure" => Quantity::Bool(self.enclosure),
             "hardened_nozzle" => Quantity::Bool(self.hardened_nozzle),
@@ -380,8 +484,12 @@ impl Process for Fdm {
         }))
     }
 
-    fn value_names(&self) -> &'static [&'static str] {
+    fn value_names(&self) -> Vec<String> {
         VALUES
+            .iter()
+            .map(|v| v.to_string())
+            .chain(self.extra.iter().map(|(n, _)| n.clone()))
+            .collect()
     }
 
     fn make_labels(&self) -> &'static [&'static str] {
@@ -389,13 +497,24 @@ impl Process for Fdm {
     }
 
     fn check_material(&self, id: &str) -> Result<(), String> {
-        let fdm = materials::for_process("fdm");
-        let ids: Vec<&str> = fdm.iter().map(|m| m.id.as_str()).collect();
+        let ids: Vec<&str> = self.catalog.iter().map(|m| m.id.as_str()).collect();
         if !ids.contains(&id) {
-            return Err(format!(
-                "`{id}` is not an FDM material; the table has {}",
-                ids.join(" ")
-            ));
+            return Err(match &self.profile {
+                Some(p) if materials::for_process("fdm").iter().any(|m| m.id == id) => format!(
+                    "the profile {} doesn't list `{id}`; it has {}",
+                    p.id,
+                    ids.join(" ")
+                ),
+                Some(p) => format!(
+                    "`{id}` is not an FDM material of the profile {}; it has {}",
+                    p.id,
+                    ids.join(" ")
+                ),
+                None => format!(
+                    "`{id}` is not an FDM material; the table has {}",
+                    ids.join(" ")
+                ),
+            });
         }
         if let Some(list) = &self.materials
             && !list.iter().any(|m| m == id)
@@ -420,7 +539,7 @@ impl Process for Fdm {
         let reqs = job.requirements;
         let ov = job.overrides;
         let (available, reasons) = self.available();
-        let chosen = ov.material.as_deref().and_then(materials::lookup);
+        let chosen = ov.material.as_deref().and_then(|id| self.material(id));
         let sel = rank::select(&available, reqs, reasons, chosen, NOUN);
         let picked = sel.picked;
 
@@ -501,7 +620,7 @@ impl Process for Fdm {
             choice(
                 "infill",
                 format!("{} % {pattern}", num(infill)),
-                ov.infill.map(|i| format!("{} %", num(i))),
+                ov.infill.map(|i| format!("{} % {pattern}", num(i))),
                 for_(&load_names),
             ),
         ];
@@ -581,7 +700,11 @@ impl Process for Fdm {
                 }
                 ReqKind::Cost(Cost::Low) => sel.cost_status(r, reqs, NOUN, &mut notes),
                 ReqKind::Quantity(_) => {
-                    notes.push("fdm doesn't use quantity".into());
+                    notes.push(if picked.is_some_and(|m| m.price.is_some()) {
+                        "it multiplies the price estimate; fdm settings don't depend on it".into()
+                    } else {
+                        "fdm doesn't use quantity".into()
+                    });
                     Status::Unverified
                 }
                 _ => Status::Unverified,
@@ -589,6 +712,75 @@ impl Process for Fdm {
             statuses.push(finish(r, status, notes));
         }
 
+        let mut details = Vec::new();
+        if let Some(m) = picked {
+            if let Some(s) = &m.spool {
+                details.push(format!("spool: {s}"));
+            }
+            if let Some(p) = &m.price {
+                let est = job.volume.and_then(|v| {
+                    let g = v / 1000.0 * m.density;
+                    p.of_mass(g, m.density).map(|c| (g, c))
+                });
+                let n = reqs.iter().find_map(|r| match r.kind {
+                    ReqKind::Quantity(n) => Some(n),
+                    _ => None,
+                });
+                details.push(match (est, n) {
+                    (Some((g, c)), Some(n)) if n > 1 => format!(
+                        "price {}: ≤ {}{} each printed solid ({} g), ≤ {}{} for {n}",
+                        p.describe(),
+                        money(c),
+                        p.currency,
+                        num(g.ceil()),
+                        money(c * f64::from(n)),
+                        p.currency
+                    ),
+                    (Some((g, c)), _) => format!(
+                        "price {}: ≤ {}{} printed solid ({} g)",
+                        p.describe(),
+                        money(c),
+                        p.currency,
+                        num(g.ceil())
+                    ),
+                    (None, _) => format!("price {}", p.describe()),
+                });
+            }
+        }
+        let mut pins = Vec::new();
+        if ov.material.is_none()
+            && let Some(m) = picked
+        {
+            pins.push(("material", m.id.clone()));
+        }
+        if ov.perimeters.is_none() {
+            pins.push(("perimeters", perimeters.to_string()));
+        }
+        if ov.infill.is_none() {
+            pins.push(("infill", num(infill)));
+        }
+        if ov.layer.is_none() {
+            pins.push(("layer", format!("{}mm", num(layer))));
+        }
+        let set = |prusa, orca, value: String| Setting { prusa, orca, value };
+        let slicer = vec![
+            set(
+                "layer_height",
+                "layer_height",
+                num(ov.layer.unwrap_or(layer)),
+            ),
+            set(
+                "perimeters",
+                "wall_loops",
+                ov.perimeters.unwrap_or(perimeters).to_string(),
+            ),
+            set(
+                "fill_density",
+                "sparse_infill_density",
+                format!("{}%", num(ov.infill.unwrap_or(infill))),
+            ),
+            set("fill_pattern", "sparse_infill_pattern", pattern.to_string()),
+        ];
         Derivation {
             process: "fdm",
             source: self.source(),
@@ -596,8 +788,12 @@ impl Process for Fdm {
             reasons: sel.reasons,
             also: sel.also,
             settings,
+            details,
             statuses,
             checks: self.checks(job),
+            pins,
+            slicer,
+            slicer_filament: picked.and_then(|m| m.slicer.clone()),
         }
     }
 }
@@ -613,6 +809,7 @@ mod tests {
             kind,
             line: 1,
             links: Vec::new(),
+            on: None,
         }
     }
 

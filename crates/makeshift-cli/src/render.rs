@@ -14,6 +14,13 @@ use makeshift_kernel::OcctKernel;
 use crate::report::Reporter;
 
 pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
+    run(args, reporter, false)
+}
+
+/// `render`, or with `only_makes` the files of `make` statements only
+/// (`makeshift make`).
+pub fn run(args: &[String], reporter: &mut Reporter, only_makes: bool) -> Result<bool, String> {
+    let cmd = if only_makes { "make" } else { "render" };
     let mut file = None;
     let mut output = None;
     let mut out_dir = None;
@@ -28,7 +35,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
                 .ok_or_else(|| format!("`{flag}` needs a value"))
         };
         match a.as_str() {
-            "-o" | "--output" => output = Some(PathBuf::from(value(a)?)),
+            "-o" | "--output" if !only_makes => output = Some(PathBuf::from(value(a)?)),
             "--out-dir" => out_dir = Some(PathBuf::from(value(a)?)),
             "--tolerance" => {
                 quality.linear = value(a)?
@@ -45,7 +52,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
             s if s.starts_with('-') => return Err(format!("unknown option `{s}`")),
             s => {
                 if file.is_some() {
-                    return Err("`render` takes one file".into());
+                    return Err(format!("`{cmd}` takes one file"));
                 }
                 file = Some(PathBuf::from(s));
             }
@@ -60,6 +67,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     let opts = Options {
         overrides,
         base_dir: Some(crate::base_dir(&path)),
+        profile_dir: crate::user_profiles(),
         ..Default::default()
     };
     let outcome = match evaluate(&mut kernel, &src, &opts) {
@@ -71,6 +79,10 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
     };
     reporter.eval_diagnostics(&name, &src, &outcome.warnings);
     let plan = match render::plan(&outcome, &path, output.as_deref(), out_dir.as_deref()) {
+        Ok(p) if only_makes => p
+            .into_iter()
+            .filter(|f| f.make.is_some())
+            .collect::<Vec<_>>(),
         Ok(p) => p,
         Err(d) => {
             reporter.eval_diagnostics(&name, &src, &[d]);
@@ -98,6 +110,7 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> Result<bool, String> 
                         ", NOT watertight"
                     }
                 ),
+                None if f.path.to_string_lossy().ends_with(".order.md") => "order sheet".into(),
                 None if f.make.is_some() => "cut outline".into(),
                 None => "B-rep".into(),
             };

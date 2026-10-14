@@ -100,15 +100,33 @@ pub fn write_3mf<W: Write>(mesh: &Mesh, name: &str, w: W) -> io::Result<()> {
 
 /// 3MF package with several objects (e.g. a two-colour part, spec §11).
 pub fn write_3mf_objects<W: Write>(objects: &[(&str, &Mesh)], w: W) -> io::Result<()> {
+    write_3mf_package(objects, &[], w)
+}
+
+/// 3MF package with extra entries after the model, such as slicer configs
+/// (`Metadata/…config`, XML). Without extras the bytes are those of
+/// [`write_3mf_objects`].
+pub fn write_3mf_package<W: Write>(
+    objects: &[(&str, &Mesh)],
+    extra: &[(&str, &[u8])],
+    w: W,
+) -> io::Result<()> {
     let model = model_xml_objects(objects);
-    write_zip(
-        w,
-        &[
-            ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
-            ("_rels/.rels", RELS.as_bytes()),
-            ("3D/3dmodel.model", model.as_bytes()),
-        ],
-    )
+    let types = if extra.iter().any(|(n, _)| n.ends_with(".config")) {
+        CONTENT_TYPES.replace(
+            "</Types>",
+            "  <Default Extension=\"config\" ContentType=\"text/xml\"/>\n</Types>",
+        )
+    } else {
+        CONTENT_TYPES.to_string()
+    };
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", types.as_bytes()),
+        ("_rels/.rels", RELS.as_bytes()),
+        ("3D/3dmodel.model", model.as_bytes()),
+    ];
+    entries.extend_from_slice(extra);
+    write_zip(w, &entries)
 }
 
 fn fmt_num(v: f64) -> String {

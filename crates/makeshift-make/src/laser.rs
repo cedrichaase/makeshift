@@ -8,8 +8,11 @@
 //! never compensated implicitly: geometry that needs it says
 //! `target.kerf` (P1).
 
+use std::sync::Arc;
+
 use crate::geometry::{self, NotPlate, Plate, Shape};
-use crate::materials::{self, Material};
+use crate::materials::{self, Material, Stock};
+use crate::profile::{self, Profile};
 use crate::rank::{self, Noun, Selection, accuracy_status, finish};
 use crate::{
     Check, CheckOutcome, Choice, Cost, Derivation, Finding, Fix, Job, Output, Process, Quantity,
@@ -27,6 +30,12 @@ pub struct Laser {
     pub xy_tolerance: f64,
     /// The bed, mm; `None`: not checked.
     pub bed: Option<[f64; 2]>,
+    /// What the machine can have: the bundled stock, or a profile's, each
+    /// with its material, in ranking order. `stock:` narrows it.
+    pub catalog: Vec<(Stock, Material)>,
+    /// A profile's own `[values]`.
+    pub extra: Vec<(String, Quantity)>,
+    pub profile: Option<Arc<Profile>>,
 }
 
 impl Default for Laser {
@@ -36,9 +45,14 @@ impl Default for Laser {
             kerf: None,
             xy_tolerance: 0.1,
             bed: None,
+            catalog: materials::bundled_stock(),
+            extra: Vec::new(),
+            profile: None,
         }
     }
 }
+
+const MACHINE_KEYS: &[&str] = &["bed", "xy_tolerance", "kerf"];
 
 /// The labels `laser` takes besides `via:`, in canonical order.
 pub const LABELS: &[&str] = &["stock", "kerf", "xy_tolerance", "bed"];
@@ -56,15 +70,51 @@ const NOUN: Noun = Noun {
 const THICKNESS_TOL: f64 = 0.05;
 
 impl Laser {
-    fn stocks(&self) -> Vec<&'static materials::Stock> {
-        materials::stock_table()
+    /// The target a profile describes, before the target's labels.
+    pub fn from_profile(p: Arc<Profile>) -> Result<Laser, String> {
+        let m = &p.machine;
+        let mut t = Laser::default();
+        p.known_keys(MACHINE_KEYS)?;
+        if let Some(b) = profile::lengths(m, "machine", "bed", 2)? {
+            t.bed = Some([b[0], b[1]]);
+        }
+        if let Some(x) = profile::length(m, "machine", "xy_tolerance")? {
+            t.xy_tolerance = x;
+        }
+        t.kerf = profile::length(m, "machine", "kerf")?;
+        t.extra = profile::extra_values(&p.values, &[], VALUES)?;
+        let st = p.stock()?;
+        if !st.is_empty() {
+            t.catalog = st;
+        }
+        t.profile = Some(p);
+        Ok(t)
+    }
+
+    fn stocks(&self) -> Vec<&Stock> {
+        self.catalog
             .iter()
+            .map(|(s, _)| s)
             .filter(|s| self.stock.as_ref().is_none_or(|l| l.contains(&s.id)))
             .collect()
     }
 
+    fn stock_of(&self, id: &str) -> Option<&Stock> {
+        self.catalog
+            .iter()
+            .find(|(s, _)| s.id == id)
+            .map(|(s, _)| s)
+    }
+
+    fn material_of(&self, id: &str) -> Option<&Material> {
+        self.catalog
+            .iter()
+            .find(|(s, _)| s.id == id)
+            .map(|(_, m)| m)
+    }
+
     /// The one stock, when the target has exactly one.
-    fn single(&self) -> Result<&'static materials::Stock, String> {
+    fn single(&self) -> Result<&Stock, String> {
         match self.stocks()[..] {
             [s] => Ok(s),
             ref all => Err(format!(
@@ -75,30 +125,31 @@ impl Laser {
         }
     }
 
-    fn kerf_of(&self, s: &materials::Stock) -> f64 {
+    fn kerf_of(&self, s: &Stock) -> f64 {
         self.kerf.unwrap_or(s.kerf)
     }
 
     /// The stock choice for a job, and the plate analysis it rests on.
-    fn select(&self, job: &Job) -> Picked {
+    fn select(&self, job: &Job) -> Picked<'_> {
         let plate = job.shape.map(geometry::plate);
-        let available: Vec<&'static Material> = self
+        let available: Vec<&Material> = self
             .stocks()
             .iter()
-            .filter_map(|s| materials::stock_material(&s.id))
+            .filter_map(|s| self.material_of(&s.id))
             .collect();
         let mut reasons = Vec::new();
         if let Some(list) = &self.stock {
             let names: Vec<String> = list
                 .iter()
-                .filter_map(|id| materials::stock_material(id).map(|m| m.name.clone()))
+                .filter_map(|id| self.material_of(id).map(|m| m.name.clone()))
                 .collect();
             reasons.push(format!("this target has {}", and_list(&names)));
         }
         let fits = |m: &Material, t: f64| {
-            materials::stock(&m.id).is_some_and(|s| (s.thickness - t).abs() <= THICKNESS_TOL)
+            self.stock_of(&m.id)
+                .is_some_and(|s| (s.thickness - t).abs() <= THICKNESS_TOL)
         };
-        let fitting: Vec<&'static Material> = match &plate {
+        let fitting: Vec<&Material> = match &plate {
             Some(Ok(p)) => {
                 let out: Vec<String> = available
                     .iter()
@@ -124,12 +175,12 @@ impl Laser {
             .overrides
             .stock
             .as_deref()
-            .and_then(materials::stock_material);
+            .and_then(|id| self.material_of(id));
         // what the requirements would choose at any thickness: the stock a
         // thickness remedy aims at
         let any = rank::select(&available, job.requirements, Vec::new(), chosen, NOUN)
             .picked
-            .and_then(|m| materials::stock(&m.id));
+            .and_then(|m| self.stock_of(&m.id));
         let sel = rank::select(&fitting, job.requirements, reasons, chosen, NOUN);
         Picked {
             sel,
@@ -141,7 +192,7 @@ impl Laser {
 
     fn checks(&self, job: &Job, p: &Picked) -> Vec<Check> {
         let mut out = Vec::new();
-        let stock = p.sel.picked.and_then(|m| materials::stock(&m.id));
+        let stock = p.sel.picked.and_then(|m| self.stock_of(&m.id));
         let blank = |rule: &'static str, title: String| Check {
             rule,
             title,
@@ -241,7 +292,7 @@ impl Laser {
                         Some(st) => format!(
                             "the plate is {}mm thick; the stock {} is {}mm",
                             num(round3(pl.thickness)),
-                            materials::stock_material(&st.id).map_or("", |m| m.name.as_str()),
+                            self.material_of(&st.id).map_or("", |m| m.name.as_str()),
                             num(st.thickness)
                         ),
                         None => format!(
@@ -334,12 +385,12 @@ impl Laser {
     }
 }
 
-struct Picked {
-    sel: Selection<'static>,
-    available: Vec<&'static Material>,
+struct Picked<'a> {
+    sel: Selection<'a>,
+    available: Vec<&'a Material>,
     plate: Option<Result<Plate, NotPlate>>,
     /// The stock the requirements prefer at any thickness.
-    aim: Option<&'static materials::Stock>,
+    aim: Option<&'a Stock>,
 }
 
 fn round2(v: f64) -> f64 {
@@ -362,10 +413,20 @@ impl Process for Laser {
     }
 
     fn source(&self) -> String {
-        "generic machine values".into()
+        match &self.profile {
+            Some(p) => p.describe(),
+            None => "generic machine values".into(),
+        }
+    }
+
+    fn profile(&self) -> Option<&Profile> {
+        self.profile.as_deref()
     }
 
     fn value(&self, name: &str) -> Option<Result<Quantity, String>> {
+        if let Some((_, q)) = self.extra.iter().find(|(n, _)| n == name) {
+            return Some(Ok(q.clone()));
+        }
         Some(match name {
             "process" => Ok(Quantity::Word("laser")),
             "xy_tolerance" => Ok(Quantity::Length(self.xy_tolerance)),
@@ -379,8 +440,12 @@ impl Process for Laser {
         })
     }
 
-    fn value_names(&self) -> &'static [&'static str] {
+    fn value_names(&self) -> Vec<String> {
         VALUES
+            .iter()
+            .map(|v| v.to_string())
+            .chain(self.extra.iter().map(|(n, _)| n.clone()))
+            .collect()
     }
 
     fn make_labels(&self) -> &'static [&'static str] {
@@ -388,15 +453,19 @@ impl Process for Laser {
     }
 
     fn check_material(&self, id: &str) -> Result<(), String> {
-        let ids: Vec<&str> = materials::stock_table()
-            .iter()
-            .map(|s| s.id.as_str())
-            .collect();
+        let ids: Vec<&str> = self.catalog.iter().map(|(s, _)| s.id.as_str()).collect();
         if !ids.contains(&id) {
-            return Err(format!(
-                "`{id}` is not a laser stock; the table has {}",
-                ids.join(" ")
-            ));
+            return Err(match &self.profile {
+                Some(p) => format!(
+                    "the profile {} has no stock `{id}`; it has {}",
+                    p.id,
+                    ids.join(" ")
+                ),
+                None => format!(
+                    "`{id}` is not a laser stock; the table has {}",
+                    ids.join(" ")
+                ),
+            });
         }
         if let Some(list) = &self.stock
             && !list.iter().any(|m| m == id)
@@ -433,7 +502,7 @@ impl Process for Laser {
         let kerf = picked
             .sel
             .picked
-            .and_then(|m| materials::stock(&m.id))
+            .and_then(|m| self.stock_of(&m.id))
             .map(|s| self.kerf_of(s));
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for q in contours.iter().flat_map(|c| &c.points) {
@@ -445,13 +514,16 @@ impl Process for Laser {
         if contours.is_empty() {
             return Err(format!("body `{}` has no outline", job.body));
         }
-        let note = format!(
+        let mut note = format!(
             "makeshift: body {}, {}, {}mm thick; kerf {} not compensated; inner contours first",
             job.body,
             stock,
             num(round3(p.thickness)),
             kerf.map_or("unknown".to_string(), |k| format!("{}mm", num(k)))
         );
+        if let Some(pr) = &self.profile {
+            note.push_str(&format!("; profile {} {}", pr.id, pr.short_hash()));
+        }
         match ext {
             "svg" => {
                 let (w, h) = (round3(hi[0] - lo[0]), round3(hi[1] - lo[1]));
@@ -517,15 +589,42 @@ impl Process for Laser {
     fn derive(&self, job: &Job) -> Derivation {
         let reqs = job.requirements;
         let p = self.select(job);
-        let stock = p.sel.picked.and_then(|m| materials::stock(&m.id));
-        let settings = match stock {
-            Some(s) => vec![Choice {
+        let stock = p.sel.picked.and_then(|m| self.stock_of(&m.id));
+        let mut settings = Vec::new();
+        let mut details = Vec::new();
+        if let Some(s) = stock {
+            settings.push(Choice {
                 name: "kerf",
                 value: format!("{}mm", num(self.kerf_of(s))),
                 overridden: false,
                 why: Some("not compensated: write `target.kerf` where a fit needs it".into()),
-            }],
-            None => Vec::new(),
+            });
+            if !s.settings.is_empty() {
+                let v: Vec<String> = s.settings.iter().map(|(k, v)| format!("{k} {v}")).collect();
+                settings.push(Choice {
+                    name: "cut",
+                    value: v.join(", "),
+                    overridden: false,
+                    why: Some("from the profile".into()),
+                });
+            }
+            match (s.sheet, &s.price) {
+                (Some(sh), Some(p)) => details.push(format!(
+                    "sheet {} × {}mm, {}",
+                    num(sh[0]),
+                    num(sh[1]),
+                    p.describe()
+                )),
+                (Some(sh), None) => {
+                    details.push(format!("sheet {} × {}mm", num(sh[0]), num(sh[1])))
+                }
+                (None, Some(p)) => details.push(format!("price {}", p.describe())),
+                (None, None) => {}
+            }
+        }
+        let pins = match (&job.overrides.stock, p.sel.picked) {
+            (None, Some(m)) => vec![("stock", m.id.clone())],
+            _ => Vec::new(),
         };
         let mut statuses = Vec::new();
         for r in reqs {
@@ -592,8 +691,12 @@ impl Process for Laser {
             reasons: p.sel.reasons,
             also: p.sel.also,
             settings,
+            details,
             statuses,
             checks,
+            pins,
+            slicer: Vec::new(),
+            slicer_filament: None,
         }
     }
 }
@@ -630,6 +733,7 @@ mod tests {
             kind: ReqKind::Environment(Environment::Outdoor),
             line: 1,
             links: vec![],
+            on: None,
         }];
         let d = Laser::default().derive(&job(&s, &reqs, &ov));
         assert!(d.material.is_none());

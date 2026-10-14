@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use makeshift_make::geometry::{Face, Shape};
 use makeshift_make::{
-    Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, Laser, Link, Overrides, Process, Quantity,
-    ReqKind, Requirement, Status,
+    Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, Laser, Link, Overrides, Process, Profile,
+    Quantity, ReqKind, Requirement, Status,
 };
 use makeshift_syntax::ast::{self, Expr};
 use makeshift_syntax::signatures::{FOR_LABEL, Words, signature, words};
@@ -30,6 +30,8 @@ pub(crate) struct ReqRec {
     pub range: TextRange,
     pub line: u32,
     pub links: Vec<Link>,
+    /// The source text of `on:`.
+    pub on: Option<String>,
 }
 
 /// A target made by a process command.
@@ -104,10 +106,11 @@ impl Evaluator<'_> {
                 if self.lookup(name).is_some() {
                     return self.expr(e);
                 }
+                // a profile can add materials and stock (§16.7): the
+                // target checks those ids against what it has
                 let known = match w {
                     Words::Fixed(ws) => ws.contains(&name),
-                    Words::Materials => makeshift_make::materials::lookup(name).is_some(),
-                    Words::Stock => makeshift_make::materials::stock(name).is_some(),
+                    Words::Materials | Words::Stock => true,
                 };
                 if known {
                     return Ok(Value::Symbol(name.into()));
@@ -163,7 +166,7 @@ impl Evaluator<'_> {
                     format!("a {} target has no value `{name}`", p.name()),
                     range,
                 );
-                d = match did_you_mean(name, names.iter().copied()) {
+                d = match did_you_mean(name, names.iter().map(String::as_str)) {
                     Some(s) => d.with_help(format!("did you mean `{s}`?")),
                     None => d.with_help(format!("it has {}", names.join(" "))),
                 };
@@ -332,6 +335,7 @@ impl Evaluator<'_> {
             range: args.range,
             line: self.line_of(args.range),
             links: Vec::new(),
+            on: on.map(|r| self.text(r).to_string()),
         });
         if let Some(b) = self.current_body() {
             self.adopt(b, id);
@@ -442,21 +446,27 @@ impl Evaluator<'_> {
         if let Some((_, r)) = &args.subject {
             return err(format!("`{}` takes labels only", args.head), *r);
         }
-        if let Some(l) = args.labels.iter().find(|l| l.name == "via") {
-            return Err(Box::new(
-                Diagnostic::error("unsupported: machine profiles (`via:`)", l.name_range)
-                    .with_help(format!(
-                        "profiles come later (ADR 0006); until then set the machine's values with labels: {}",
-                        match args.head.as_str() {
-                            "laser" => "`stock:` `kerf:` `xy_tolerance:` `bed:`",
-                            _ => "`nozzle:` `enclosure:` `materials:` `hole_fit:` `press_fit:` `xy_tolerance:` `bed:`",
-                        }
-                    )),
-            ));
-        }
+        let profile = match args.labels.iter().find(|l| l.name == "via") {
+            Some(l) => Some(Arc::new(
+                self.machine_profile(&args.head, &l.value, l.range)?,
+            )),
+            None => None,
+        };
         let process: Arc<dyn Process> = match args.head.as_str() {
-            "laser" => Arc::new(self.laser(&args)?),
-            _ => Arc::new(self.fdm(&args)?),
+            "laser" => {
+                let base = match profile {
+                    Some(p) => Laser::from_profile(p).map_err(|e| self.profile_err(&args, e))?,
+                    None => Laser::default(),
+                };
+                Arc::new(self.laser(&args, base)?)
+            }
+            _ => {
+                let base = match profile {
+                    Some(p) => Fdm::from_profile(p).map_err(|e| self.profile_err(&args, e))?,
+                    None => Fdm::default(),
+                };
+                Arc::new(self.fdm(&args, base)?)
+            }
         };
         let id = self.targets.len();
         self.targets.push(TargetRec {
@@ -466,11 +476,108 @@ impl Evaluator<'_> {
         Ok(Value::Target(id))
     }
 
-    fn fdm(&mut self, args: &Args) -> EResult<Fdm> {
-        let mut t = Fdm::default();
+    /// Finds and parses the profile `via:` names (§16.7): `profiles/<id>.toml`
+    /// next to the source, then the user's profiles, then the bundled ones.
+    fn machine_profile(&self, process: &str, v: &Value, r: TextRange) -> EResult<Profile> {
+        use makeshift_make::profile::{self, Origin};
+        let Value::Str(id) = v else {
+            return err(
+                format!(
+                    "`via:` takes a profile name in quotes, `via: \"creality/k1\"`, found {}",
+                    v.type_name()
+                ),
+                r,
+            );
+        };
+        let id = id.strip_suffix(".toml").unwrap_or(id);
+        if !profile::valid_id(id) {
+            return err(
+                format!(
+                    "`{id}` is not a profile name: lowercase words separated by `/`, `\"creality/k1\"`"
+                ),
+                r,
+            );
+        }
+        let file = format!("{id}.toml");
+        let mut looked = Vec::new();
+        let mut found = None;
+        if let Some(b) = &self.base_dir {
+            let p = b.join("profiles").join(&file);
+            looked.push(format!("profiles/{file}"));
+            if p.is_file() {
+                found = Some((p, Origin::Project(format!("profiles/{file}"))));
+            }
+        }
+        if found.is_none()
+            && let Some(d) = &self.profile_dir
+        {
+            let p = d.join(&file);
+            looked.push(p.display().to_string());
+            if p.is_file() {
+                found = Some((p.clone(), Origin::User(p.display().to_string())));
+            }
+        }
+        let (src, origin) = match found {
+            Some((p, o)) => match std::fs::read_to_string(&p) {
+                Ok(s) => (s, o),
+                Err(e) => return err(format!("cannot read {}: {e}", p.display()), r),
+            },
+            None => match profile::bundled(id) {
+                Some(s) => (s.to_string(), Origin::Bundled),
+                None => {
+                    let bundled: Vec<&str> = profile::BUNDLED.iter().map(|(i, _)| *i).collect();
+                    let mut d =
+                        Diagnostic::error(format!("no profile `{id}`"), r).with_help(format!(
+                            "looked in {}{}; bundled: {}",
+                            looked.join(", "),
+                            if looked.is_empty() {
+                                ""
+                            } else {
+                                " and the bundled ones"
+                            },
+                            bundled.join(" ")
+                        ));
+                    if let Some(s) = did_you_mean(id, bundled.iter().copied()) {
+                        d = d.with_help(format!("did you mean `{s}`?"));
+                    }
+                    return Err(Box::new(d));
+                }
+            },
+        };
+        let where_ = match &origin {
+            Origin::Project(p) | Origin::User(p) => p.clone(),
+            Origin::Bundled => "bundled".into(),
+        };
+        let p = Profile::parse(id, &src, origin)
+            .map_err(|e| Diagnostic::error(format!("profile `{id}` ({where_}): {e}"), r))?;
+        if p.process != process {
+            return err(
+                format!(
+                    "profile `{id}` is for {}, not {process}: write `{} via: \"{id}\"`",
+                    p.process, p.process
+                ),
+                r,
+            );
+        }
+        Ok(p)
+    }
+
+    /// A profile that parsed but doesn't make a target, at its `via:`.
+    fn profile_err(&self, args: &Args, e: String) -> Box<Diagnostic> {
+        let l = args.labels.iter().find(|l| l.name == "via").expect("via:");
+        let id = match &l.value {
+            Value::Str(s) => s.to_string(),
+            _ => String::new(),
+        };
+        Box::new(Diagnostic::error(format!("profile `{id}`: {e}"), l.range))
+    }
+
+    /// The `fdm` labels, over `t` (generic values or a profile's).
+    fn fdm(&mut self, args: &Args, mut t: Fdm) -> EResult<Fdm> {
         for l in &args.labels {
             let (v, r) = (&l.value, l.range);
             match l.name.as_str() {
+                "via" => {}
                 "nozzle" => {
                     t.nozzle = self.to_length(v, r)?;
                     if t.nozzle <= 0.0 {
@@ -482,7 +589,7 @@ impl Evaluator<'_> {
                 "materials" => {
                     let mut ids = Vec::new();
                     for id in self.symbols(v, r, "materials", "[pla, petg]")? {
-                        if let Err(e) = Fdm::default().check_material(&id) {
+                        if let Err(e) = t.check_material(&id) {
                             return err(e, r);
                         }
                         ids.push(id);
@@ -514,15 +621,16 @@ impl Evaluator<'_> {
         Ok(t)
     }
 
-    fn laser(&mut self, args: &Args) -> EResult<Laser> {
-        let mut t = Laser::default();
+    /// The `laser` labels, over `t`.
+    fn laser(&mut self, args: &Args, mut t: Laser) -> EResult<Laser> {
         for l in &args.labels {
             let (v, r) = (&l.value, l.range);
             match l.name.as_str() {
+                "via" => {}
                 "stock" => {
                     let mut ids = Vec::new();
                     for id in self.symbols(v, r, "stock", "plywood_6mm")? {
-                        if let Err(e) = Laser::default().check_material(&id) {
+                        if let Err(e) = t.check_material(&id) {
                             return err(e, r);
                         }
                         ids.push(id);
@@ -914,12 +1022,10 @@ impl Evaluator<'_> {
                 Some(m) => {
                     let rotate = m.overrides.rotate.unwrap_or([0.0; 3]);
                     let shape = self.made_shape(b, rotate);
-                    let weighs = reqs
-                        .iter()
-                        .any(|r| matches!(r.kind, ReqKind::Weight { .. }));
+                    // for `weight` and the price estimate
                     let volume = match self.bodies[b].timeline.current() {
-                        Some(s) if weighs => self.k.volume(s).ok(),
-                        _ => None,
+                        Some(s) => self.k.volume(s).ok(),
+                        None => None,
                     };
                     let process = self.targets[m.target].process.clone();
                     let d = process.derive(&Job {
@@ -987,6 +1093,7 @@ impl Evaluator<'_> {
                     kind: r.kind.clone(),
                     line: r.line,
                     links,
+                    on: r.on.clone(),
                 }
             })
             .collect()

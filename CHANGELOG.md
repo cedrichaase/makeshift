@@ -7,6 +7,15 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Copy reference with ⌘C** (Ctrl+C on Windows and Linux; design doc
+  §3.4). With faces, edges or a body selected in the viewport and the
+  focus outside the editor, ⌘C puts its reference on the clipboard to
+  paste into the code: `b.top`, `boss.sides`, `edge(b.top, b.front)`, the
+  body's name. It is the same verified reference the GUI writes itself
+  (`select_faces` has a new `"exact"` mode for faces). If it names a
+  feature that has no name yet, the name is added in the same step
+  (`cut1 = `, spec §13), undoably, so the pasted reference resolves; the
+  status line says so.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

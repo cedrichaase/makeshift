@@ -220,9 +220,15 @@ the GUI adds one lazily (spec §13: `cut1 = cut …`), and likewise for an
 unnamed sketch entity whose side the reference names (`rect1 = rect …`;
 added 2026-10-12).
 
-**"Copy reference"** in the context menu puts the chosen reference on the
-clipboard. On desktop that's how you go from a click to code you're
-writing by hand; later, it's what an LLM gets as selection context (§10).
+**"Copy reference"** puts the chosen reference on the clipboard. On desktop
+that's how you go from a click to code you're writing by hand; later, it's
+what an LLM gets as selection context (§10). It is ⌘C (Ctrl+C off the Mac)
+with faces, edges or a body selected and the focus outside the editor
+(added 2026-10-14): faces of one body get a reference naming exactly them,
+edges of one body the same reference a fillet would use, a body its name.
+A lazy binding the reference needs is inserted at the same time, as one
+undoable edit, so the pasted text resolves. A context-menu item for touch
+is still to come.
 
 ### 3.5 Code ↔ viewport highlighting (both ways)
 
@@ -803,6 +809,7 @@ user changes a wall thickness without the keyboard, and it is the
 | Disambiguate pick | hover shows band | same | long-press list | hover shows band |
 | Cancel | Esc | Esc | tap empty space | tap empty space |
 | Undo / redo | ⌘Z / ⇧⌘Z | same | 2- / 3-finger tap | — |
+| Copy reference | ⌘C | same | ⌘C (keyboard) | ⌘C (keyboard) |
 
 \* Left-drag on a *selected, draggable* face moves it; elsewhere it orbits.
 Hover tells which one will happen (cursor changes to ↕ over a draggable
@@ -906,9 +913,10 @@ Each step is usable on its own and keeps the corpus green.
 - **Also done:** push for faces without a literal, sketch-dimension side
   drags, Whole feature / Edges between with hover preview (§3.3), delete with "delete dependants"
   (§4.4), the Parameters drawer (§7.4), F2 rename, errors located in the
-  model, and body visibility (§4.5).
+  model, body visibility (§4.5), and Copy reference as ⌘C (§3.4).
 - **Not started:** step 9 (the iPad layout; the Parameters drawer from it
-  is done), step 10, the long-press pick list and Copy reference.
+  is done), step 10, the long-press pick list and a Copy reference menu
+  item for touch.
 
 See `CHANGELOG.md`.
 

@@ -108,15 +108,16 @@ export async function selectReference(
   return invoke<RefResult>("select_reference", { source, body, edges, expand, face });
 }
 
-/** How to widen a face selection (design doc §3.3). */
-export type FaceExpansion = "feature" | "shared" | "edges";
+/** How to widen a face selection (design doc §3.3); `"exact"` names just the selected faces. */
+export type FaceExpansion = "exact" | "feature" | "shared" | "edges";
 
 /**
  * Widen selected faces of one body (design doc §3.3): `"feature"` (Same
  * feature: one face → the faces of its feature, `boss.sides`), `"shared"`
  * (two faces, or the faces of two features → the edges between them,
  * `edge(a, b)`) or `"edges"` (any faces → every edge around them,
- * `b.top.edges`). Verified by re-evaluation on the Rust side.
+ * `b.top.edges`), or name exactly them (`"exact"`, for ⌘C). Verified by
+ * re-evaluation on the Rust side.
  */
 export async function selectFaces(source: string, body: string, faces: number[], expand: FaceExpansion): Promise<RefResult> {
   if (!inTauri) return { ok: false, reference: "", edges: [], stability: "pick", bindings: [], message: "not running inside Tauri" };

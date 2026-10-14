@@ -373,10 +373,30 @@ async function main(): Promise<void> {
     showUses: (diags) => editor.setNameDiagnostics(diags),
     status: (t, e) => setStatus(t, e),
   });
-  // ⌘⌫ / Delete in the viewport: delete the selected face's feature, or the
-  // selected body (design doc §4.4). Installed after the edge tool, whose
-  // fillet/chamfer bar handles its own Delete first.
-  const installDeleteKeys = () => window.addEventListener("keydown", (e) => {
+  // ⌘⌫ / Delete in the viewport: delete the selected sketch, the selected
+  // face's feature, or the selected body (design doc §4.4). A sketch is the
+  // latest pick (clicking it leaves the face selection alone), so it goes
+  // first, in the capture phase, ahead of the fillet/chamfer bar's Delete.
+  const installDeleteKeys = () => {
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.defaultPrevented || document.activeElement !== document.body) return;
+        if (e.key !== "Backspace" && e.key !== "Delete") return;
+        const row = sketchTool.selectedSketch;
+        const live = row && current ? mapSpan(row.span, current.tracker.changes) : null;
+        if (!live) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sketchTool.deselect();
+        void deleteFlow.deleteAt(live.from);
+      },
+      { capture: true },
+    );
+    installFeatureDeleteKeys();
+  };
+  // Installed after the edge tool, whose fillet/chamfer bar handles its own Delete first.
+  const installFeatureDeleteKeys = () => window.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || document.activeElement !== document.body) return;
     if (e.key !== "Backspace" && e.key !== "Delete") return;
     const meta = current?.data.meta;
@@ -1028,6 +1048,19 @@ async function main(): Promise<void> {
     out.sketch_mode = sketchTool.sketching;
     out.handle_in_sketch_mode = !document.querySelector<HTMLElement>(".extrude-handle")!.hidden;
     sketchTool.exitSketch();
+
+    // Delete with a sketch selected removes its block, one undo brings it back
+    await settle(() => current?.source === doc());
+    const before4 = doc();
+    const c = P(0.3, 9, 20);
+    fire("pointerdown", c);
+    fire("pointerup", c);
+    await new Promise((r) => setTimeout(r, 100));
+    out.selected_for_delete = sketchTool.selectedSketch?.name ?? null;
+    key(document.body, "Backspace");
+    out.sketch_deleted = await settle(() => !/sketch2/.test(doc()) && /sketch1/.test(doc()));
+    undo(editor.view);
+    out.sketch_delete_undone = doc() === before4;
     log(`SELFTEST-MOVE ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "selftest-lines") {

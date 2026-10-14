@@ -1,0 +1,35 @@
+makeshift 0.1
+
+# An L-bracket that holds a NEMA 17 stepper motor upright, printed lying on
+# its base. Shows: the features remedies write (phase 5 of ADR 0006):
+# `gusset` in the inner corner, a `teardrop` for the hole that prints on its
+# side, and `pocket` to lighten the base. Each says what it is for.
+
+printer = fdm materials: [pla, petg]
+
+param wall = 5mm min: printer.min_wall for: mount.motor
+param base_l = 70mm
+width = 56mm
+
+# NEMA 17: a 22mm boss, M3 screws on a 31mm square
+boss = 22mm + printer.hole_fit for: printer
+pitch = 31mm
+
+body mount
+  motor = load 20N dir: -z duty: cyclic
+  cheap = cost low
+
+  base = box size: (base_l, width, wall)
+  plate = box size: (wall, width, 50) at: (-base_l / 2 + wall / 2, 0, 0)
+
+  # the boss hole prints on its side: a teardrop needs no support
+  sketch face on: plate.right
+    teardrop at: (0, 28) d: boss for: printer
+  cut face depth: through
+  hole m3 at: grid(count: (2, 2), pitch: (pitch, pitch), at: (0, 28)) on: plate.right
+
+  gusset edge(base.top, plate.right) size: 25 thickness: 4 count: 2 for: motor
+
+  pocket base.top pattern: hex cell: 12 rib: 3 depth: 3 margin: 5 for: cheap
+
+make mount with: printer

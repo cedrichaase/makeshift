@@ -527,8 +527,8 @@ impl Process for Fdm {
         Ok(())
     }
 
-    fn outputs(&self) -> &'static [Output] {
-        &[Output::Mesh("3mf")]
+    fn outputs(&self) -> Vec<Output> {
+        vec![Output::Mesh("3mf")]
     }
 
     fn write(&self, ext: &str, _job: &Job) -> Result<Vec<u8>, String> {

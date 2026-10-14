@@ -145,7 +145,7 @@ needs = ["enclosure"]
 [[material]]
 id = "birch_plywood"
 name = "birch plywood"
-processes = ["laser"]
+processes = ["laser", "cnc_router"]
 density = "0.68g/cm3"
 temp_max = "80degC"
 temp_min = "-40degC"
@@ -162,7 +162,7 @@ needs = []
 [[material]]
 id = "mdf"
 name = "MDF"
-processes = ["laser"]
+processes = ["laser", "cnc_router"]
 density = "0.75g/cm3"
 temp_max = "80degC"
 temp_min = "-40degC"
@@ -179,7 +179,7 @@ needs = []
 [[material]]
 id = "acrylic"
 name = "acrylic (PMMA)"
-processes = ["laser"]
+processes = ["laser", "cnc_router"]
 density = "1.18g/cm3"
 temp_max = "70degC"
 temp_min = "-30degC"
@@ -193,6 +193,286 @@ ease = 4
 cost = 3
 needs = []
 
+# --- cnc_router
+# Plate materials a 2.5D router mills (phase 4); plywood, MDF and acrylic
+# above are routed too. Relative cost from the research note (MDF 1, birch
+# ply 5, PMMA 5, HDPE 6, aluminium 12+), squeezed into the 1–5 scale
+# without changing the laser materials' scores.
+
+[[material]]
+id = "hdpe"
+name = "HDPE"
+processes = ["cnc_router"]
+density = "0.95g/cm3"
+temp_max = "80degC"
+temp_min = "-50degC"
+# UV-stabilised sheet (marine board), the kind sold for outdoor use
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "good", acetone = "good", water = "good", cleaner = "good" }
+contact = ["food", "skin"]
+stiffness = 1
+toughness = 5
+ease = 4
+cost = 3
+needs = []
+
+[[material]]
+id = "hardwood"
+name = "hardwood (beech)"
+processes = ["cnc_router"]
+density = "0.72g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+uv = "poor"
+moisture = "poor"
+chemicals = { oil = "fair", fuel = "poor", ipa = "fair", acetone = "fair", water = "poor", cleaner = "poor" }
+contact = ["food", "skin"]
+stiffness = 4
+toughness = 4
+ease = 3
+cost = 3
+needs = []
+
+# Aluminium routes on a hobby machine, but needs care: a single-flute
+# carbide bit, shallow passes (0.25–0.5mm), lubricant (the router says so
+# in its report). Hence low ease, not a machine need.
+[[material]]
+id = "aluminium_6061"
+name = "aluminium 6061"
+processes = ["cnc_router"]
+density = "2.70g/cm3"
+temp_max = "150degC"
+temp_min = "-80degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "good", cleaner = "fair" }
+contact = ["food", "skin"]
+stiffness = 5
+toughness = 5
+ease = 1
+cost = 5
+needs = []
+
+# --- resin
+# Photopolymer resins, printed by an MSLA/SLA printer (`resin`, phase 4).
+# Sources (checked 2026-10-14): Formlabs design specs and datasheets (Clear
+# V4/V5, Tough 2000, High Temp, Flexible 80A), Siraya Tech Blu, Elegoo and
+# Anycubic resin pages.
+# - temp_max is a continuous service temperature, well below the heat
+#   deflection temperature at 0.45MPa (standard 55–74degC, tough ~70,
+#   water-washable 60–65, high-temp ~238): cured resin creeps under load
+#   long before it deflects in the HDT test.
+# - uv: poor for all. Cured resin keeps curing in sunlight, yellows and gets
+#   brittle outdoors unless it is painted or coated.
+# - contact: none. Uncured resin is a skin sensitiser, and a cured part isn't
+#   food or skin safe unless the specific product is certified for it (dental
+#   and biocompatible resins are, per product, so there is no generic entry).
+# - water-washable resin absorbs water even when cured: moisture poor.
+# - cost is relative within resins (standard ~20–30EUR/kg, tough 25–35,
+#   water-washable 20–35, flexible 45–70, high-temp 80–300).
+[[material]]
+id = "resin_standard"
+name = "standard resin"
+processes = ["resin"]
+density = "1.15g/cm3"
+temp_max = "45degC"
+temp_min = "-10degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 4
+toughness = 1
+ease = 4
+cost = 1
+needs = []
+
+[[material]]
+id = "resin_tough"
+name = "tough resin (ABS-like)"
+processes = ["resin"]
+density = "1.15g/cm3"
+temp_max = "50degC"
+temp_min = "-20degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 3
+toughness = 3
+ease = 4
+cost = 2
+needs = []
+
+[[material]]
+id = "resin_washable"
+name = "water-washable resin"
+processes = ["resin"]
+density = "1.10g/cm3"
+temp_max = "45degC"
+temp_min = "-10degC"
+uv = "poor"
+moisture = "poor"
+chemicals = { oil = "fair", fuel = "poor", ipa = "fair", acetone = "poor", water = "poor", cleaner = "poor" }
+contact = []
+stiffness = 3
+toughness = 1
+ease = 5
+cost = 1
+needs = []
+
+[[material]]
+id = "resin_flexible"
+name = "flexible resin (80A)"
+processes = ["resin"]
+density = "1.10g/cm3"
+temp_max = "40degC"
+temp_min = "-20degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "fair", fuel = "poor", ipa = "poor", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 1
+toughness = 4
+ease = 2
+cost = 3
+needs = []
+
+[[material]]
+id = "resin_high_temp"
+name = "high-temp resin"
+processes = ["resin"]
+density = "1.20g/cm3"
+temp_max = "120degC"
+temp_min = "0degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 5
+toughness = 1
+ease = 2
+cost = 5
+needs = []
+
+# --- sls, mjf: powder-bed printing (phase 4), and sheet metal for laser
+# services. Sources (checked 2026-10-14): EOS PA2200 and HP 3D HR PA12 /
+# PA11 datasheets (HDT at 0.45MPa 145–185degC; continuous service is far
+# lower, so temp_max is a conservative 80degC), BASF Ultrasint TPU01, and
+# the design guides of JLC3DP, Xometry, Protolabs and Shapeways. Food
+# contact depends on the service and its certificate (an EU 10/2011
+# declaration exists for PA2200, not for nylon in general), so it is not
+# listed: a service profile can add it with `override`.
+[[material]]
+id = "pa12"
+name = "PA12 (nylon 12)"
+processes = ["sls", "mjf"]
+density = "1.0g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+# raw PA12 yellows slowly in sunlight; dyed black lasts longer
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "fair", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+toughness = 4
+ease = 5
+cost = 2
+needs = []
+
+[[material]]
+id = "pa11"
+name = "PA11"
+processes = ["sls", "mjf"]
+density = "1.05g/cm3"
+temp_max = "80degC"
+temp_min = "-40degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "fair", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+# elongation at break about 30 % against PA12's 11–13 %
+toughness = 5
+ease = 5
+cost = 3
+needs = []
+
+[[material]]
+id = "tpu_88a"
+name = "TPU 88A"
+processes = ["sls", "mjf"]
+density = "1.1g/cm3"
+temp_max = "60degC"
+temp_min = "-30degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 1
+toughness = 5
+ease = 4
+cost = 4
+needs = []
+
+# Sheet metal, cut by laser services. They list their own stock (see
+# profiles/generic/sheet-metal.toml), so there are no bundled stock rows and
+# a plain `laser` target never offers it. Sources: SendCutSend's and
+# Ponoko's material pages, checked 2026-10-14.
+[[material]]
+id = "aluminium_5052"
+name = "aluminium 5052"
+processes = ["laser"]
+density = "2.68g/cm3"
+temp_max = "150degC"
+temp_min = "-80degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 4
+toughness = 4
+ease = 4
+cost = 3
+needs = []
+
+[[material]]
+id = "steel_mild"
+name = "mild steel"
+processes = ["laser"]
+density = "7.85g/cm3"
+temp_max = "300degC"
+temp_min = "-40degC"
+uv = "good"
+# rusts unless coated (powder coat, plating)
+moisture = "poor"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "poor", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 5
+toughness = 4
+ease = 4
+cost = 2
+needs = []
+
+[[material]]
+id = "stainless_304"
+name = "stainless steel 304"
+processes = ["laser"]
+density = "7.93g/cm3"
+temp_max = "400degC"
+temp_min = "-80degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "good", cleaner = "good" }
+contact = ["food", "skin"]
+stiffness = 5
+toughness = 5
+ease = 3
+cost = 4
+needs = []
+
 # Stock: what a laser target cuts (`laser stock: plywood_6mm`). Thicknesses
 # are nominal; a profile (phase 3) gives the measured ones. kerf is the
 # width the beam removes, a typical CO2 value; min_web the narrowest web
@@ -200,6 +480,7 @@ needs = []
 
 [[stock]]
 id = "plywood_3mm"
+processes = ["laser"]
 material = "birch_plywood"
 thickness = 3
 kerf = 0.15
@@ -207,6 +488,7 @@ min_web = 2
 
 [[stock]]
 id = "plywood_4mm"
+processes = ["laser"]
 material = "birch_plywood"
 thickness = 4
 kerf = 0.18
@@ -214,6 +496,7 @@ min_web = 2.5
 
 [[stock]]
 id = "plywood_6mm"
+processes = ["laser", "cnc_router"]
 material = "birch_plywood"
 thickness = 6
 kerf = 0.2
@@ -221,6 +504,7 @@ min_web = 3
 
 [[stock]]
 id = "mdf_3mm"
+processes = ["laser"]
 material = "mdf"
 thickness = 3
 kerf = 0.15
@@ -228,6 +512,7 @@ min_web = 2
 
 [[stock]]
 id = "mdf_6mm"
+processes = ["laser", "cnc_router"]
 material = "mdf"
 thickness = 6
 kerf = 0.2
@@ -235,6 +520,7 @@ min_web = 3
 
 [[stock]]
 id = "acrylic_3mm"
+processes = ["laser"]
 material = "acrylic"
 thickness = 3
 kerf = 0.12
@@ -242,7 +528,76 @@ min_web = 1.5
 
 [[stock]]
 id = "acrylic_5mm"
+processes = ["laser"]
 material = "acrylic"
 thickness = 5
 kerf = 0.15
 min_web = 2.5
+
+# --- cnc_router stock: plates a router mills from the top. No kerf: the
+# tool is a target value of its own. min_web: wood and MDF max(3, t/2)
+# (extrapolated from SendCutSend's routed plywood), HDPE and acrylic 3,
+# aluminium 2. The 6mm plywood and MDF above are routed too.
+
+[[stock]]
+id = "plywood_12mm"
+processes = ["cnc_router"]
+material = "birch_plywood"
+thickness = 12
+min_web = 6
+
+[[stock]]
+id = "plywood_18mm"
+processes = ["cnc_router"]
+material = "birch_plywood"
+thickness = 18
+min_web = 9
+
+[[stock]]
+id = "mdf_12mm"
+processes = ["cnc_router"]
+material = "mdf"
+thickness = 12
+min_web = 6
+
+[[stock]]
+id = "mdf_18mm"
+processes = ["cnc_router"]
+material = "mdf"
+thickness = 18
+min_web = 9
+
+[[stock]]
+id = "hdpe_6mm"
+processes = ["cnc_router"]
+material = "hdpe"
+thickness = 6
+min_web = 3
+
+[[stock]]
+id = "hdpe_12mm"
+processes = ["cnc_router"]
+material = "hdpe"
+thickness = 12
+min_web = 3
+
+[[stock]]
+id = "acrylic_6mm"
+processes = ["cnc_router"]
+material = "acrylic"
+thickness = 6
+min_web = 3
+
+[[stock]]
+id = "hardwood_18mm"
+processes = ["cnc_router"]
+material = "hardwood"
+thickness = 18
+min_web = 9
+
+[[stock]]
+id = "aluminium_6mm"
+processes = ["cnc_router"]
+material = "aluminium_6061"
+thickness = 6
+min_web = 2

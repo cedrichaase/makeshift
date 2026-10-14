@@ -59,16 +59,16 @@ impl Shape {
         out
     }
 
-    fn tri(&self, t: usize) -> [V3; 3] {
+    pub(crate) fn tri(&self, t: usize) -> [V3; 3] {
         self.triangles[t].map(|i| self.positions[i as usize])
     }
 
-    fn normal(&self, t: usize) -> V3 {
+    pub(crate) fn normal(&self, t: usize) -> V3 {
         let [a, b, c] = self.tri(t);
         normalize(cross(sub(b, a), sub(c, a)))
     }
 
-    fn area(&self, t: usize) -> f64 {
+    pub(crate) fn area(&self, t: usize) -> f64 {
         let [a, b, c] = self.tri(t);
         0.5 * norm(cross(sub(b, a), sub(c, a)))
     }
@@ -179,7 +179,7 @@ fn thin_from(s: &Shape, limit: f64, start: impl Fn(usize) -> bool) -> (Vec<Thin>
 const MESH_NOISE: f64 = 0.05;
 
 /// Sample points on a triangle, about one per 2 mm × 2 mm (at most 136).
-fn samples([a, b, c]: [V3; 3], area: f64) -> Vec<V3> {
+pub(crate) fn samples([a, b, c]: [V3; 3], area: f64) -> Vec<V3> {
     let k = ((area.sqrt() / 2.0).ceil() as usize).clamp(1, 16);
     let at = |u: f64, v: f64| {
         let w = 1.0 - u - v;
@@ -279,7 +279,7 @@ pub fn overhangs(s: &Shape, max: f64) -> Vec<Overhang> {
 }
 
 /// For each undirected edge, the triangles that use it.
-fn edge_triangles(s: &Shape) -> std::collections::HashMap<(u32, u32), Vec<usize>> {
+pub(crate) fn edge_triangles(s: &Shape) -> std::collections::HashMap<(u32, u32), Vec<usize>> {
     let mut m: std::collections::HashMap<(u32, u32), Vec<usize>> = Default::default();
     for (t, tri) in s.triangles.iter().enumerate() {
         for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
@@ -377,7 +377,7 @@ fn cylinder_axis(s: &Shape, ts: &[usize]) -> Option<V3> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FaceShape {
+pub(crate) enum FaceShape {
     Planar,
     Concave,
     Convex,
@@ -385,7 +385,7 @@ enum FaceShape {
 
 /// Whether each face is flat, or curves towards the inside (a hole) or the
 /// outside (a boss).
-fn face_shapes(s: &Shape) -> std::collections::BTreeMap<u32, FaceShape> {
+pub(crate) fn face_shapes(s: &Shape) -> std::collections::BTreeMap<u32, FaceShape> {
     let mut tris: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
     for (t, &f) in s.face_of_tri.iter().enumerate() {
         tris.entry(f).or_default().push(t);
@@ -601,7 +601,7 @@ pub fn outline(s: &Shape, p: &Plate) -> Vec<Contour> {
 }
 
 /// Drops points on a straight line between their neighbours.
-fn simplify(pts: Vec<V2>) -> Vec<V2> {
+pub(crate) fn simplify(pts: Vec<V2>) -> Vec<V2> {
     let n = pts.len();
     if n < 4 {
         return pts;
@@ -620,7 +620,7 @@ fn simplify(pts: Vec<V2>) -> Vec<V2> {
     out
 }
 
-fn signed_area(p: &[V2]) -> f64 {
+pub(crate) fn signed_area(p: &[V2]) -> f64 {
     let n = p.len();
     (0..n)
         .map(|i| {
@@ -644,7 +644,7 @@ fn canonical(n: V3) -> V3 {
 
 /// In-plane axes for a normal: u is the world axis least aligned with it,
 /// made perpendicular (x first on ties), so a plate in xy keeps x and y.
-fn basis(n: V3) -> (V3, V3) {
+pub(crate) fn basis(n: V3) -> (V3, V3) {
     let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let mut best = axes[0];
     let mut c = f64::INFINITY;
@@ -660,10 +660,88 @@ fn basis(n: V3) -> (V3, V3) {
     (u, v)
 }
 
+// --- closed voids -----------------------------------------------------------
+
+/// A cavity with material all around it: resin or powder stays trapped in
+/// it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Void {
+    /// mm³.
+    pub volume: f64,
+    /// The B-rep faces around it, in order.
+    pub faces: Vec<u32>,
+    /// Its lowest point as made: where a drain hole works best.
+    pub lowest: V3,
+}
+
+/// The body's closed voids: the connected parts of its surface (vertices
+/// joined by position) that enclose a negative volume, because their
+/// normals point into the cavity, away from the material. Largest first.
+pub fn closed_voids(s: &Shape) -> Vec<Void> {
+    use std::collections::HashMap;
+    let key = |p: V3| p.map(|x| (x * 1e5).round() as i64);
+    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let vert: Vec<usize> = s
+        .positions
+        .iter()
+        .map(|&p| {
+            let n = ids.len();
+            *ids.entry(key(p)).or_insert(n)
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..ids.len()).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for t in &s.triangles {
+        let a = find(&mut parent, vert[t[0] as usize]);
+        for &v in &t[1..] {
+            let b = find(&mut parent, vert[v as usize]);
+            if a != b {
+                parent[b] = a;
+            }
+        }
+    }
+    let mut parts: std::collections::BTreeMap<usize, (f64, Vec<u32>, V3)> = Default::default();
+    for (t, tri) in s.triangles.iter().enumerate() {
+        let root = find(&mut parent, vert[tri[0] as usize]);
+        let [a, b, c] = s.tri(t);
+        let e = parts
+            .entry(root)
+            .or_insert((0.0, Vec::new(), [f64::INFINITY; 3]));
+        e.0 += dot(a, cross(b, c)) / 6.0;
+        e.1.push(s.face_of_tri[t]);
+        for q in [a, b, c] {
+            if q[2] < e.2[2] {
+                e.2 = q;
+            }
+        }
+    }
+    let mut out: Vec<Void> = parts
+        .into_values()
+        .filter(|(v, _, _)| *v < -1e-6)
+        .map(|(v, mut faces, lowest)| {
+            faces.sort();
+            faces.dedup();
+            Void {
+                volume: -v,
+                faces,
+                lowest,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| b.volume.total_cmp(&a.volume).then(a.faces.cmp(&b.faces)));
+    out
+}
+
 // --- ray casting ------------------------------------------------------------
 
 /// A bounding volume hierarchy over the triangles, for ray casts.
-struct Bvh {
+pub(crate) struct Bvh {
     nodes: Vec<Node>,
     order: Vec<u32>,
 }
@@ -678,7 +756,7 @@ struct Node {
 }
 
 impl Bvh {
-    fn new(s: &Shape) -> Bvh {
+    pub(crate) fn new(s: &Shape) -> Bvh {
         let mut order: Vec<u32> = (0..s.triangles.len() as u32).collect();
         let cents: Vec<V3> = (0..s.triangles.len()).map(|t| centroid(s.tri(t))).collect();
         let mut nodes = vec![Node {
@@ -737,7 +815,7 @@ impl Bvh {
     }
 
     /// The nearest triangle the ray from `o` along `d` hits beyond `min`.
-    fn first_hit(&self, s: &Shape, o: V3, d: V3, min: f64) -> Option<(f64, usize)> {
+    pub(crate) fn first_hit(&self, s: &Shape, o: V3, d: V3, min: f64) -> Option<(f64, usize)> {
         let inv = d.map(|x| if x.abs() > 1e-15 { 1.0 / x } else { 1e15 });
         let mut best: Option<(f64, usize)> = None;
         let mut stack = vec![0usize];
@@ -828,7 +906,7 @@ pub(crate) fn normalize(a: V3) -> V3 {
     let l = norm(a);
     if l > 0.0 { scale(a, 1.0 / l) } else { [0.0; 3] }
 }
-fn centroid([a, b, c]: [V3; 3]) -> V3 {
+pub(crate) fn centroid([a, b, c]: [V3; 3]) -> V3 {
     scale(add(add(a, b), c), 1.0 / 3.0)
 }
 
@@ -870,6 +948,29 @@ pub(crate) mod tests {
             face_of_tri,
             faces: vec![Face::default(); 6],
         }
+    }
+
+    #[test]
+    fn a_hollow_cube_has_one_void() {
+        let mut s = cuboid([0.0; 3], [10.0; 3]);
+        assert!(closed_voids(&s).is_empty());
+        // an inner cube, turned inside out, is the cavity
+        let inner = cuboid([3.0; 3], [7.0; 3]);
+        let base = s.positions.len() as u32;
+        s.positions.extend(inner.positions.iter().copied());
+        s.triangles.extend(
+            inner
+                .triangles
+                .iter()
+                .map(|t| [t[0] + base, t[2] + base, t[1] + base]),
+        );
+        s.face_of_tri
+            .extend(inner.face_of_tri.iter().map(|f| f + 6));
+        let v = closed_voids(&s);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert!((v[0].volume - 64.0).abs() < 1e-9);
+        assert_eq!(v[0].faces, vec![6, 7, 8, 9, 10, 11]);
+        assert_eq!(v[0].lowest[2], 3.0);
     }
 
     #[test]

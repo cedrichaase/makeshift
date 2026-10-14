@@ -15,8 +15,37 @@ use crate::materials::{self, Material, MaterialOverride, Price, Stock};
 
 /// The profiles bundled with makeshift, by id. They are versioned with the
 /// language, like the material table.
-pub const BUNDLED: &[(&str, &str)] =
-    &[("creality/k1", include_str!("../profiles/creality/k1.toml"))];
+pub const BUNDLED: &[(&str, &str)] = &[
+    ("creality/k1", include_str!("../profiles/creality/k1.toml")),
+    (
+        "elegoo/saturn-4-ultra-16k",
+        include_str!("../profiles/elegoo/saturn-4-ultra-16k.toml"),
+    ),
+    (
+        "anycubic/photon-mono-m7-pro",
+        include_str!("../profiles/anycubic/photon-mono-m7-pro.toml"),
+    ),
+    (
+        "generic/sls-pa12",
+        include_str!("../profiles/generic/sls-pa12.toml"),
+    ),
+    (
+        "generic/mjf-pa12",
+        include_str!("../profiles/generic/mjf-pa12.toml"),
+    ),
+    (
+        "generic/sheet-metal",
+        include_str!("../profiles/generic/sheet-metal.toml"),
+    ),
+    (
+        "carbide3d/shapeoko-5-pro-4x4",
+        include_str!("../profiles/carbide3d/shapeoko-5-pro-4x4.toml"),
+    ),
+    (
+        "sienci/longmill-mk2-48x30",
+        include_str!("../profiles/sienci/longmill-mk2-48x30.toml"),
+    ),
+];
 
 /// Where a profile was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +65,8 @@ pub struct Profile {
     /// As written in `via:`.
     pub id: String,
     pub name: String,
+    /// A machine, or a service that makes the part for you.
+    pub kind: Kind,
     pub process: String,
     /// Who runs the machine, for the order sheet.
     pub contact: Option<String>,
@@ -50,6 +81,60 @@ pub struct Profile {
     raw_stock: Vec<RawStock>,
     /// `[slicer]`: what the 3MF tells the slicer (§16.7).
     pub slicer: Slicer,
+    /// `[service]`: `Some` exactly for a service profile.
+    pub service: Option<ServiceInfo>,
+}
+
+/// What a profile describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A machine you run, or a makerspace runs.
+    Machine,
+    /// A service you upload files to and order from.
+    Service,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Machine => "machine",
+            Kind::Service => "service",
+        }
+    }
+}
+
+/// The upload formats a service profile may ask for.
+pub const UPLOADS: &[&str] = &["3mf", "stl", "step", "svg", "dxf"];
+
+/// A service profile's `[service]`: what it accepts and offers. Makeshift
+/// never fetches anything from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ServiceInfo {
+    /// Shown on the order sheet, never fetched.
+    pub url: Option<String>,
+    /// What `make` writes for it, by extension (one of [`UPLOADS`]);
+    /// empty: the process's own outputs.
+    pub upload: Vec<String>,
+    /// The finishes it offers, by id; the first is the default.
+    pub finishes: Vec<String>,
+    /// Laser and router services: the service offsets the cut itself, so
+    /// the files are drawn at nominal size.
+    pub kerf_compensated: bool,
+    /// Free text for the order sheet.
+    pub notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawService {
+    url: Option<String>,
+    #[serde(default)]
+    upload: Vec<String>,
+    #[serde(default)]
+    finishes: Vec<String>,
+    #[serde(default)]
+    kerf_compensated: bool,
+    notes: Option<String>,
 }
 
 /// The slicer presets a profile names, written into the 3MF so a slicer
@@ -77,6 +162,7 @@ struct RawProfile {
     stock: Vec<RawStock>,
     #[serde(default)]
     slicer: Slicer,
+    service: Option<RawService>,
 }
 
 #[derive(Deserialize)]
@@ -86,8 +172,8 @@ struct Header {
     kind: String,
     process: String,
     contact: Option<String>,
-    #[serde(default)]
-    order_sheet: bool,
+    /// Default: false for a machine, true for a service.
+    order_sheet: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -112,6 +198,7 @@ struct RawStock {
     thickness: Option<f64>,
     kerf: Option<f64>,
     min_web: Option<f64>,
+    min_hole: Option<f64>,
     sheet: Option<[f64; 2]>,
     price: Option<String>,
     settings: Option<BTreeMap<String, toml::Value>>,
@@ -146,22 +233,82 @@ pub fn bundled(id: &str) -> Option<&'static str> {
     BUNDLED.iter().find(|(i, _)| *i == id).map(|(_, s)| *s)
 }
 
+/// A name the language can write: `dyed_black`.
+fn word(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Checks a service profile's `[service]` (which may be left out).
+fn service_info(raw: Option<RawService>, process: &str) -> Result<ServiceInfo, String> {
+    let Some(r) = raw else {
+        return Ok(ServiceInfo::default());
+    };
+    for (i, u) in r.upload.iter().enumerate() {
+        if !UPLOADS.contains(&u.as_str()) {
+            return Err(format!(
+                "service.upload: `{u}` is not a format makeshift writes; it writes {}",
+                UPLOADS.join(" ")
+            ));
+        }
+        if r.upload[..i].contains(u) {
+            return Err(format!("service.upload: `{u}` is listed twice"));
+        }
+    }
+    for (i, f) in r.finishes.iter().enumerate() {
+        if !word(f) {
+            return Err(format!(
+                "service.finishes: `{f}` is not a name the language can write (lowercase letters, digits and `_`, `dyed_black`)"
+            ));
+        }
+        if r.finishes[..i].contains(f) {
+            return Err(format!("service.finishes: `{f}` is listed twice"));
+        }
+    }
+    if r.kerf_compensated && process != "laser" {
+        return Err(format!(
+            "service.kerf_compensated is for laser services (a router has no kerf); this one is {process}"
+        ));
+    }
+    Ok(ServiceInfo {
+        url: r.url,
+        upload: r.upload,
+        finishes: r.finishes,
+        kerf_compensated: r.kerf_compensated,
+        notes: r.notes,
+    })
+}
+
 impl Profile {
     pub fn parse(id: &str, src: &str, origin: Origin) -> Result<Profile, String> {
         let raw: RawProfile = toml::from_str(src).map_err(|e| e.message().to_string())?;
-        match raw.profile.kind.as_str() {
-            "machine" => {}
-            "service" => {
-                return Err("unsupported: service profiles (phase 4 of ADR 0006)".into());
+        let kind = match raw.profile.kind.as_str() {
+            "machine" => Kind::Machine,
+            "service" => Kind::Service,
+            k => {
+                return Err(format!(
+                    "profile.kind: `{k}`; a profile is a `machine` or a `service`"
+                ));
             }
-            k => return Err(format!("profile.kind: `{k}`; a profile is a `machine`")),
-        }
+        };
+        let process = raw.profile.process;
+        let service = match (kind, raw.service) {
+            (Kind::Machine, Some(_)) => {
+                return Err(
+                    "[service] is for service profiles: this one has `kind = \"machine\"`".into(),
+                );
+            }
+            (Kind::Machine, None) => None,
+            (Kind::Service, s) => Some(service_info(s, &process)?),
+        };
         Ok(Profile {
             id: id.into(),
             name: raw.profile.name,
-            process: raw.profile.process,
+            kind,
+            process,
             contact: raw.profile.contact,
-            order_sheet: raw.profile.order_sheet,
+            order_sheet: raw.profile.order_sheet.unwrap_or(kind == Kind::Service),
             origin,
             hash: hash(src.as_bytes()),
             machine: raw.machine,
@@ -169,11 +316,12 @@ impl Profile {
             raw_materials: raw.material,
             raw_stock: raw.stock,
             slicer: raw.slicer,
+            service,
         })
     }
 
-    /// `profile creality/k1: Creality K1, bundled, a3f825a9`, for the report
-    /// and the outputs.
+    /// `profile creality/k1: Creality K1, bundled, a3f825a9` (`service
+    /// generic/sls-pa12: …` for a service), for the report and the outputs.
     pub fn describe(&self) -> String {
         let place = match &self.origin {
             Origin::Project(p) => p.clone(),
@@ -182,8 +330,12 @@ impl Profile {
             ),
             Origin::Bundled => "bundled".into(),
         };
+        let what = match self.kind {
+            Kind::Machine => "profile",
+            Kind::Service => "service",
+        };
         format!(
-            "profile {}: {}, {place}, {}",
+            "{what} {}: {}, {place}, {}",
             self.id,
             self.name,
             self.short_hash()
@@ -266,14 +418,23 @@ impl Profile {
                             format!("{what} is not bundled, so it needs `{f}` (`material`, `thickness`, `kerf`, `min_web`)")
                         })
                     };
+                    // a router's stock has no kerf: the tool is a value of
+                    // its own
+                    let kerf = if self.process == "laser" {
+                        need("kerf", r.kerf)?
+                    } else {
+                        r.kerf.unwrap_or(0.0)
+                    };
                     Stock {
                         id: r.id.clone(),
                         material: r.material.clone().ok_or_else(|| {
                             format!("{what} is not bundled, so it needs `material` (`material`, `thickness`, `kerf`, `min_web`)")
                         })?,
                         thickness: need("thickness", r.thickness)?,
-                        kerf: need("kerf", r.kerf)?,
+                        kerf,
                         min_web: need("min_web", r.min_web)?,
+                        min_hole: None,
+                        processes: vec![self.process.clone()],
                         sheet: None,
                         price: None,
                         settings: Vec::new(),
@@ -292,9 +453,16 @@ impl Profile {
                     *slot = v;
                 }
             }
-            if s.thickness <= 0.0 || s.kerf < 0.0 || s.min_web < 0.0 {
+            if let Some(h) = r.min_hole {
+                s.min_hole = Some(h);
+            }
+            if s.thickness <= 0.0
+                || s.kerf < 0.0
+                || s.min_web < 0.0
+                || s.min_hole.is_some_and(|h| h <= 0.0)
+            {
                 return Err(format!(
-                    "{what}: thickness must be positive, kerf and min_web not negative"
+                    "{what}: thickness and min_hole must be positive, kerf and min_web not negative"
                 ));
             }
             if let Some(sh) = r.sheet {
@@ -323,19 +491,23 @@ impl Profile {
                 };
                 s.settings.push((k.clone(), v));
             }
+            let process = self.process.as_str();
             let m = materials::lookup(&s.material)
-                .filter(|m| m.processes.iter().any(|p| p == "laser"))
+                .filter(|m| m.processes.iter().any(|p| p == process))
                 .ok_or_else(|| {
-                    let ids: Vec<&str> = materials::for_process("laser")
+                    let ids: Vec<&str> = materials::for_process(process)
                         .iter()
                         .map(|m| m.id.as_str())
                         .collect();
                     format!(
-                        "{what}: `{}` is not a bundled laser material; there are {}",
+                        "{what}: `{}` is not a bundled {process} material; there are {}",
                         s.material,
                         ids.join(" ")
                     )
                 })?;
+            if !s.processes.iter().any(|p| p == process) {
+                s.processes.push(process.to_string());
+            }
             let sm = materials::stock_as_material(&s, m);
             out.push((s, sm));
         }
@@ -506,8 +678,10 @@ min_web = 2
     fn bundled_profiles_parse() {
         for (id, src) in BUNDLED {
             let p = Profile::parse(id, src, Origin::Bundled).unwrap();
+            let (ms, st) = (p.materials().unwrap(), p.stock().unwrap());
+            // a resin printer prints any resin: no list
             assert!(
-                !p.materials().unwrap().is_empty() || !p.stock().unwrap().is_empty(),
+                p.process == "resin" || !ms.is_empty() || !st.is_empty(),
                 "{id}"
             );
         }
@@ -578,14 +752,75 @@ override = { name = "PLA-CF", needs = ["hardened_nozzle"], stiffness = 5 }
         for bad in ["", "/x", "a//b", "../x", "A/b", "a/b/"] {
             assert!(!valid_id(bad), "{bad}");
         }
-        let e = Profile::parse(
+        // a service needs no [service]; it writes an order sheet
+        let p = Profile::parse(
             "s",
             "[profile]\nname = \"S\"\nkind = \"service\"\nprocess = \"sls\"\n",
             Origin::Bundled,
         )
-        .unwrap_err();
-        assert!(e.starts_with("unsupported: service profiles"), "{e}");
+        .unwrap();
+        assert_eq!(p.kind, Kind::Service);
+        assert!(p.order_sheet);
+        assert_eq!(p.service, Some(ServiceInfo::default()));
+        assert!(p.describe().starts_with("service s: S, bundled, "));
         assert!(Profile::parse("s", "[profile]\nname = \"S\"\n", Origin::Bundled).is_err());
         assert_eq!(hash(b""), "cbf29ce484222325");
+    }
+
+    #[test]
+    fn service_sections() {
+        let src = r#"
+[profile]
+name = "Cut"
+kind = "service"
+process = "laser"
+contact = "orders@example.com"
+
+[service]
+url = "https://example.com/upload"
+upload = ["dxf", "step"]
+finishes = ["raw", "deburred"]
+kerf_compensated = true
+notes = "one part per file"
+"#;
+        let p = Profile::parse("x/cut", src, Origin::Bundled).unwrap();
+        let s = p.service.as_ref().unwrap();
+        assert_eq!(s.upload, vec!["dxf".to_string(), "step".into()]);
+        assert_eq!(s.finishes[0], "raw");
+        assert!(s.kerf_compensated);
+        assert_eq!(s.notes.as_deref(), Some("one part per file"));
+        assert!(p.order_sheet);
+        for (bad, msg) in [
+            (
+                src.replace("\"service\"", "\"machine\""),
+                "[service] is for service profiles",
+            ),
+            (
+                src.replace("\"dxf\", ", "\"obj\", "),
+                "`obj` is not a format",
+            ),
+            (
+                src.replace("\"step\"]", "\"dxf\"]"),
+                "`dxf` is listed twice",
+            ),
+            (
+                src.replace("\"deburred\"", "\"Deburred\""),
+                "not a name the language",
+            ),
+            (
+                src.replace("\"laser\"", "\"sls\""),
+                "kerf_compensated is for laser",
+            ),
+            (src.replace("notes =", "note ="), "unknown field `note`"),
+        ] {
+            let e = Profile::parse("x/cut", &bad, Origin::Bundled).unwrap_err();
+            assert!(e.contains(msg), "{msg}: {e}");
+        }
+        let quiet = src.replace("contact =", "order_sheet = false\ncontact =");
+        assert!(
+            !Profile::parse("x/cut", &quiet, Origin::Bundled)
+                .unwrap()
+                .order_sheet
+        );
     }
 }

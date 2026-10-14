@@ -18,7 +18,8 @@ const ATOMS = new Set(["true", "false", "none"]);
 // Feature, primitive and sketch-entity commands (spec §6.3, §7.1).
 export const COMMANDS = new Set([
   "extrude", "cut", "revolve", "box", "cylinder", "sphere", "fillet", "chamfer", "shell", "hole",
-  "push", "mirror", "join", "subtract", "intersect", "move", "rotate", "scale",
+  "push", "mirror", "join", "subtract", "intersect", "move", "rotate", "scale", "pocket", "dogbone",
+  "gusset", "teardrop",
   "rect", "circle", "line", "arc", "slot", "polygon", "text", "point", "path", "svg", "offset", "polyline",
 ]);
 const UNIT = /^(mm|cm|m|in|deg|rad|turn)\b/;

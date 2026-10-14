@@ -41,7 +41,7 @@ fn body(out: &mut String, b: &BodyReport) {
 
 fn derivation(out: &mut String, d: &Derivation, row: &dyn Fn(&mut String, &str, &[String])) {
     let noun = d.material.as_ref().map_or(
-        if d.process == "laser" {
+        if matches!(d.process, "laser" | "cnc_router") {
             "stock"
         } else {
             "material"
@@ -55,7 +55,7 @@ fn derivation(out: &mut String, d: &Derivation, row: &dyn Fn(&mut String, &str, 
             m.why.as_deref().unwrap_or("")
         ),
         Some(m) => format!("{} (derived)", m.value),
-        None if d.process == "laser" => {
+        None if matches!(d.process, "laser" | "cnc_router") => {
             "none: no stock of this thickness meets the requirements".to_string()
         }
         None => format!("none: no {noun} meets the hard requirements"),

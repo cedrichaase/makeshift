@@ -68,7 +68,11 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
         let mut seen: BTreeSet<(&'static str, String)> = BTreeSet::new();
         for f in d.findings() {
             let Some(fix) = &f.fix else { continue };
-            let key = (f.rule, format!("{fix:?}"));
+            // one rewrite fixes every inner corner of the body
+            let key = match fix {
+                Fix::Radius { .. } => (f.rule, "radius".to_string()),
+                _ => (f.rule, format!("{fix:?}")),
+            };
             if !seen.insert(key) {
                 continue;
             }
@@ -76,12 +80,46 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                 Fix::Thicken { measured, needed } => {
                     thicken(src, tree, *measured, *needed, m.target.as_deref())
                 }
+                Fix::Orient if f.rule == "fdm/overhang" => {
+                    // a hole printed on its side: a teardrop first, it
+                    // keeps the orientation the loads were written for
+                    let faces: Vec<u32> = d
+                        .findings()
+                        .filter(|g| g.rule == "fdm/overhang")
+                        .flat_map(|g| g.faces.iter().copied())
+                        .collect();
+                    let mut c = teardrop(k, src, tree, &outcome, mi, &faces);
+                    c.extend(orient(tree, &outcome, mi));
+                    c
+                }
                 Fix::Orient => orient(tree, &outcome, mi),
                 Fix::Thickness {
                     measured,
                     stock,
                     value,
                 } => thickness(src, tree, *measured, *stock, *value, m.target.as_deref()),
+                Fix::Radius { needed, value, .. } => {
+                    let corners: Vec<(f64, [u32; 2])> = d
+                        .findings()
+                        .filter_map(|g| match (&g.fix, &g.faces[..]) {
+                            (Some(Fix::Radius { measured, .. }), [a, b, ..]) => {
+                                Some((*measured, [*a, *b]))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    radius(
+                        k,
+                        src,
+                        tree,
+                        &outcome,
+                        m.body,
+                        &corners,
+                        *needed,
+                        *value,
+                        m.target.as_deref(),
+                    )
+                }
             };
             let mut found: Vec<(f64, Remedy)> = Vec::new();
             for c in cands.into_iter().take(MAX_CANDIDATES) {
@@ -452,6 +490,269 @@ const TURNS: &[[f64; 3]] = &[
 /// An overhang (or a body too big for the bed): print it turned. Ranks
 /// first the turns that keep each load's relation to the layers, then the
 /// lower ones.
+/// Inner corners a router's tool can't make (§16.6): sharp ones get one
+/// `fillet` of the tool's radius, after the body's last statement, on a
+/// verified reference to their edges; a fillet that is too small gets the
+/// tool's radius.
+#[allow(clippy::too_many_arguments)]
+fn radius(
+    k: &mut dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    body: usize,
+    corners: &[(f64, [u32; 2])],
+    needed: f64,
+    value: Option<&str>,
+    target: Option<&str>,
+) -> Vec<Candidate> {
+    let r_text = match (target, value) {
+        (Some(t), Some(v)) => format!("{t}.{v}"),
+        _ => format!("{}mm", makeshift_make::num(ceil1(needed))),
+    };
+    let mut out = Vec::new();
+    // fillets that are there but too small: their radius literal
+    let curved: Vec<f64> = corners
+        .iter()
+        .map(|(m, _)| *m)
+        .filter(|m| *m > 0.0)
+        .collect();
+    for l in literals(tree) {
+        let in_fillet = ast::Command::cast(l.stmt.clone())
+            .or_else(|| l.stmt.children().find_map(ast::Command::cast))
+            .and_then(|c| c.head())
+            .is_some_and(|h| h.text() == "fillet");
+        if in_fillet
+            && l.value < needed
+            && curved
+                .iter()
+                .any(|m| (l.value - m).abs() <= 0.15 * l.value.max(*m) + 0.05)
+        {
+            let mut edits = vec![Edit {
+                range: l.range,
+                insert: r_text.clone(),
+            }];
+            edits.extend(target.and_then(|t| link(src, &l.stmt, t)));
+            out.push(Candidate {
+                kind: "radius",
+                edits,
+                covers: trim(&l.stmt),
+                title: format!("raise the fillet radius {} to {r_text}", &src[l.range]),
+                detail: format!(
+                    "the tool is {}mm across, so inner corners need r ≥ {}mm",
+                    makeshift_make::num(needed * 2.0),
+                    makeshift_make::num(needed)
+                ),
+                geometry: true,
+                rank: 0.0,
+                rotate: None,
+            });
+        }
+    }
+    let sharp: Vec<[u32; 2]> = corners
+        .iter()
+        .filter(|(m, _)| *m == 0.0)
+        .map(|(_, f)| *f)
+        .collect();
+    if sharp.is_empty() {
+        return out;
+    }
+    let Ok(w) = crate::refwriter::Writer::new(&*k, src, o, body, true) else {
+        return out;
+    };
+    let mut edges = Vec::new();
+    for pair in &sharp {
+        match w.shared_edges(pair) {
+            Ok(e) => edges.extend(e),
+            Err(_) => return out,
+        }
+    }
+    drop(w);
+    let Ok(written) = crate::refwriter::write_reference(k, src, o, body, &edges, None) else {
+        return out;
+    };
+    // after the body's last statement, at its indentation
+    let name = &o.bodies[body].name;
+    let Some(block) = tree
+        .descendants()
+        .filter_map(ast::Body::cast)
+        .find(|b| b.name().is_some_and(|n| n.text() == name))
+        .and_then(|b| b.block())
+    else {
+        return out;
+    };
+    let Some(last) = block.syntax().children().last() else {
+        return out;
+    };
+    let at = trim(&last);
+    let line_start = src[..usize::from(at.start())]
+        .rfind('\n')
+        .map_or(0, |i| i + 1);
+    let indent: String = src[line_start..usize::from(at.start())]
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    let link = target.map(|t| format!(" for: {t}")).unwrap_or_default();
+    let stmt = format!("fillet {} r: {r_text}{link}", written.reference);
+    let mut edits: Vec<Edit> = written
+        .bindings
+        .iter()
+        .map(|b| Edit {
+            range: TextRange::empty(b.at),
+            insert: b.text.clone(),
+        })
+        .collect();
+    edits.push(Edit {
+        range: TextRange::empty(at.end()),
+        insert: format!("\n{indent}{stmt}"),
+    });
+    out.push(Candidate {
+        kind: "radius",
+        edits,
+        covers: at,
+        title: format!(
+            "round {} inner corner{} to the tool's radius",
+            sharp.len(),
+            if sharp.len() == 1 { "" } else { "s" }
+        ),
+        detail: format!(
+            "adds `{stmt}`: a {}mm tool leaves r = {}mm in inner corners anyway; a square corner for a mating part needs a dogbone instead",
+            makeshift_make::num(needed * 2.0),
+            makeshift_make::num(needed)
+        ),
+        geometry: true,
+        rank: 1.0,
+        rotate: None,
+    });
+    // where a square part must fit: dogbones instead of rounded corners
+    if let Some(t) = target {
+        let stmt = format!("dogbone {} d: {t}.tool for: {t}", written.reference);
+        let mut edits: Vec<Edit> = written
+            .bindings
+            .iter()
+            .map(|b| Edit {
+                range: TextRange::empty(b.at),
+                insert: b.text.clone(),
+            })
+            .collect();
+        edits.push(Edit {
+            range: TextRange::empty(at.end()),
+            insert: format!("\n{indent}{stmt}"),
+        });
+        out.push(Candidate {
+            kind: "dogbone",
+            edits,
+            covers: at,
+            title: format!(
+                "relieve {} inner corner{} with dogbones",
+                sharp.len(),
+                if sharp.len() == 1 { "" } else { "s" }
+            ),
+            detail: format!(
+                "adds `{stmt}`: the tool cuts past each corner, so a square part fits in it"
+            ),
+            geometry: true,
+            rank: 2.0,
+            rotate: None,
+        });
+    }
+    out
+}
+
+/// Holes printed on their side whose tops overhang (§16.6, phase 5): each
+/// `circle` that swept one of `faces` becomes a `teardrop` pointing up as
+/// made, all in one rewrite.
+fn teardrop(
+    k: &dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    mi: usize,
+    faces: &[u32],
+) -> Vec<Candidate> {
+    let m = &o.makes[mi];
+    let up = crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3]));
+    let Ok(origins) = o.bodies[m.body].timeline.face_origins(k) else {
+        return Vec::new();
+    };
+    let mut stmts: Vec<(TextRange, f64)> = Vec::new();
+    for &f in faces {
+        for origin in origins.get(f as usize).into_iter().flatten() {
+            let Some((id, "circle")) = origin
+                .key
+                .split_once('.')
+                .and_then(|(id, part)| Some((id.parse::<u32>().ok()?, part)))
+            else {
+                continue;
+            };
+            let Some(dims) = o.entity_dims.get(&id).filter(|d| d.kind == "circle") else {
+                continue;
+            };
+            // up, seen in the sketch: where the point goes
+            let (u, v) = (
+                crate::geom::dot(up, dims.frame.u),
+                crate::geom::dot(up, dims.frame.v),
+            );
+            if (u * u + v * v).sqrt() < 0.5 || stmts.iter().any(|(s, _)| *s == dims.stmt) {
+                continue;
+            }
+            stmts.push((dims.stmt, v.atan2(u).to_degrees()));
+        }
+    }
+    if stmts.is_empty() {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for (stmt, tip) in &stmts {
+        let Some(node) = tree.descendants().find(|n| trim(n) == *stmt) else {
+            return Vec::new();
+        };
+        let Some(head) = node
+            .descendants()
+            .filter_map(ast::Command::cast)
+            .next()
+            .and_then(|c| c.head())
+            .filter(|h| h.text() == "circle")
+        else {
+            return Vec::new();
+        };
+        edits.push(Edit {
+            range: head.text_range(),
+            insert: "teardrop".into(),
+        });
+        let tip = (tip * 1e6).round() / 1e6;
+        if (tip - 90.0).abs() > 1e-9 {
+            edits.push(Edit {
+                range: TextRange::empty(stmt.end()),
+                insert: format!(" tip: {}deg", makeshift_make::num(tip)),
+            });
+        }
+        if let Some(t) = m.target.as_deref()
+            && let Some(l) = link(src, &node, t)
+        {
+            edits.push(l);
+        }
+    }
+    let first = stmts[0].0;
+    vec![Candidate {
+        kind: "teardrop",
+        edits,
+        covers: first,
+        title: format!(
+            "make {} a teardrop pointing up as printed",
+            if stmts.len() == 1 {
+                "the hole".to_string()
+            } else {
+                format!("{} holes", stmts.len())
+            }
+        ),
+        detail: "its top rises at 45deg instead of bridging, so it prints without support; the circle's size stays".into(),
+        geometry: true,
+        rank: 0.0,
+        rotate: None,
+    }]
+}
+
 fn orient(tree: &SyntaxNode, o: &Outcome, mi: usize) -> Vec<Candidate> {
     let m = &o.makes[mi];
     let Some(stmt) = tree

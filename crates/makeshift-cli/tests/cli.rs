@@ -58,6 +58,10 @@ fn check_prints_the_intent_report_only_for_intent_files() {
                 "15_bearing_block.shift",
                 "16_tool_rack.shift",
                 "17_bag_hook.shift",
+                "18_keycap.shift",
+                "19_tool_tray.shift",
+                "20_strap_clip.shift",
+                "21_motor_mount.shift",
             ]
             .iter()
             .any(|e| p.ends_with(e))
@@ -482,4 +486,40 @@ fn make_writes_order_sheets_and_pins() {
     );
     let out = bin().args(["make", "--pin"]).arg(&f).output().unwrap();
     assert!(stderr(&out).contains("nothing to pin"), "{}", stderr(&out));
+}
+
+#[test]
+fn phase_4_examples_write_their_processes_files() {
+    let dir = scratch("make-phase4");
+    for f in ["18_keycap", "19_tool_tray", "20_strap_clip"] {
+        let out = bin()
+            .arg("make")
+            .arg(examples().join(format!("{f}.shift")))
+            .arg("--out-dir")
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{f}: {}", stderr(&out));
+    }
+    // resin: an STL for the resin slicer
+    assert!(dir.join("cap.stl").exists());
+    // router: a layer per depth, and the solid for CAM that reads floors
+    let dxf = std::fs::read_to_string(dir.join("tray.dxf")).unwrap();
+    assert!(dxf.contains("\nPOCKET_10mm\n"), "{dxf}");
+    assert!(dxf.contains("\nPROFILE_THROUGH_18mm\n"));
+    let svg = std::fs::read_to_string(dir.join("tray.svg")).unwrap();
+    assert!(svg.contains("<g id=\"POCKET_10mm\""), "{svg}");
+    assert!(dir.join("tray.step").exists());
+    // service: what it takes, and the order sheet
+    assert!(dir.join("keeper.3mf").exists());
+    assert!(dir.join("keeper.step").exists());
+    let sheet = std::fs::read_to_string(dir.join("keeper.order.md")).unwrap();
+    for want in [
+        "| service | Generic SLS service (PA12) (profile `generic/sls-pa12`, ",
+        "| quantity | 4 |",
+        "| finish | dyed_black |",
+        "| upload | `keeper.3mf`, `keeper.step` |",
+    ] {
+        assert!(sheet.contains(want), "{want}\n{sheet}");
+    }
 }

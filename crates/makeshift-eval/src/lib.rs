@@ -24,6 +24,7 @@ pub mod manufacture;
 mod members;
 mod offset;
 pub mod pin;
+mod pocket;
 pub mod provenance;
 pub mod refwriter;
 pub mod remedy;

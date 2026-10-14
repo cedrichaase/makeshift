@@ -1,0 +1,81 @@
+# A generic sheet-cutting service (fibre laser for metal, CO2 for
+# acrylic): what the services' guides agree on, not one company's (their
+# prices and rules change). `panel = laser via: "generic/sheet-metal"`; a
+# copy in profiles/generic/sheet-metal.toml next to a source file wins over
+# this one, so a project can add its service's stock, sheet sizes and the
+# quote's prices.
+#
+# Sources (checked 2026-10-14): SendCutSend's sheet-cutting guidelines
+# (sendcutsend.com/guidelines/sheet-cutting/, and its blog post on basic
+# tolerances), Ponoko's and OSH Cut's design rules. Quantities follow the
+# language: a bare number is mm.
+
+[profile]
+name = "Generic sheet-cutting service"
+kind = "service"
+process = "laser"
+
+[service]
+# DXF at 1:1 in mm, closed outlines, text as outlines, one part per file
+upload = ["dxf"]
+finishes = ["raw", "deburred", "powder_coat"]
+# the service offsets the cut by its kerf: the file is the part at nominal
+# size (Ponoko compensates on metal only: a project copy for such a
+# service sets this to false and writes `target.kerf` where a fit needs it)
+kerf_compensated = true
+notes = "One part per file, outlines only, at 1:1 in mm."
+
+[machine]
+# SendCutSend's instant-quote maximum, 1118 × 762mm, less a margin
+bed = [1100, 750]
+# ±0.13mm (SendCutSend), ±0.12 (Ponoko)
+xy_tolerance = 0.13
+
+# Holes and webs at least the sheet's thickness: between the guides' 0.5 t
+# (SendCutSend's laser minimum) and 1.5 t (Ponoko's metal holes), the
+# conservative middle. The kerf is a typical fibre-laser width; the service
+# compensates it, so it only matters for a project copy that doesn't.
+[[stock]]
+id = "al5052_1_6mm"
+material = "aluminium_5052"
+thickness = 1.6
+kerf = 0.2
+min_web = 1.6
+min_hole = 1.6
+
+[[stock]]
+id = "al5052_3_2mm"
+material = "aluminium_5052"
+thickness = 3.2
+kerf = 0.25
+min_web = 3.2
+min_hole = 3.2
+
+[[stock]]
+id = "steel_1_5mm"
+material = "steel_mild"
+thickness = 1.5
+kerf = 0.2
+min_web = 1.5
+min_hole = 1.5
+
+[[stock]]
+id = "steel_3mm"
+material = "steel_mild"
+thickness = 3
+kerf = 0.25
+min_web = 3
+min_hole = 3
+
+[[stock]]
+id = "ss304_1_5mm"
+material = "stainless_304"
+thickness = 1.5
+kerf = 0.2
+min_web = 1.5
+min_hole = 1.5
+
+[[stock]]
+id = "acrylic_3mm"
+min_web = 3
+min_hole = 3

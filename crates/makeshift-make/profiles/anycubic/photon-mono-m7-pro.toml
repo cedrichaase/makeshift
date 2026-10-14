@@ -1,0 +1,25 @@
+# Anycubic Photon Mono M7 Pro, an MSLA resin printer (10.1" 14K mono LCD,
+# 13320 × 5120 px, 16.8 × 24.8 µm pixels, layers 0.01–0.15mm). Bundled with
+# makeshift and versioned with the language (spec §16.7):
+# `printer = resin via: "anycubic/photon-mono-m7-pro"`. A copy in
+# profiles/anycubic/ next to a source file wins over this one.
+#
+# Sources (checked 2026-10-14): Anycubic's store page
+# (store.anycubic.com/products/photon-mono-m7-pro) for the build volume and
+# layer range; tolerance is a generic consumer-MSLA value (Formlabs design
+# specs). Quantities follow the language: a bare number is mm, any other
+# unit a string.
+
+[profile]
+name = "Anycubic Photon Mono M7 Pro"
+kind = "machine"
+process = "resin"
+
+[machine]
+bed = [223, 126, 230]
+layer = 0.05
+xy_tolerance = 0.1
+
+# No [[material]] list: it prints any resin. Exposure comes from the resin's
+# own profile in the slicer (Photon Workshop, Chitubox, Lychee), never from
+# makeshift.

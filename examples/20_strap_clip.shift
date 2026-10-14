@@ -1,0 +1,29 @@
+makeshift 0.1
+
+# A strap keeper for a 25mm backpack strap, ordered from an SLS service in
+# PA12, dyed black. Shows: a service profile (`service via:`, spec §16.8):
+# someone else makes the part, so `make` writes the files the service takes
+# and an order sheet; `finish:` picks one of the service's finishes, and the
+# wall follows the service's minimum.
+
+shop = service via: "generic/sls-pa12"
+
+param strap = 25mm
+param strap_t = 3mm
+param wall = 2.5mm min: shop.min_wall for: shop
+param width = 12mm
+
+# The strap passes through with the service's clearance on every side
+opening = (strap + 2 * shop.clearance, 2 * strap_t + 2 * shop.clearance) for: shop
+
+sketch ring on: xy
+  rect size: (opening.x + 2 * wall, opening.y + 2 * wall) round: wall
+  rect size: opening round: 0.5
+
+body keeper
+  outdoor = environment outdoor
+  quantity 4
+
+  extrude ring by: width
+
+make keeper with: shop finish: dyed_black

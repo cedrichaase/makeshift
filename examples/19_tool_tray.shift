@@ -1,0 +1,39 @@
+makeshift 0.1
+
+# A drawer tray for chisels, milled from 18mm plywood on a Shapeoko 5 Pro.
+# Shows: a cnc_router target (spec §16.8): the plate is as thick as the
+# stock (`router.thickness`), pockets have a depth, and their inner corners
+# are rounded to the tool's radius (`router.tool_r`), because a round end
+# mill can't cut a sharp inner corner.
+
+router = cnc_router via: "carbide3d/shapeoko-5-pro-4x4" stock: plywood_18mm
+
+## Number of chisels
+param n = 4
+param slot_w = 30mm
+param slot_l = 220mm
+param depth = 10mm
+
+t = router.thickness for: router
+pitch = slot_w + 12mm
+
+body tray
+  cost low
+
+  b = box size: (n * pitch + 12mm, slot_l + 50mm, t)
+
+  sketch slots on: b.top
+    for i in 0..n
+      rect
+          at: ((i - (n - 1) / 2) * pitch, -5)
+          size: (slot_w, slot_l)
+          round: router.tool_r
+          for: router
+  cut slots depth: depth
+
+  # to hang it on a hook: a through hole wider than the tool
+  sketch hang on: b.top
+    circle at: (0, slot_l / 2 + 10) d: 10
+  cut hang depth: through
+
+make tray with: router

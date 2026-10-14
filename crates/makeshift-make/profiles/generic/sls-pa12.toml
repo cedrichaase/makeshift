@@ -1,0 +1,47 @@
+# A generic SLS (selective laser sintering) nylon service: what most
+# services' design guides agree on, not one company's (their prices and
+# rules change). `part = sls via: "generic/sls-pa12"`; a copy in
+# profiles/generic/sls-pa12.toml next to a source file wins over this one,
+# so a project can set its service's own values and the quote's prices.
+#
+# Sources (checked 2026-10-14): the design guides of JLC3DP
+# (jlc3dp.com/help/article/3D-Printing-Design-Guideline), Xometry
+# (xometry.pro/en/3d-printing-design-guide/quick-guide/), Protolabs,
+# Shapeways and Hubs. Quantities follow the language: a bare number is mm.
+
+[profile]
+name = "Generic SLS service (PA12)"
+kind = "service"
+process = "sls"
+
+[service]
+upload = ["3mf", "step"]
+# raw parts are white-grey; dyeing and vapor smoothing are the common extras
+finishes = ["raw", "dyed_black", "vapor_smoothed"]
+notes = "Generic values: check the service's own design guide and quote."
+
+[machine]
+# JLC3DP 350 × 350 × 400, Xometry 700 × 380 × 580: a common, modest volume
+bed = [340, 340, 600]
+# ±0.25–0.3mm up to 100mm (JLC3DP, Protolabs, PCBWay), plus 0.1–0.4 % above
+xy_tolerance = 0.3
+
+[values]
+# 0.5–1.0mm across the guides; 0.8 is safe for small parts (Hubs)
+min_wall = 0.8
+min_hole = 1.5
+# escape holes for hollows: JLC3DP ≥ 2.5mm, Hubs and Xometry 3.5, Shapeways 4
+escape_d = 4
+# moving parts printed assembled: 0.5–0.7mm (JLC3DP 0.6, Xometry 0.7)
+clearance = 0.5
+hole_fit = 0.3
+
+# In ranking order.
+[[material]]
+id = "pa12"
+
+[[material]]
+id = "pa11"
+
+[[material]]
+id = "tpu_88a"

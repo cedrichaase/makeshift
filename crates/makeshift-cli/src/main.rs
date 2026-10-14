@@ -71,8 +71,11 @@ Usage:
       names its file, written next to FILE or into --out-dir, and each
       `make` writes its process's files there (spec §16.3): `<body>.3mf`
       for fdm, with the derived settings for PrusaSlicer and OrcaSlicer,
-      `<body>.svg` and `<body>.dxf` for laser, and `<body>.order.md` when
-      the target's profile asks for an order sheet (spec §16.7). -D
+      `<body>.svg` and `<body>.dxf` for laser, `<body>.stl` for resin,
+      `.svg`, `.dxf` (a layer per depth) and `.step` for cnc_router,
+      `.3mf` for sls and mjf, what a service takes for a service, and
+      `<body>.order.md` for a service or when the target's profile asks
+      for an order sheet (spec §16.7, §16.8). -D
       overrides a parameter, e.g. `-D wall=3mm`.
   makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
       Write only the files of FILE's `make` statements. With --pin, write
@@ -80,7 +83,8 @@ Usage:
       labels instead, so a new material table or profile can't change
       them; the result is verified by evaluation.
 
-Machine profiles (`fdm via: \"creality/k1\"`) are looked up in profiles/
+Machine and service profiles (`fdm via: \"creality/k1\"`, `service via:
+\"generic/sls-pa12\"`) are looked up in profiles/
 next to the file, then in $MAKESHIFT_PROFILES (default
 ~/.config/makeshift/profiles), then among the bundled ones.
 

@@ -116,6 +116,11 @@ pub struct Stock {
     pub thickness: f64,
     pub kerf: f64,
     pub min_web: f64,
+    /// The smallest hole it keeps sound, mm (sheet metal: about its
+    /// thickness); `None`: not checked.
+    pub min_hole: Option<f64>,
+    /// The processes that cut it; by default its material's.
+    pub processes: Vec<String>,
     /// The sheet size, mm, from a profile.
     pub sheet: Option<[f64; 2]>,
     pub price: Option<Price>,
@@ -138,8 +143,11 @@ struct RawStock {
     id: String,
     material: String,
     thickness: f64,
+    #[serde(default)]
     kerf: f64,
     min_web: f64,
+    min_hole: Option<f64>,
+    processes: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -195,12 +203,22 @@ pub fn parse_all(src: &str) -> Result<(String, Vec<Material>, Vec<Stock>), Strin
         if s.thickness <= 0.0 || s.kerf < 0.0 || s.min_web < 0.0 {
             return Err(format!("stock `{}`: bad dimensions", s.id));
         }
+        let processes = match s.processes {
+            Some(p) => p,
+            None => materials
+                .iter()
+                .find(|m| m.id == s.material)
+                .map(|m| m.processes.clone())
+                .unwrap_or_default(),
+        };
         stock.push(Stock {
             id: s.id,
             material: s.material,
             thickness: s.thickness,
             kerf: s.kerf,
             min_web: s.min_web,
+            min_hole: s.min_hole,
+            processes,
             sheet: None,
             price: None,
             settings: Vec::new(),
@@ -357,8 +375,15 @@ impl MaterialOverride {
 /// The bundled stock, each with its material: what a laser target has
 /// without a profile.
 pub fn bundled_stock() -> Vec<(Stock, Material)> {
+    bundled_stock_for("laser")
+}
+
+/// The bundled stock a process cuts, each with its material, in table
+/// order.
+pub fn bundled_stock_for(process: &str) -> Vec<(Stock, Material)> {
     stock_table()
         .iter()
+        .filter(|s| s.processes.iter().any(|p| p == process))
         .map(|s| {
             let m = lookup(&s.material).expect("checked by parse_all");
             (s.clone(), stock_as_material(s, m))

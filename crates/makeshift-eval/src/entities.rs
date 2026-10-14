@@ -304,7 +304,7 @@ fn xform_lits(args: &Args, broadcast: bool, props: &sketch::Props) -> XformLits 
                 }
                 out.extend(length("round")?);
             }
-            "circle" | "arc" => {
+            "circle" | "arc" | "teardrop" => {
                 let d = length("d")?;
                 out.extend(if d.is_some() { d } else { length("r")? });
             }
@@ -664,6 +664,21 @@ impl Evaluator<'_> {
             }
             "circle" => sketch::circle(id, frame, at_pt.unwrap_or([0.0, 0.0]), radius(self)?)
                 .map_err(size_err)?,
+            "teardrop" => {
+                let tip = ang(self, "tip")?.unwrap_or(std::f64::consts::FRAC_PI_2);
+                let angle = ang(self, "angle")?.unwrap_or(std::f64::consts::FRAC_PI_4);
+                let cap = len(self, "cap")?;
+                sketch::teardrop(
+                    id,
+                    frame,
+                    at_pt.unwrap_or([0.0, 0.0]),
+                    radius(self)?,
+                    tip,
+                    angle,
+                    cap,
+                )
+                .map_err(size_err)?
+            }
             "rect" => {
                 let (sv, sr) = args
                     .get("size")

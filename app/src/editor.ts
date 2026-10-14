@@ -60,7 +60,7 @@ export function installGlobalHistoryKeys(view: EditorView): void {
   });
 }
 
-function isTextInput(el: HTMLElement): boolean {
+export function isTextInput(el: HTMLElement): boolean {
   if (!(el instanceof HTMLInputElement)) return false;
   return !["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"].includes(el.type);
 }

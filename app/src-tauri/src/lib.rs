@@ -14,7 +14,8 @@
 //!   (`model.rs`, `makeshift_eval::refwriter`).
 //! - `select_faces(source, body, faces, expand)` → `RefResult`: Whole
 //!   feature (`"feature"`), Edges between (`"shared"`) or Face edges
-//!   (`"edges"`) for selected faces.
+//!   (`"edges"`) for selected faces, or `"exact"`: a reference naming
+//!   just them (⌘C, Copy reference).
 //! - `intents(source)` → `IntentsResult`: the Simplify panel's verified
 //!   intent suggestions (ADR 0003, `makeshift_eval::intent`), computed as
 //!   the lowest-priority job on the engine (a render cancels it).
@@ -278,7 +279,8 @@ fn select_reference_now(
 
 /// Widen viewport-selected faces (design doc §3.3): `expand` is `"feature"`
 /// (Whole feature: the faces of one face's feature) or `"shared"` (the edges
-/// between two face sets). Waits for its turn behind [`EVAL`].
+/// between two face sets), or `"exact"` (a reference naming exactly these
+/// faces). Waits for its turn behind [`EVAL`].
 #[tauri::command]
 async fn select_faces(source: String, body: String, faces: Vec<u32>, expand: String) -> mesh::RefResult {
     tauri::async_runtime::spawn_blocking(move || {

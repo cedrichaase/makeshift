@@ -695,7 +695,8 @@ fn try_select_reference(
 /// (global ids of a render of exactly `source`). `"feature"`: one face → the
 /// faces of its feature (`boss.sides`, `b.faces`); `"shared"`: two faces, or
 /// the faces of two features → the edges between them (`edge(a, b)`);
-/// `"edges"`: any faces → every edge bounding them (`b.top.edges`).
+/// `"edges"`: any faces → every edge bounding them (`b.top.edges`);
+/// `"exact"`: a reference naming exactly these faces (Copy reference).
 pub fn select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
     select_faces_with(&mut new_engine(), source, body, faces, expand)
 }
@@ -722,6 +723,18 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
         .iter()
         .map(|&g| if g >= base && g < base + n { Ok(g - base) } else { Err(format!("face {g} is not in body `{body}`")) })
         .collect::<Result<_, _>>()?;
+    if expand == "exact" {
+        let r = refwriter::write_face_reference(k, source, &outcome, bi, &local)?;
+        return Ok(RefResult {
+            ok: true,
+            reference: r.reference,
+            edges: Vec::new(),
+            faces: r.faces.iter().map(|&f| base + f).collect(),
+            stability: r.stability.as_str().into(),
+            bindings: bindings(&pos, r.bindings),
+            message: None,
+        });
+    }
     let w = Writer::new(&*k, source, &outcome, bi, false)?;
     match expand {
         "feature" => {
@@ -770,7 +783,7 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
                 message: None,
             })
         }
-        o => Err(format!("unknown face expansion `{o}` (expected `feature`, `shared` or `edges`)")),
+        o => Err(format!("unknown face expansion `{o}` (expected `exact`, `feature`, `shared` or `edges`)")),
     }
 }
 
@@ -1032,6 +1045,29 @@ mod tests {
         assert!(top.signed);
         let rm = top.remove.unwrap();
         assert_eq!(&src[rm.from as usize..rm.to as usize], "push b.top by: 3");
+    }
+
+    #[test]
+    fn select_faces_exact_names_the_selection() {
+        let src = "sketch p on: xy\n  r = rect size: (20, 10)\n\nbody t\n  b = box size: (40, 30, 5)\n  boss = extrude p by: 10\n";
+        let (_, meta) = render(src);
+        let top = face(&meta, "b.top").id;
+        let r = select_faces(src, "t", &[top], "exact");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!((r.reference.as_str(), r.faces.as_slice()), ("b.top", &[top][..]));
+        assert!(r.bindings.is_empty());
+        let sides = select_faces(src, "t", &[face(&meta, "boss.side(r.right)").id], "feature").faces;
+        let r = select_faces(src, "t", &sides, "exact");
+        assert_eq!(r.reference, "boss.sides");
+        // an unnamed feature is named first (spec §13 lazy naming)
+        let src = "body t\n  box size: (40, 30, 5)\n";
+        let (_, meta) = render(src);
+        let id = meta.faces.iter().find(|f| f.normal[2] > 0.9).unwrap().id;
+        let r = select_faces(src, "t", &[id], "exact");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.bindings.len(), 1, "{r:?}");
+        let name = r.bindings[0].text.trim_end_matches(" = ");
+        assert_eq!(r.reference, format!("{name}.top"));
     }
 
     #[test]

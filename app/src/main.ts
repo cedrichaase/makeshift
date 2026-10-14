@@ -16,11 +16,14 @@ import {
   quit,
   renderMesh,
   saveFile,
+  selectFaces,
+  selectReference,
   setExamples,
 } from "./bridge";
 import { gpuInfo, runBench } from "./bench";
 import { undo } from "@codemirror/commands";
-import { createEditor, installGlobalHistoryKeys, mapSpan, quickFixFor, type EditorDiag, type TextChange } from "./editor";
+import { createEditor, installGlobalHistoryKeys, isTextInput, mapSpan, quickFixFor, type EditorDiag, type TextChange } from "./editor";
+import { boundNames, copyKey, copyReference, type CopyRef } from "./copy-ref";
 import {
   deleteDependants,
   deleteStatement,
@@ -483,6 +486,48 @@ async function main(): Promise<void> {
     status: toolDeps.status,
   });
   installDeleteKeys();
+
+  // ⌘C / Ctrl+C in the viewport: copy the selection's reference (spec §8)
+  // to paste into the code. A feature without a name gets one first, so the
+  // pasted reference resolves (spec §13). The clipboard is written with a
+  // pending item, so the write stays inside the key press while the
+  // reference is verified.
+  const copyMac = /Mac|iPhone|iPad/.test(navigator.platform);
+  window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || !copyKey(e, copyMac)) return;
+    const t = e.target;
+    if (t instanceof Node && editor.view.dom.contains(t)) return;
+    if (t instanceof HTMLElement && (t.isContentEditable || t instanceof HTMLTextAreaElement || isTextInput(t))) return;
+    // Text selected elsewhere on the page (the status line) copies as usual.
+    if (window.getSelection()?.isCollapsed === false) return;
+    const r = current;
+    const sel = viewport.selected;
+    if (!r || !sel.length) return;
+    e.preventDefault();
+    const got = copyReference(sel, r.data.meta, r.source, { faces: selectFaces, edges: (s, b, ids) => selectReference(s, b, ids) });
+    const text = got.then((g) => {
+      if (typeof g === "string") throw new Error(g);
+      return g.reference;
+    });
+    const write = !navigator.clipboard
+      ? Promise.reject(new Error("no clipboard"))
+      : typeof ClipboardItem !== "undefined"
+        ? navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((s) => new Blob([s], { type: "text/plain" })) })])
+        : text.then((s) => navigator.clipboard.writeText(s));
+    void Promise.allSettled([got, write]).then(([g, w]) => {
+      const ref = g.status === "fulfilled" ? g.value : String(g.reason);
+      if (typeof ref === "string") return setStatus(ref, true);
+      if (w.status === "rejected") return setStatus(`couldn't copy ${ref.reference}: ${String(w.reason)}`, true);
+      setStatus(`copied ${ref.reference}${nameForCopy(r, ref)}`);
+    });
+  });
+  // Insert the bindings a copied reference needs; what the status says about it.
+  const nameForCopy = (r: Rendered, ref: CopyRef): string => {
+    if (!ref.bindings.length) return "";
+    const c = r.tracker.changes;
+    void editor.applyChanges(ref.bindings.map((b) => ({ from: c.mapPos(b.at, 1), to: c.mapPos(b.at, 1), insert: b.text })));
+    return ` (named ${boundNames(ref.bindings).join(", ")} so it resolves)`;
+  };
 
   // --- the Parameters drawer (design doc §7.4) -----------------------------
   const customizer = new Customizer({

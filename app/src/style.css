@@ -624,3 +624,9 @@ button, select {
 .rename-message { color: var(--muted); font-size: 11px; margin-top: 3px; max-width: 24em; }
 .rename-box.error { border-color: #ff6b6b; }
 .rename-box.error .rename-message { color: #ff8080; }
+/* Moving an extrude or cut by its sketch (design doc §5.4): the knob at the sketch's centre. */
+.feature-knob { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #16181d; border: 2px solid #ff9f3c; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); cursor: move; touch-action: none; z-index: 3; }
+.feature-knob::after { content: "✥"; position: absolute; inset: 0; color: #ff9f3c; font-size: 13px; line-height: 16px; text-align: center; }
+.feature-knob::before { content: ""; position: absolute; inset: -10px; }
+@media (pointer: coarse) { .feature-knob::before { inset: -16px; } }
+.feature-knob[hidden] { display: none; }

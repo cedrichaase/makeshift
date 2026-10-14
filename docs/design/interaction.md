@@ -479,6 +479,27 @@ centre, horizontal/vertical alignment with existing points (dashed guide),
 then the grid. The grid increment adapts to zoom (0.1 / 0.5 / 1 / 5 / 10
 mm) and is shown in the status bar.
 
+**Moving a whole sketch on a face** *(2026-10-14, user)* snaps its centre,
+nearest first, to a point: a centre (the face's, a hole's, another
+sketch's rectangle or circle) or a **mirror position**. If there is no point
+nearby, it snaps to up to two crossing lines: centre lines, **edges** and
+**quarter lines**.
+- **Edges:** the sketch sits flush with a straight edge of the face (or
+  of a hole in it), its own side touching the edge from the material side.
+- **Quarter lines** are the centre lines of the face's halves. They are
+  offered only across a direction in which the sketch fits twice, which is
+  the "two copies, one per half" layout.
+- **Mirror:** when another sketch on the same face has the same shape
+  (moved or mirrored, compared by area and second moments), the
+  position mirrored across either of the face's centre lines is a snap
+  point. A sketch an extrude or cut has used counts, so a boss or pocket
+  can be mirrored too. A sketch's own footprint left in the face by its
+  feature is ignored.
+- A face's box and centre lines follow its longest straight edge; a
+  round face uses the sketch's axes. While dragging, the face's centre and
+  quarter lines show faintly; what snapped is drawn bright, and the HUD
+  says what it is.
+
 **Snaps write literals, not constraints** (principle 1). Snapping a
 circle to a face's centre writes the current coordinates, not
 `plate.top.center`. That keeps the GUI simple and predictable, and it
@@ -530,6 +551,14 @@ With the Select tool, in an active sketch:
   on under-constrained points, so a code-constrained sketch shows what is
   still free to drag. The only constraint authoring in the viewport is the
   lock (§5.6); everything else is code (§9).
+
+**Moving a 3D feature** *(2026-10-14, user)*: a selected face of an
+`extrude` or `cut` of a named sketch shows that sketch's outline and a
+move knob at its centre. Dragging the knob moves the sketch on its plane
+with the same snaps as a drawn sketch (§5.3), and every feature made from
+it follows. The features' faces show as a ghost while dragging; the
+release writes the last position that evaluated. A sketch on a datum
+plane (a body's base) moves with the body gizmo instead (§4.3).
 
 ### 5.5 Angles
 
@@ -941,9 +970,10 @@ Each step is usable on its own and keeps the corpus green.
   dragging are done. Typing during a drag is open.
 - **Step 6:** rectangle, circle and the line tool (chained lines, closing,
   snapping to the grid and the sketch's points), region display,
-  extrude/cut/through drags, moving a whole sketch with centre snaps,
-  point drags with hints, and datum planes (xy / xz / yz) are done. Arcs,
-  slots, snapping to edges and midpoints, region picking within a sketch,
+  extrude/cut/through drags, moving a whole sketch with centre, edge,
+  quarter-line and mirror snaps, point drags with hints, and datum planes
+  (xy / xz / yz) are done. Arcs, slots, snapping points to edges and
+  midpoints while drawing, region picking within a sketch,
   the corner `round:` handle, and Join | Cut | New body are open.
 - **Step 7:** rotation knobs for lines, slots and rectangles, locks (length,
   horizontal / vertical / angle, perpendicular, corner) with `{}` for

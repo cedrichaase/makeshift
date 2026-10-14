@@ -25,8 +25,11 @@
 //   moves the whole sketch on its plane, rewriting its point literals on
 //   release. Its centre snaps to the grid, and to the centre of the face
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
-//   the same plane, or to one of a rectangle's centre lines. Dotted guides
-//   show what it is centred on. Alt turns all snapping off.
+//   the same plane, or to one of a rectangle's centre lines; flush with a
+//   face edge, onto a quarter line, or into the mirror of an identical
+//   sketch (`sketch-snap.ts`). Dotted guides show what snapped
+//   (`snap-guides.ts`). Alt turns all snapping off. Extrudes and cuts move
+//   by their sketch's knob, `feature-move.ts`.
 // - Turning and scaling (design doc §5.4): the selected sketch's frame,
 //   `sketch-frame.ts`; its overlays turn and scale live while it is dragged.
 // - Lines (design doc §5.2): the Line tool (L) draws a chain, one click per
@@ -84,8 +87,9 @@ import {
   type Solid,
 } from "./sketch-text";
 import { applyChanges } from "./edge-ops";
-import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget, type Xform } from "./sketch-snap";
+import { moverOf, planMove, snapScene, snapSketch, type Guide, type Mover, type P2, type SnapScene, type Xform } from "./sketch-snap";
 import { SketchFrame } from "./sketch-frame";
+import { drawGuides } from "./snap-guides";
 import { faceExtent } from "./measure";
 import { SketchDims } from "./sketch-dims";
 import { SketchEdit } from "./sketch-edit";
@@ -120,6 +124,7 @@ const POINT_CURSOR = (() => {
 })();
 
 const GRIDS = [0.1, 0.5, 1, 5, 10];
+const NO_SCENE: SnapScene = { targets: [], faces: [], partners: [] };
 
 export interface SketchToolDeps {
   viewport: Viewport;
@@ -215,8 +220,8 @@ export class SketchTool implements PointerTool {
     started: boolean;
     /** Can't be moved from the viewport (the status bar said why). */
     refused: boolean;
-    c0: P2 | null;
-    targets: SnapTarget[];
+    mover: Mover | null;
+    scene: SnapScene;
     delta: P2;
   } | null = null;
 
@@ -547,7 +552,7 @@ export class SketchTool implements PointerTool {
       const row = this.rowAt(e.clientX, e.clientY);
       const start = row && this.toPlane(e.clientX, e.clientY, row.frame);
       if (!row || !start) return false;
-      this.moving = { row, start, x: e.clientX, y: e.clientY, started: false, refused: false, c0: null, targets: [], delta: [0, 0] };
+      this.moving = { row, start, x: e.clientX, y: e.clientY, started: false, refused: false, mover: null, scene: NO_SCENE, delta: [0, 0] };
       return true;
     }
     const target = this.targetAt(e.clientX, e.clientY);
@@ -1247,8 +1252,8 @@ export class SketchTool implements PointerTool {
       this.frame.show(null);
       const r = this.d.rendered();
       const f = mv.row.frame;
-      mv.c0 = sketchCenter(mv.row);
-      mv.targets = r ? [...faceTargets(r.data, f), ...sketchTargets(r.data.meta.sketches ?? [], mv.row, f)] : [];
+      mv.mover = moverOf(mv.row);
+      mv.scene = snapScene(r?.data ?? null, r?.data.meta.sketches ?? [], mv.row, f);
     }
     if (mv.refused) return;
     const p = this.toPlane(e.clientX, e.clientY, mv.row.frame);
@@ -1258,19 +1263,23 @@ export class SketchTool implements PointerTool {
     let delta: P2 = [snap(raw[0], grid), snap(raw[1], grid)];
     let guides: Guide[] = [];
     let on: string[] = [];
-    if (mv.c0) {
-      const c0 = mv.c0;
+    if (mv.mover) {
+      const c0 = mv.mover.c0;
       let c: P2 = [snap(c0[0] + raw[0], grid), snap(c0[1] + raw[1], grid)];
-      if (!e.altKey) ({ p: c, guides, on } = snapCenter(c, mv.targets, 8 * this.d.viewport.mmPerPx()));
+      if (!e.altKey) {
+        const s = snapSketch(c, mv.mover, mv.scene, 8 * this.d.viewport.mmPerPx());
+        ({ p: c, on } = s);
+        guides = [...s.helpers, ...s.guides];
+      }
       delta = [r2(c[0] - c0[0]), r2(c[1] - c0[1])];
     }
     mv.delta = delta;
     this.offsetSketch(mv.row, delta);
     this.showGuides(mv.row.frame, guides);
-    const where = mv.c0
-      ? `at (${formatLiteral(mv.c0[0] + delta[0], 1)}, ${formatLiteral(mv.c0[1] + delta[1], 1)})`
+    const where = mv.mover
+      ? `at (${formatLiteral(mv.mover.c0[0] + delta[0], 1)}, ${formatLiteral(mv.mover.c0[1] + delta[1], 1)})`
       : `by (${formatLiteral(delta[0], 1)}, ${formatLiteral(delta[1], 1)})`;
-    this.d.viewport.showHud(e.clientX, e.clientY, on.length ? `centred on ${[...new Set(on)].join(" and ")}` : `${mv.row.name} ${where}`);
+    this.d.viewport.showHud(e.clientX, e.clientY, on.length ? on.join(" and ") : `${mv.row.name} ${where}`);
   }
 
   private endMove(cancelled: boolean): void {
@@ -1333,77 +1342,9 @@ export class SketchTool implements PointerTool {
     return new Vector3(...f.u).multiplyScalar(d[0]).addScaledVector(new Vector3(...f.v), d[1]);
   }
 
-  /**
-   * Dotted snap guides (design doc §5.3): a circle's centre (a ring around
-   * a dot) and a radius, a rectangle's centre line with a mark on each
-   * edge. Sized in screen pixels; rebuilt on every move.
-   */
+  /** Snap guides (design doc §5.3), `snap-guides.ts`. */
   private showGuides(f: PlaneFrame, guides: Guide[]): void {
-    const g = this.d.viewport.overlays;
-    for (const o of [...g.children].filter((o) => o.userData.guide)) {
-      g.remove(o);
-      (o as Mesh).geometry.dispose();
-    }
-    if (!guides.length) return this.d.viewport.requestRender();
-    const px = this.d.viewport.mmPerPx();
-    const world = (p: P2) => new Vector3(...f.origin).add(this.planeVector(f, p)).addScaledVector(new Vector3(...f.n), 0.1);
-    const segs: number[] = [];
-    const line = (a: P2, b: P2) => {
-      for (const w of [world(a), world(b)]) segs.push(w.x, w.y, w.z);
-    };
-    const tris: number[] = [];
-    const dot = (c: P2, r: number) => {
-      const n = 12;
-      for (let i = 0; i < n; i++) {
-        const t0 = (i / n) * 2 * Math.PI;
-        const t1 = ((i + 1) / n) * 2 * Math.PI;
-        for (const p of [c, [c[0] + r * Math.cos(t0), c[1] + r * Math.sin(t0)], [c[0] + r * Math.cos(t1), c[1] + r * Math.sin(t1)]] as P2[]) {
-          const w = world(p);
-          tris.push(w.x, w.y, w.z);
-        }
-      }
-    };
-    /** Evenly spaced dots about 6 px apart, one on each end. */
-    const dotted = (a: P2, b: P2) => {
-      const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / (6 * px)));
-      for (let i = 0; i <= n; i++) dot(lerp(a, b, i / n), 1.25 * px);
-    };
-    const tick = 6 * px;
-    for (const gd of guides) {
-      if (gd.kind === "radius") {
-        const [cx, cy] = gd.c;
-        const rim: P2 = [cx + gd.r * Math.SQRT1_2, cy + gd.r * Math.SQRT1_2];
-        dotted(gd.c, rim);
-        dot(gd.c, 2.5 * px);
-        dot(rim, 2.5 * px);
-        for (let i = 0; i < 32; i++) {
-          const t0 = (i / 32) * 2 * Math.PI;
-          const t1 = ((i + 1) / 32) * 2 * Math.PI;
-          line([cx + tick * Math.cos(t0), cy + tick * Math.sin(t0)], [cx + tick * Math.cos(t1), cy + tick * Math.sin(t1)]);
-        }
-      } else {
-        dotted(gd.a, gd.b);
-        // a short mark along each edge at its midpoint, and a bigger dot on it
-        const len = Math.hypot(gd.b[0] - gd.a[0], gd.b[1] - gd.a[1]) || 1;
-        const along: P2 = [(-(gd.b[1] - gd.a[1]) / len) * tick, ((gd.b[0] - gd.a[0]) / len) * tick];
-        for (const m of [gd.a, gd.b]) {
-          line([m[0] - along[0], m[1] - along[1]], [m[0] + along[0], m[1] + along[1]]);
-          dot(m, 2.5 * px);
-        }
-      }
-    }
-    const style = { color: 0xffd27f, depthTest: false, transparent: true };
-    const dg = new BufferGeometry();
-    dg.setAttribute("position", new Float32BufferAttribute(tris, 3));
-    const dots = new Mesh(dg, new MeshBasicMaterial({ ...style, side: DoubleSide }));
-    const lg = new BufferGeometry();
-    lg.setAttribute("position", new Float32BufferAttribute(segs, 3));
-    const marks = new LineSegments(lg, new LineBasicMaterial(style));
-    for (const o of [dots, marks]) {
-      o.renderOrder = 10;
-      o.userData.guide = true;
-      g.add(o);
-    }
+    drawGuides(this.d.viewport.overlays, f, guides, this.d.viewport.mmPerPx());
     this.d.viewport.requestRender();
   }
 
@@ -1539,10 +1480,6 @@ export class SketchTool implements PointerTool {
       h.addEventListener("pointercancel", upL);
     });
   }
-}
-
-function lerp(a: P2, b: P2, t: number): P2 {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
 function r2(x: number): number {

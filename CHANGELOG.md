@@ -28,6 +28,26 @@ yet, so changes are grouped by date until 0.1.0.
   (bridged counters, for cutting through) and `"Pacifico"` (a joined
   script: overlapping letters union, §6.4). About 0.95 MB in the binary.
   Each licence is beside its font in `crates/makeshift-eval/fonts/`.
+- **Face snaps when moving a sketch** (design doc §5.3). Besides
+  centring, a dragged sketch now snaps:
+  - **flush with a straight edge** of the face it sits on, its own side
+    touching the edge (also a hole's edge). The edges come from the B-rep,
+    so rounded or L-shaped faces work too;
+  - onto the face's **quarter lines**, when the sketch fits twice across
+    the face that way (two copies, one in each half);
+  - into the **mirror position** of an identical sketch on the same face,
+    across one of the face's centre lines. "Identical" means the same shape,
+    moved or mirrored. The other sketch can be one an extrude or cut has
+    used, so bosses and pockets mirror too.
+  While dragging, the face's centre and quarter lines show faintly; the
+  HUD says what snapped ("flush with an edge of b.top and on a quarter
+  line of b.top", "mirroring pocket across b.top"). Any face, not only
+  rectangles, now offers its centre and centre lines (the middle of its
+  box). Alt still turns snapping off.
+- **Moving an extrude or cut on its face** (design doc §5.4): select one of
+  its faces and drag the knob at its sketch's centre. It snaps like a
+  sketch, including into the mirror of an identical feature, previews as
+  a ghost, and writes the sketch's moved literals on release.
 - **Copy reference with ⌘C** (Ctrl+C on Windows and Linux; design doc
   §3.4). With faces, edges or a body selected in the viewport and the
   focus outside the editor, ⌘C puts its reference on the clipboard to

@@ -20,6 +20,7 @@ mod features;
 pub mod geom;
 pub mod intent;
 pub mod locks;
+pub mod manufacture;
 mod members;
 mod offset;
 pub mod provenance;
@@ -89,6 +90,10 @@ pub struct Outcome {
     /// [`Options::base_dir`] of the evaluation, for evaluating variants of
     /// the same source (the reference writer's checks).
     pub base_dir: Option<std::path::PathBuf>,
+    /// Manufacturing intent (spec §16): per body with requirements or a
+    /// `make`, the derived material and settings and each requirement's
+    /// status. Empty for a plain geometry file.
+    pub intent: makeshift_make::Report,
 }
 
 /// Whether a reference is a face or an edge set.
@@ -371,6 +376,7 @@ fn run(
             entity_dims: entity_dims(&mut ev),
             ref_counts: std::mem::take(&mut ev.ref_counts),
             base_dir: opts.base_dir.clone(),
+            intent: std::mem::take(&mut ev.intent),
         },
         std::mem::take(&mut ev.probe_results),
     ))

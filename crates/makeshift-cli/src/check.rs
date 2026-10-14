@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 
 use makeshift_syntax::ast::{self, AstNode, Expr, Label, Stmt};
-use makeshift_syntax::signatures::{SIGNATURES, SignatureKind, signature};
+use makeshift_syntax::signatures::{FOR_LABEL, SIGNATURES, SignatureKind, Words, signature, words};
 use makeshift_syntax::{LineIndex, Parse, SyntaxKind, SyntaxNode, TextRange, did_you_mean};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +85,15 @@ fn anchors() -> Vec<String> {
 fn commands() -> impl Iterator<Item = &'static str> {
     SIGNATURES
         .iter()
-        .filter(|s| matches!(s.kind, SignatureKind::Entity | SignatureKind::Feature))
+        .filter(|s| {
+            matches!(
+                s.kind,
+                SignatureKind::Entity
+                    | SignatureKind::Feature
+                    | SignatureKind::Requirement
+                    | SignatureKind::Process
+            )
+        })
         .map(|s| s.name)
 }
 
@@ -414,7 +422,9 @@ impl Checker {
                 Some(help),
             );
         }
-        self.opt_expr(c.subject());
+        if let Some(e) = c.subject() {
+            self.word_or_expr(&name, None, &e);
+        }
         self.labels(&name, c.labels());
         let inner = self.scoped(|ch| ch.block(c.block()));
         drop(inner);
@@ -428,6 +438,13 @@ impl Checker {
             None => signature(owner).map(|s| s.labels.iter().map(|l| l.to_string()).collect()),
         };
         for l in labels {
+            // `for:` is accepted everywhere and may name what is bound later
+            if l.name().is_some_and(|n| n.text() == FOR_LABEL) {
+                if let Some(v) = l.value() {
+                    self.link(&v);
+                }
+                continue;
+            }
             if let (Some(sig), Some(n)) = (&sig, l.name())
                 && !sig.iter().any(|s| s == n.text())
             {
@@ -448,7 +465,59 @@ impl Checker {
                     Some(help),
                 );
             }
-            self.opt_expr(l.value());
+            match (l.value(), l.name()) {
+                (Some(v), Some(n)) => self.word_or_expr(owner, Some(n.text()), &v),
+                (v, _) => self.opt_expr(v),
+            }
+        }
+    }
+
+    /// A `for:` value (§16.2): links resolve after the whole file, so a
+    /// name bound anywhere in it will do; members aren't checked.
+    fn link(&mut self, e: &Expr) {
+        let elems: Vec<Expr> = match e {
+            Expr::List(l) => l.elements().collect(),
+            _ => vec![e.clone()],
+        };
+        for x in elems {
+            let head = match &x {
+                Expr::NameRef(n) => n.ident(),
+                Expr::Member(m) => match m.receiver() {
+                    Some(Expr::NameRef(n)) => n.ident(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match head {
+                Some(t) if self.all_bound.contains_key(t.text()) || self.is_bound(t.text()) => {}
+                Some(t) => self.resolve(t.text(), t.text_range()),
+                None => self.expr(&x),
+            }
+        }
+    }
+
+    /// A subject or label value: an unbound vocabulary word of the command
+    /// (`indoor`, `cyclic`, a material) is not a name (§16.1).
+    fn word_or_expr(&mut self, cmd: &str, label: Option<&str>, e: &Expr) {
+        match (words(cmd, label), e) {
+            (Some(w), Expr::NameRef(n)) => {
+                if let Some(t) = n.ident() {
+                    let word = match w {
+                        Words::Fixed(ws) => ws.contains(&t.text()),
+                        Words::Materials => true,
+                    };
+                    if word && !self.is_bound(t.text()) {
+                        return;
+                    }
+                }
+                self.expr(e);
+            }
+            (Some(_), Expr::List(l)) => {
+                for x in l.elements() {
+                    self.word_or_expr(cmd, label, &x);
+                }
+            }
+            _ => self.expr(e),
         }
     }
 
@@ -559,6 +628,29 @@ mod tests {
     fn builtins_resolve() {
         let src = "sketch s on: xy.offset(2)\n  rect at: (0, 0) size: (1, 1) anchor: bottom_left\n  polygon sides: 6 d: 3 across: flats\nbody b\n  hole m2_5 at: polar(count: 3, r: 2) on: z style: countersink\n  box size: (1, 1, 1) anchor: top_left_front\n";
         assert_eq!(problems(src), Vec::<String>::new());
+    }
+
+    #[test]
+    fn intent_statements() {
+        let src = "printer = fdm nozzle: 0.6
+param w = 5 min: printer.min_wall for: b.shelf
+body b
+  environment outdoor
+  box size: (w, 1, 1) for: [shelf, printer]
+  shelf = load 80N duty: cyclic
+  flex kind: snap
+make b with: printer material: petg
+";
+        assert_eq!(problems(src), Vec::<String>::new());
+        assert_eq!(
+            problems(
+                "body b
+  box size: (1, 1, 1) for: nope
+  environment inside
+"
+            ),
+            ["undefined name `nope`", "undefined name `inside`"]
+        );
     }
 
     #[test]

@@ -8,27 +8,98 @@ use crate::fastener::Fastener;
 use crate::geom::Frame;
 use crate::sketch::{EdgeRef, Entity, RegionVal, SketchVal};
 
-/// Physical dimension: powers of length and angle. `number` is (0, 0).
+/// Physical dimension: powers of length, angle, force, mass and
+/// temperature. `number` is all zeros. Force, mass and temperature are
+/// independent base dimensions (there is no time), so `N * mm` is a
+/// torque.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dim {
     pub len: i8,
     pub ang: i8,
+    pub force: i8,
+    pub mass: i8,
+    pub temp: i8,
 }
 
 impl Dim {
-    pub const NUMBER: Dim = Dim { len: 0, ang: 0 };
-    pub const LENGTH: Dim = Dim { len: 1, ang: 0 };
-    pub const ANGLE: Dim = Dim { len: 0, ang: 1 };
+    pub const NUMBER: Dim = Dim::of(0, 0, 0, 0, 0);
+    pub const LENGTH: Dim = Dim::of(1, 0, 0, 0, 0);
+    pub const ANGLE: Dim = Dim::of(0, 1, 0, 0, 0);
+    pub const FORCE: Dim = Dim::of(0, 0, 1, 0, 0);
+    pub const MASS: Dim = Dim::of(0, 0, 0, 1, 0);
+    pub const TEMPERATURE: Dim = Dim::of(0, 0, 0, 0, 1);
+    pub const TORQUE: Dim = Dim::of(1, 0, 1, 0, 0);
+
+    pub const fn of(len: i8, ang: i8, force: i8, mass: i8, temp: i8) -> Dim {
+        Dim {
+            len,
+            ang,
+            force,
+            mass,
+            temp,
+        }
+    }
+
+    fn parts(self) -> [i8; 5] {
+        [self.len, self.ang, self.force, self.mass, self.temp]
+    }
+
+    fn from_parts(p: [i8; 5]) -> Dim {
+        Dim::of(p[0], p[1], p[2], p[3], p[4])
+    }
+
+    pub fn mul(self, o: Dim) -> Dim {
+        let (a, b) = (self.parts(), o.parts());
+        Dim::from_parts(std::array::from_fn(|i| a[i] + b[i]))
+    }
+
+    pub fn div(self, o: Dim) -> Dim {
+        let (a, b) = (self.parts(), o.parts());
+        Dim::from_parts(std::array::from_fn(|i| a[i] - b[i]))
+    }
+
+    pub fn pow(self, p: i8) -> Dim {
+        let a = self.parts();
+        Dim::from_parts(std::array::from_fn(|i| a[i] * p))
+    }
+
+    /// The square root's dimension, if every power is even.
+    pub fn sqrt(self) -> Option<Dim> {
+        let a = self.parts();
+        a.iter()
+            .all(|p| p % 2 == 0)
+            .then(|| Dim::from_parts(std::array::from_fn(|i| a[i] / 2)))
+    }
 
     pub fn name(self) -> String {
-        match (self.len, self.ang) {
-            (0, 0) => "number".into(),
-            (1, 0) => "length".into(),
-            (0, 1) => "angle".into(),
-            (2, 0) => "area (length * length)".into(),
-            (3, 0) => "volume".into(),
-            (-1, 0) => "1/length".into(),
-            (l, a) => format!("length^{l} * angle^{a}"),
+        match self {
+            Dim::NUMBER => "number".into(),
+            Dim::LENGTH => "length".into(),
+            Dim::ANGLE => "angle".into(),
+            Dim::FORCE => "force".into(),
+            Dim::MASS => "mass".into(),
+            Dim::TEMPERATURE => "temperature".into(),
+            Dim::TORQUE => "torque".into(),
+            d if d == Dim::of(2, 0, 0, 0, 0) => "area (length * length)".into(),
+            d if d == Dim::of(3, 0, 0, 0, 0) => "volume".into(),
+            d if d == Dim::of(-1, 0, 0, 0, 0) => "1/length".into(),
+            d => {
+                let names = ["length", "angle", "force", "mass", "temperature"];
+                let parts: Vec<String> = d
+                    .parts()
+                    .iter()
+                    .zip(names)
+                    .filter(|(p, _)| **p != 0)
+                    .map(|(p, n)| {
+                        if *p == 1 {
+                            n.to_string()
+                        } else {
+                            format!("{n}^{p}")
+                        }
+                    })
+                    .collect();
+                parts.join(" * ")
+            }
         }
     }
 }
@@ -78,9 +149,9 @@ impl Num {
 
 /// A bare number taking a unit: mm for lengths, degrees for angles.
 fn adopt(v: f64, dim: Dim) -> Option<f64> {
-    match (dim.len, dim.ang) {
-        (1, 0) => Some(v),
-        (0, 1) => Some(v.to_radians()),
+    match dim {
+        Dim::LENGTH => Some(v),
+        Dim::ANGLE => Some(v.to_radians()),
         _ => None,
     }
 }
@@ -151,6 +222,10 @@ pub enum Value {
     Body(usize),
     Bounds(Rc<Bounds>),
     Namespace(Rc<Namespace>),
+    /// A requirement (§16.1): an index into the evaluator's requirements.
+    Requirement(usize),
+    /// A process target (§16.3): an index into the evaluator's targets.
+    Target(usize),
 }
 
 impl Value {
@@ -202,6 +277,8 @@ impl Value {
             Value::Body(_) => "body".into(),
             Value::Bounds(_) => "bounds".into(),
             Value::Namespace(_) => "macro call".into(),
+            Value::Requirement(_) => "requirement".into(),
+            Value::Target(_) => "target".into(),
         }
     }
 

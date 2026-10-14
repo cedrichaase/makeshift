@@ -21,7 +21,9 @@ use crate::SyntaxKind::{self, *};
 use crate::diagnostic::{SyntaxError, did_you_mean};
 
 /// Unit suffixes allowed on numbers (spec §2).
-pub const UNITS: &[&str] = &["mm", "cm", "m", "in", "deg", "rad", "turn"];
+pub const UNITS: &[&str] = &[
+    "mm", "cm", "m", "in", "deg", "rad", "turn", "N", "kN", "Nm", "g", "kg", "degC",
+];
 
 /// A lexed token: its kind and its byte range in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,8 +401,10 @@ impl Lexer<'_> {
             let unit = &self.src[unit_start..self.pos];
             if !UNITS.contains(&unit) {
                 let help = match did_you_mean(unit, UNITS.iter().copied()) {
-                    Some(s) => format!("did you mean `{s}`? units are mm cm m in deg rad turn"),
-                    None => "units are mm cm m in deg rad turn".to_string(),
+                    Some(s) => format!(
+                        "did you mean `{s}`? units are mm cm m in deg rad turn N kN Nm g kg degC"
+                    ),
+                    None => "units are mm cm m in deg rad turn N kN Nm g kg degC".to_string(),
                 };
                 self.error(
                     SyntaxError::new(

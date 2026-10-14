@@ -20,12 +20,17 @@
 //!   top-level scope; names bound in a macro are reachable through the
 //!   call's binding (`s = standoff …` then `s.post`, §9), and `label:`s of
 //!   a call name the `def`'s parameters;
-//! - `{expr}` interpolations in strings are resolved too.
+//! - `{expr}` interpolations in strings are resolved too;
+//! - `for:` links (§16.2) resolve like the evaluator's: at once if the name
+//!   is bound, else at the end of their body (or `def`), else at the end of
+//!   the file; a body's requirement and target bindings are its members
+//!   (`bracket.shelf`), and a command's vocabulary words (`indoor`) are
+//!   not names.
 
 use std::collections::HashMap;
 
 use crate::ast::{self, AstNode, Expr, Stmt};
-use crate::signatures::{SignatureKind, signature};
+use crate::signatures::{FOR_LABEL, SignatureKind, Words, signature, words};
 use crate::{LineIndex, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 pub type SymbolId = usize;
@@ -307,6 +312,12 @@ struct Walker {
     /// Added to every recorded range: non-zero while walking an
     /// interpolation, whose tree is parsed from a wrapper text.
     shift: i64,
+    /// `for:` link elements not resolved yet: index 0 waits for the end of
+    /// the file, the others for the end of the body or `def` they are in.
+    links: Vec<Vec<Expr>>,
+    /// Symbols bound to a requirement or target command (§16): a body's
+    /// members for `body.name` links.
+    intent_syms: std::collections::HashSet<SymbolId>,
 }
 
 impl Walker {
@@ -323,6 +334,8 @@ impl Walker {
             unresolved: Vec::new(),
             rebinds: Vec::new(),
             shift: 0,
+            links: vec![Vec::new()],
+            intent_syms: Default::default(),
         }
     }
 
@@ -485,6 +498,9 @@ impl Walker {
         for s in file.stmts() {
             self.stmt(&s);
         }
+        for e in std::mem::take(&mut self.links[0]) {
+            self.expr(&e);
+        }
         for n in self.def_order.clone() {
             self.def_body(&n);
         }
@@ -506,10 +522,15 @@ impl Walker {
             let r = self.syms[*s].defs[0];
             self.bind_sym(n, *s, r);
         }
+        self.links.push(Vec::new());
         if let Some(b) = node.block() {
             self.block(&b);
         }
         if let Some(e) = node.expr() {
+            self.expr(&e);
+        }
+        // the file is walked: whatever is still unbound stays unresolved
+        for e in self.links.pop().unwrap_or_default() {
             self.expr(&e);
         }
         let scope = self.pop_scope();
@@ -528,7 +549,69 @@ impl Walker {
     fn labels(&mut self, labels: impl Iterator<Item = ast::Label>) {
         for l in labels {
             if let Some(v) = l.value() {
-                self.expr(&v);
+                if l.name().is_some_and(|n| n.text() == FOR_LABEL) {
+                    self.link(&v);
+                } else {
+                    self.expr(&v);
+                }
+            }
+        }
+    }
+
+    /// A `for:` value: each element now if its name is bound, else later.
+    fn link(&mut self, e: &Expr) {
+        let elems: Vec<Expr> = match e {
+            Expr::List(l) => l.elements().collect(),
+            _ => vec![e.clone()],
+        };
+        for x in elems {
+            if !self.try_link(&x) {
+                self.links.last_mut().expect("links").push(x);
+            }
+        }
+    }
+
+    /// Resolves a link element if the name it starts with is bound.
+    fn try_link(&mut self, x: &Expr) -> bool {
+        let head = match x {
+            Expr::NameRef(n) => n.ident(),
+            Expr::Member(m) => match m.receiver() {
+                Some(Expr::NameRef(n)) => n.ident(),
+                _ => None,
+            },
+            _ => None,
+        };
+        if head.is_some_and(|t| self.lookup(t.text()).is_none()) {
+            return false;
+        }
+        self.expr(x);
+        true
+    }
+
+    /// A subject or label value of `cmd`: an unbound vocabulary word is
+    /// not a name (§16.1).
+    fn word_or_expr(&mut self, cmd: Option<&str>, label: Option<&str>, e: &Expr) {
+        let w = cmd.and_then(|c| words(c, label));
+        match (w, e) {
+            (Some(w), Expr::NameRef(n)) => {
+                if let Some(t) = n.ident() {
+                    let word = match w {
+                        Words::Fixed(ws) => ws.contains(&t.text()),
+                        Words::Materials => true,
+                    };
+                    if word && self.lookup(t.text()).is_none() {
+                        return;
+                    }
+                }
+                self.expr(e);
+            }
+            (Some(_), Expr::List(l)) => {
+                for x in l.elements() {
+                    self.word_or_expr(cmd, label, &x);
+                }
+            }
+            _ => {
+                self.expr(e);
             }
         }
     }
@@ -570,7 +653,19 @@ impl Walker {
                     Ns::None
                 };
                 if let Some(n) = b.name() {
-                    self.bind(&n, SymbolKind::Binding, ns);
+                    let sym = self.bind(&n, SymbolKind::Binding, ns);
+                    let intent = b.command().and_then(|c| c.head()).is_some_and(|h| {
+                        signature(h.text()).is_some_and(|s| {
+                            matches!(s.kind, SignatureKind::Requirement | SignatureKind::Process)
+                        })
+                    }) || b.value().is_some_and(|e| {
+                        matches!(&e, Expr::NameRef(r) if r.ident().is_some_and(|t| {
+                            signature(t.text()).is_some_and(|s| s.kind == SignatureKind::Process)
+                        }))
+                    });
+                    if intent {
+                        self.intent_syms.insert(sym);
+                    }
                 }
             }
             Stmt::Command(c) => {
@@ -601,15 +696,29 @@ impl Walker {
                 }
             }
             Stmt::Body(b) => {
-                if let Some(n) = b.name() {
-                    self.bind(&n, SymbolKind::Body, Ns::None);
-                }
+                let sym = b.name().map(|n| self.bind(&n, SymbolKind::Body, Ns::None));
                 self.labels(b.labels());
                 self.push_scope(false);
+                self.links.push(Vec::new());
                 if let Some(bl) = b.block() {
                     self.block(&bl);
                 }
-                self.pop_scope();
+                // links to names bound later in the body resolve here
+                for e in self.links.pop().unwrap_or_default() {
+                    if !self.try_link(&e) {
+                        self.links[0].push(e);
+                    }
+                }
+                let scope = self.pop_scope();
+                if let Some(sym) = sym {
+                    let members: Vec<(String, SymbolId)> = scope
+                        .names
+                        .iter()
+                        .filter(|(_, s)| self.intent_syms.contains(&s.sym))
+                        .map(|(n, s)| (n.clone(), s.sym))
+                        .collect();
+                    self.ns[sym] = Ns::Sketch(members);
+                }
             }
             Stmt::For(f) => {
                 if let Some(it) = f.iterable() {
@@ -721,8 +830,9 @@ impl Walker {
                 self.reference(head.text_range(), sym);
             }
         }
+        let head = c.head().map(|h| h.text().to_string());
         if let Some(e) = c.subject() {
-            self.expr(&e);
+            self.word_or_expr(head.as_deref(), None, &e);
         }
         for l in c.labels() {
             if let Some(n) = l.name()
@@ -731,7 +841,10 @@ impl Walker {
                 self.reference(n.text_range(), *ps);
             }
             if let Some(v) = l.value() {
-                self.expr(&v);
+                match l.name() {
+                    Some(n) if n.text() == FOR_LABEL => self.link(&v),
+                    n => self.word_or_expr(head.as_deref(), n.as_ref().map(|t| t.text()), &v),
+                }
             }
         }
         if let Some(b) = c.block() {
@@ -1210,6 +1323,24 @@ mod tests {
             rn(src, "t").unwrap(),
             "param t = 2mm\nbody b\n  box size: (t, t, 2 * t)\n"
         );
+    }
+
+    #[test]
+    fn renames_follow_for_links() {
+        // a link before the requirement, one from top level through the
+        // body, and one in a list
+        let src = "param w = 5 for: b.shelf\nbody b\n  box size: (w, 1, 1) for: shelf\n  $shelf = load 80N\n  fillet b.faces.edges r: 1 for: [shelf, b]\n";
+        assert_eq!(
+            rn(src, "rack").unwrap(),
+            "param w = 5 for: b.rack\nbody b\n  box size: (w, 1, 1) for: rack\n  rack = load 80N\n  fillet b.faces.edges r: 1 for: [rack, b]\n"
+        );
+        // vocabulary words are not names (a binding of the same name
+        // shadows the word, as in the evaluator)
+        let idx = index_source(
+            "body b\n  environment outdoor\n  cost low\nmake b with: p material: petg\np = fdm\n",
+        );
+        let names: Vec<&str> = idx.unresolved.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["p"]);
     }
 
     #[test]

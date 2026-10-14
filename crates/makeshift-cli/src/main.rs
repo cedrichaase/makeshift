@@ -35,7 +35,10 @@ Usage:
       `edge_near`, spec §8), propose the most stable reference that names
       the same faces or edges. With --write, apply them and format.
   makeshift check FILES...
-      Report syntax errors and undefined names.
+      Report syntax errors and undefined names. A file that uses
+      manufacturing intent (requirements, a target, `make`, `for:`, spec
+      §16) is also evaluated, and for each body its derived material and
+      settings and every requirement's status are printed.
   makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
       Evaluate FILE and list what its literals probably mean, best first:
       rewrites that state the relationship (a rect flush with another one,
@@ -92,6 +95,48 @@ fn main() -> ExitCode {
         Err(msg) => {
             eprintln!("error: {msg}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Whether a file uses manufacturing intent (spec §16). Only such files
+/// are evaluated by `check`: a plain geometry file is checked exactly as
+/// before (P0 of ADR 0006).
+fn uses_intent(parse: &makeshift_syntax::Parse) -> bool {
+    use makeshift_syntax::ast::{self, AstNode};
+    parse.syntax().descendants().any(|n| {
+        ast::Command::cast(n.clone())
+            .and_then(|c| c.head())
+            .is_some_and(|h| makeshift_eval::manufacture::is_intent_command(h.text()))
+            || ast::Label::cast(n)
+                .and_then(|l| l.name())
+                .is_some_and(|t| t.text() == makeshift_syntax::signatures::FOR_LABEL)
+    })
+}
+
+/// Evaluates an intent file and prints its report on standard output.
+/// Returns the numbers of errors and warnings.
+fn intent_report(input: &Input, name: &str, src: &str, reporter: &mut Reporter) -> (usize, usize) {
+    let mut kernel = makeshift_kernel::OcctKernel::new();
+    let opts = makeshift_eval::Options {
+        base_dir: Some(input.base_dir()),
+        ..Default::default()
+    };
+    match makeshift_eval::evaluate(&mut kernel, src, &opts) {
+        Err(f) => {
+            reporter.eval_diagnostics(name, src, &f.diagnostics);
+            let e = f.diagnostics.iter().filter(|d| d.is_error()).count();
+            (e, f.diagnostics.len() - e)
+        }
+        Ok(o) => {
+            reporter.eval_diagnostics(name, src, &o.warnings);
+            let text = makeshift_make::render(&o.intent);
+            if !text.is_empty() {
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "{name}:");
+                let _ = write!(out, "{text}");
+            }
+            (0, o.warnings.len())
         }
     }
 }
@@ -279,6 +324,11 @@ fn check(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
                 }
             }
             reporter.problems(&name, &src, &problems);
+            if !problems.iter().any(|p| p.is_error()) && uses_intent(&parse) {
+                let (e, w) = intent_report(input, &name, &src, reporter);
+                file_errors += e;
+                warnings += w;
+            }
         }
         if file_errors > 0 {
             bad_files += 1;

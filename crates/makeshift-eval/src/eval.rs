@@ -154,6 +154,11 @@ pub struct BodyState {
     /// yet, each with the error to report if it is the first invalid one.
     /// See [`Evaluator::check_body`].
     pub unchecked: Vec<(ShapeId, Box<Diagnostic>)>,
+    /// The requirements it has (§16.1), indices into `Evaluator::reqs`, in
+    /// the order they were adopted.
+    pub reqs: Vec<usize>,
+    /// Requirements and targets bound in its block, for `body.name` links.
+    pub req_names: Vec<(String, Value)>,
 }
 
 impl BodyState {
@@ -293,6 +298,15 @@ pub(crate) struct Evaluator<'a> {
     progress: Option<(Progress, u32)>,
     /// See [`Options::base_dir`].
     pub base_dir: Option<std::path::PathBuf>,
+    /// Manufacturing intent (§16): requirements, targets, `make`s, `for:`
+    /// links still to resolve and the errors resolving them gave.
+    pub reqs: Vec<crate::manufacture::ReqRec>,
+    pub targets: Vec<crate::manufacture::TargetRec>,
+    pub makes: Vec<crate::manufacture::MakeRec>,
+    pub links: Vec<crate::manufacture::PendingLink>,
+    pub link_errors: Vec<Diagnostic>,
+    /// The intent report, built at the end of the run.
+    pub intent: makeshift_make::Report,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -499,6 +513,24 @@ pub(crate) fn parse_number(text: &str) -> Option<Num> {
         "deg" => Num::angle(v.to_radians()),
         "rad" => Num::angle(v),
         "turn" => Num::angle(v * std::f64::consts::TAU),
+        "N" => Num { v, dim: Dim::FORCE },
+        "kN" => Num {
+            v: v * 1000.0,
+            dim: Dim::FORCE,
+        },
+        "Nm" => Num {
+            v: v * 1000.0,
+            dim: Dim::TORQUE,
+        },
+        "g" => Num { v, dim: Dim::MASS },
+        "kg" => Num {
+            v: v * 1000.0,
+            dim: Dim::MASS,
+        },
+        "degC" => Num {
+            v,
+            dim: Dim::TEMPERATURE,
+        },
         _ => return None,
     })
 }
@@ -538,6 +570,12 @@ impl<'a> Evaluator<'a> {
             ref_seen: HashMap::new(),
             progress: opts.progress.clone().map(|p| (p, 0)),
             base_dir: opts.base_dir.clone(),
+            reqs: Vec::new(),
+            targets: Vec::new(),
+            makes: Vec::new(),
+            links: Vec::new(),
+            link_errors: Vec::new(),
+            intent: Default::default(),
         }
     }
 
@@ -699,6 +737,14 @@ impl<'a> Evaluator<'a> {
                     .entry(e.id)
                     .or_insert_with(|| name.to_string());
             }
+            Value::Requirement(i) => {
+                self.reqs[*i].name.get_or_insert_with(|| name.to_string());
+            }
+            Value::Target(i) => {
+                self.targets[*i]
+                    .name
+                    .get_or_insert_with(|| name.to_string());
+            }
             _ => {}
         }
     }
@@ -814,6 +860,12 @@ impl<'a> Evaluator<'a> {
         if let Err(e) = self.unused_overrides(file) {
             errors.push(*e);
         }
+        // §16.2: links resolve after the whole file is evaluated
+        self.flush_links(None, true);
+        errors.append(&mut self.link_errors);
+        if errors.is_empty() {
+            self.intent = self.intent_report();
+        }
         errors
     }
 
@@ -899,7 +951,16 @@ impl<'a> Evaluator<'a> {
                 };
                 self.bind(name.text(), v, name.text_range())
             }
-            Stmt::Command(c) => self.command(c).map(|_| ()),
+            Stmt::Command(c) => {
+                self.command(c)?;
+                if let Some(h) = c.head()
+                    && self.current_body().is_none()
+                    && signature(h.text()).is_some_and(|s| s.kind == SignatureKind::Requirement)
+                {
+                    self.lint_loose_requirement(h.text(), range);
+                }
+                Ok(())
+            }
             Stmt::Sketch(sk) => self.sketch_stmt(sk, range),
             Stmt::Body(b) => self.body_stmt(b, range),
             Stmt::For(f) => self.for_stmt(f),
@@ -965,7 +1026,7 @@ impl<'a> Evaluator<'a> {
         }
         // min/max/step/options (§5), checked for the default and for -D
         let mut labels: Vec<(String, Value, TextRange, TextRange)> = Vec::new();
-        for l in p.labels() {
+        for l in self.split_for(p.labels(), &n)? {
             let (Some(ln), Some(le)) = (l.name(), l.value()) else {
                 continue;
             };
@@ -1250,7 +1311,11 @@ impl<'a> Evaluator<'a> {
     fn sketch_stmt(&mut self, sk: &ast::Sketch, range: TextRange) -> EResult<()> {
         let mut frame = Frame::XY;
         let mut on_face = false;
-        for l in sk.labels() {
+        let what = match sk.name() {
+            Some(t) => format!("sketch {}", t.text()),
+            None => "sketch".to_string(),
+        };
+        for l in self.split_for(sk.labels(), &what)? {
             let (Some(n), Some(e)) = (l.name(), l.value()) else {
                 continue;
             };
@@ -1346,8 +1411,15 @@ impl<'a> Evaluator<'a> {
             timeline: Timeline::new(),
             meta: Vec::new(),
             unchecked: Vec::new(),
+            reqs: Vec::new(),
+            req_names: Vec::new(),
         });
         self.bind(name.text(), Value::Body(idx), name.text_range())?;
+        for l in self.split_for(b.labels(), &format!("body {}", name.text()))? {
+            if let Some(n) = l.name() {
+                return self.unknown_label(n.text(), "body", n.text_range());
+            }
+        }
         self.ctx.push(Ctx::Body(idx));
         self.push_scope(false);
         let r = match b.block() {
@@ -1371,6 +1443,7 @@ impl<'a> Evaluator<'a> {
         if r.is_ok() && self.probe.as_ref().is_some_and(|p| p.body == name.text()) {
             self.run_probe(idx);
         }
+        self.end_body_links(idx);
         self.pop_scope();
         self.ctx.pop();
         // An invalid step is the likelier cause of a later error, so it wins.
@@ -1550,7 +1623,7 @@ impl<'a> Evaluator<'a> {
             on_bed: true,
             range,
         };
-        for l in x.labels() {
+        for l in self.split_for(x.labels(), "export")? {
             let (Some(n), Some(le)) = (l.name(), l.value()) else {
                 continue;
             };
@@ -1609,7 +1682,13 @@ impl<'a> Evaluator<'a> {
         self.lookup(name).is_none()
             && (self.defs.get(name).is_some_and(|d| !d.is_function())
                 || signature(name).is_some_and(|s| {
-                    matches!(s.kind, SignatureKind::Entity | SignatureKind::Feature)
+                    matches!(
+                        s.kind,
+                        SignatureKind::Entity
+                            | SignatureKind::Feature
+                            | SignatureKind::Requirement
+                            | SignatureKind::Process
+                    )
                 }))
     }
 
@@ -1632,15 +1711,23 @@ impl<'a> Evaluator<'a> {
         let name = head.text().to_string();
         // macro calls take their labels unevaluated-by-signature
         let subject = match c.subject() {
-            Some(e) => Some((self.expr(&e)?, erange(&e))),
+            Some(e) => Some((self.word_expr(&name, None, &e)?, erange(&e))),
             None => None,
         };
+        // `for:` links (§16.2) are not arguments: they resolve later
+        let what = c
+            .syntax()
+            .parent()
+            .and_then(ast::Binding::cast)
+            .and_then(|b| b.name())
+            .map(|t| t.text().to_string())
+            .unwrap_or_else(|| name.clone());
         let mut labels = Vec::new();
-        for l in c.labels() {
+        for l in self.split_for(c.labels(), &what)? {
             let (Some(n), Some(e)) = (l.name(), l.value()) else {
                 continue;
             };
-            let v = self.expr(&e)?;
+            let v = self.word_expr(&name, Some(n.text()), &e)?;
             labels.push(LabelArg {
                 name: n.text().to_string(),
                 value: v,
@@ -1678,7 +1765,20 @@ impl<'a> Evaluator<'a> {
             return err(format!("`{name}` does not take a block"), trim(b.syntax()));
         }
         let sig = signature(&name);
+        match name.as_str() {
+            "require" => return self.require(args),
+            "make" => return self.make(args),
+            _ => {}
+        }
         match sig.map(|s| s.kind) {
+            Some(SignatureKind::Requirement) => {
+                self.check_labels(&args)?;
+                self.requirement(args)
+            }
+            Some(SignatureKind::Process) => {
+                self.check_labels(&args)?;
+                self.target(args)
+            }
             Some(SignatureKind::Entity) => {
                 if self.sketch_mut().is_none() {
                     return Err(Box::new(Diagnostic::error(
@@ -2131,9 +2231,12 @@ impl<'a> Evaluator<'a> {
         if let Some(v) = builtin_value(n) {
             return Ok(v);
         }
-        if signature(n)
-            .is_some_and(|s| matches!(s.kind, SignatureKind::Entity | SignatureKind::Feature))
-        {
+        if signature(n).is_some_and(|s| {
+            matches!(
+                s.kind,
+                SignatureKind::Entity | SignatureKind::Feature | SignatureKind::Process
+            )
+        }) {
             return Ok(Value::Symbol(n.into()));
         }
         if self.poisoned.contains(n) {
@@ -2235,10 +2338,7 @@ impl<'a> Evaluator<'a> {
             }
             (STAR, Value::Num(a), Value::Num(b)) => Ok(Value::Num(Num {
                 v: a.v * b.v,
-                dim: Dim {
-                    len: a.dim.len + b.dim.len,
-                    ang: a.dim.ang + b.dim.ang,
-                },
+                dim: a.dim.mul(b.dim),
             })),
             (SLASH | PERCENT, Value::Num(a), Value::Num(b)) => {
                 if b.v == 0.0 {
@@ -2256,10 +2356,7 @@ impl<'a> Evaluator<'a> {
                 // a bare number divided by a length is suspicious but allowed
                 Ok(Value::Num(Num {
                     v: a.v / b.v,
-                    dim: Dim {
-                        len: a.dim.len - b.dim.len,
-                        ang: a.dim.ang - b.dim.ang,
-                    },
+                    dim: a.dim.div(b.dim),
                 }))
             }
             (CARET, Value::Num(a), Value::Num(b)) => {
@@ -2275,10 +2372,7 @@ impl<'a> Evaluator<'a> {
                 }
                 Ok(Value::Num(Num {
                     v: a.v.powf(p),
-                    dim: Dim {
-                        len: a.dim.len * p.round() as i8,
-                        ang: a.dim.ang * p.round() as i8,
-                    },
+                    dim: a.dim.pow(p.round() as i8),
                 }))
             }
             (EQ2 | NEQ | LT | LE | GT | GE, Value::Num(a), Value::Num(b)) => {
@@ -2451,6 +2545,8 @@ impl<'a> Evaluator<'a> {
             (Value::Symbol(x), Value::Symbol(y)) => x == y,
             (Value::Fastener(x), Value::Fastener(y)) => x.name == y.name,
             (Value::Body(x), Value::Body(y)) => x == y,
+            (Value::Requirement(x), Value::Requirement(y)) => x == y,
+            (Value::Target(x), Value::Target(y)) => x == y,
             (Value::None, Value::None) | (Value::Through, Value::Through) => true,
             _ => false,
         })
@@ -2601,8 +2697,8 @@ impl<'a> Evaluator<'a> {
 
     pub fn to_length(&self, v: &Value, r: TextRange) -> EResult<f64> {
         let n = self.num_of(v, r, "length")?;
-        match (n.dim.len, n.dim.ang) {
-            (1, 0) | (0, 0) => Ok(n.v),
+        match n.dim {
+            Dim::LENGTH | Dim::NUMBER => Ok(n.v),
             _ => Err(Box::new(
                 Diagnostic::error(
                     format!("unit error: expected length, found {}", n.dim.name()),
@@ -2615,9 +2711,9 @@ impl<'a> Evaluator<'a> {
 
     pub fn to_angle(&self, v: &Value, r: TextRange) -> EResult<f64> {
         let n = self.num_of(v, r, "angle")?;
-        match (n.dim.len, n.dim.ang) {
-            (0, 1) => Ok(n.v),
-            (0, 0) => Ok(n.v.to_radians()),
+        match n.dim {
+            Dim::ANGLE => Ok(n.v),
+            Dim::NUMBER => Ok(n.v.to_radians()),
             _ => Err(Box::new(
                 Diagnostic::error(
                     format!("unit error: expected angle, found {}", n.dim.name()),

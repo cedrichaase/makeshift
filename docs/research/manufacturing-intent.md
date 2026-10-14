@@ -1,8 +1,9 @@
 # Manufacturing intent: requirements, processes, and traceable changes
 
 Date: 2026-10-14. Status: **direction accepted** (ADR 0006, user decisions
-2026-10-14, §11), not implemented. The syntax is still a strawman and
-nothing here is normative until it moves into `docs/language/spec.md`.
+2026-10-14, §11). **Phase 1 is implemented** and normative in spec §16
+(2026-10-14); see §10 for what it settled and how it differs from the
+strawman below. The rest is still a strawman.
 
 ## 1. What we want
 
@@ -686,6 +687,15 @@ with anything that actually computes with them.
    evaluation, renamed with the requirement, formatted last), units `N`
    `degC` `g`, statuses in `check`. The `fdm` process with a bundled
    material table, derivation and explanation. No output changes.
+   **Done 2026-10-14** (spec §16, crate `makeshift-make`). Settled on
+   the way: `temperature min: max:` instead of a range subject (a subject
+   can't start with `-`); one chemical per `chemical` statement; force,
+   mass and temperature have no default unit; vocabulary words
+   (`indoor`, `cyclic`, `petg`) are words only in their command's
+   position; `via:` is unsupported until phase 3, so `fdm` takes the
+   machine values as labels; a violated requirement is a warning; soft
+   requirements that lose to an earlier one are "traded off". `make`
+   writes no files yet, and `check` evaluates only files that use intent.
 2. **FDM rules and remedies + the laser process** (plate check, stock,
    kerf, SVG/DXF output). Proves the process interface early.
 3. **Profiles:** machine/service files, 3MF slicer-config embedding,

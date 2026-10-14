@@ -49,6 +49,49 @@ fn check_corpus_is_clean() {
 }
 
 #[test]
+fn check_prints_the_intent_report_only_for_intent_files() {
+    // P0: plain geometry files print nothing on stdout
+    let plain: Vec<PathBuf> = corpus_files()
+        .into_iter()
+        .filter(|p| !p.ends_with("15_bearing_block.shift"))
+        .collect();
+    let out = bin().arg("check").args(&plain).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+
+    let out = bin()
+        .arg("check")
+        .arg(examples().join("15_bearing_block.shift"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let s = stdout(&out);
+    assert!(s.contains("block → fdm (generic machine values)\n"), "{s}");
+    assert!(s.contains("  material   PLA (derived)\n"), "{s}");
+    assert!(
+        s.contains("  radial     unverified: no strength estimate"),
+        "{s}"
+    );
+    assert!(
+        s.contains("addressed by: wall (line 16), fillet (line 29)"),
+        "{s}"
+    );
+
+    // a violated requirement is a warning, not an error
+    let dir = scratch("check-intent");
+    let f = dir.join("hot.shift");
+    std::fs::write(
+        &f,
+        "printer = fdm\nbody b\n  box size: (1, 1, 1)\n  temperature max: 200degC\nmake b with: printer\n",
+    )
+    .unwrap();
+    let out = bin().arg("check").arg(&f).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains("is violated"), "{}", stderr(&out));
+    assert!(stdout(&out).contains("none: no material meets the hard requirements"));
+}
+
+#[test]
 fn fmt_check_corpus_is_clean() {
     let out = bin()
         .args(["fmt", "--check"])

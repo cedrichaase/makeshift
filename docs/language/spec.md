@@ -91,6 +91,9 @@ with no space:
 |---|---|---|
 | length | `mm` `cm` `m` `in` | `mm` |
 | angle | `deg` `rad` `turn` | `deg` |
+| force, torque | `N` `kN`, `Nm` | none (2026-10-14, §16.1) |
+| mass | `g` `kg` | none |
+| temperature | `degC` | none |
 
 `2mm`, `0.5in`, `45deg`, `0.25turn`. A leading `.` (`.5`) is not allowed;
 write `0.5`.
@@ -252,6 +255,8 @@ dotted paths.
 | `sketch`, `entity` | sketch results (§6) |
 | `body`, `feature` | body results (§7) |
 | `face`, `edge`, `faces`, `edges` | topology references (§8) |
+| `force`, `torque`, `mass`, `temperature` | `80N`, `2Nm`, `40g`, `60degC` (§16.1) |
+| `requirement`, `target` | manufacturing intent (§16) |
 
 **Unit rules:**
 - Arithmetic is dimension-checked. `length ± length` → length.
@@ -290,7 +295,8 @@ values of different kinds are unequal (2026-10-12).
 - **Parameters** (`param`) are top-level values a UI can override (the
   customizer, the CLI `-D wall=3mm`, an LLM). They take optional labels
   `min:` `max:` `step:` `options: [...]`, which the default and every
-  override must satisfy. `options:` lists the allowed values. `step:`
+  override must satisfy. `options:` lists the allowed values (any values
+  bound before the param, such as targets, §16.3, 2026-10-14). `step:`
   requires a whole number of steps from `min:` (from zero without `min:`),
   to within 1e-6 of a step. Any other label earns a warning (2026-10-12).
 - **Exports** say what gets written out (§11). Without any `export`, the
@@ -876,7 +882,8 @@ output is a fixed point: formatting twice gives the same result.
 5. **Label order:** labels of known commands and `def`s are sorted into
    their **signature order**, the order listed in §6–§11 (for example `at:`
    before `size:` before `anchor:`). Unknown labels keep their relative
-   order after the known ones.
+   order after the known ones. `for:` goes last, after those (§16.2,
+   2026-10-14).
 6. **Line width 100.** A command longer than that puts each label on its
    own continuation line (+4). A list or tuple that is still too long breaks
    one element per line, indented +2 from the line holding the opening
@@ -1049,11 +1056,165 @@ Classes of error:
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
 14. **Manufacturing intent.** **Direction decided 2026-10-14** (ADR 0006,
-    `docs/research/manufacturing-intent.md`); not specified or implemented
-    yet. Requirements (`load`, `environment`, `cost`, …) are values.
+    `docs/research/manufacturing-intent.md`). Phase 1 is specified in §16
+    and implemented (2026-10-14); profiles, process rules, remedies and
+    further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
     `for:` links any statement to the requirement it serves. Process
     targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
     derive materials and settings, but never change geometry implicitly.
     All of it is **optional**: a file without it behaves exactly as
     before. Temperatures are written `degC`. Targets can be `param`
     options. The exact syntax is settled phase by phase.
+
+---
+
+## 16. Manufacturing intent (2026-10-14, phase 1)
+
+What a part has to do and how it is made, written next to its geometry
+(ADR 0006, `docs/research/manufacturing-intent.md`). Phase 1 covers
+requirements, `require`, `for:` links, the `fdm` target with the bundled
+material table, and `make`, which derives and checks but writes no files.
+
+**Everything here is optional.** A file without requirements, targets,
+`make` or `for:` is a plain geometry file: it evaluates, renders and
+exports exactly as before, with the same output bytes and no new
+diagnostics, and `makeshift check` doesn't evaluate it. **Nothing here
+changes geometry**: a value that shapes a body is always written in the
+text (`d: bearing_d + printer.press_fit`).
+
+### 16.1 Requirements
+
+A requirement command makes a value of type `requirement`. Written in a
+body block, it applies to that body, bound or not. Written at top level it
+is only a value, and a body adopts it with `require <name>` (or a list).
+Requirements made by a macro called in a body apply to that body, so a
+`def` can supply a standard set. An unbound requirement command at top
+level is a warning (it applies to nothing).
+
+| Command | Subject / labels | Kind |
+|---|---|---|
+| `environment` | `indoor` `outdoor` `wet` `submerged` | hard |
+| `temperature` | `min:` `max:` (temperatures, at least one) | hard |
+| `chemical` | `oil` `fuel` `ipa` `acetone` `water` `cleaner` | hard |
+| `contact` | `food` `skin` `potable_water` | hard |
+| `accuracy` | `on:` faces, `tol:` length | hard |
+| `weight` | `max:` mass | hard |
+| `load` | force; `on:` faces, `dir:` dir, `duty:` `static` (default) `cyclic` `impact` | soft, unverified |
+| `flex` | `on:` faces, `kind:` `snap` `hinge` `spring` | soft, unverified |
+| `finish` | `visible` `smooth`; `on:` faces | soft |
+| `cost` | `low` `any` | soft |
+| `quantity` | count | soft |
+
+The words in this table stand for themselves only in their own position
+(`environment outdoor`, `duty: cyclic`), and only while no binding of that
+name is visible. Elsewhere they are ordinary names. A requirement with
+`on:` points at faces, so it must be written in their body block.
+
+**Hard** requirements filter materials and processes. **Soft** ones rank,
+in the order they are written: the first one written is the most
+important. `temperature` takes labels because a subject can't start with
+`-` (§3.2).
+
+**Units** (§2): force `N` `kN`, torque `Nm`, mass `g` `kg`, temperature
+`degC`. These have no default unit, so a bare number is an error
+(`load 80` → "write the unit: `80N`"). `N * mm` is a torque. Temperatures
+compare and subtract like any quantity.
+
+### 16.2 `for:` links
+
+Every statement accepts the label `for:`: commands and features, bindings,
+`param`, `sketch`, `body`, `export`, macro calls and `make`. Its value is a
+requirement or target name, `body.name` for a requirement bound in a body,
+or a list of them. A link is metadata, never an argument: it is not passed
+to a `def`, and it doesn't change what the statement does.
+
+- **Resolution:** at once if the name is bound, else at the end of the
+  body the statement is in, else at the end of the file. This is the one
+  exception to "bound before use" (§5), so `param wall = 5mm for:
+  block.radial` can come before the body that writes `radial`.
+- **Errors:** a link to an unknown name, or to something that isn't a
+  requirement or target (`for: wall` where `wall` is a length).
+- The formatter puts `for:` last (§12.5). Rename follows links, including
+  the forward ones and `body.name`.
+- `makeshift check` lists the statements that link to each requirement as
+  "addressed by". A load or flex that nothing links to says so.
+
+### 16.3 Targets and `make`
+
+A process command makes a `target`, a top-level value bound before the
+bodies that use it. Phase 1 has one process, `fdm`:
+
+```
+printer = fdm nozzle: 0.4 enclosure: false materials: [pla, petg]
+```
+
+| Label | Default | |
+|---|---|---|
+| `nozzle:` | 0.4mm | |
+| `enclosure:` | false | ASA, ABS, PA and PC need one |
+| `hardened_nozzle:` | false | |
+| `materials:` | every bundled FDM material | what the machine has |
+| `hole_fit:` | 0.2mm | diametral hole allowance |
+| `press_fit:` | 0.05mm | press-fit allowance |
+| `xy_tolerance:` | 0.1mm | what it holds, ± |
+| `via:` | | a machine profile: *unsupported* until profiles (phase 3) |
+
+A target's values are members: `printer.nozzle`, `.layer` (half the
+nozzle), `.min_wall` (three nozzle widths), `.hole_fit`, `.press_fit`,
+`.xy_tolerance`, `.max_overhang` (45deg), `.enclosure`,
+`.hardened_nozzle`, and `.process`, the process name as a symbol. In an
+expression a process name is that symbol, so `if target.process == fdm`
+works. Targets compare by identity, so they can be `param` options:
+
+```
+small = fdm nozzle: 0.25
+big = fdm nozzle: 0.6
+param target = small options: [small, big]
+```
+
+and `-D target=big` picks one.
+
+`make <body> with: <target>` asks for derivation and checks, at top level,
+after the body. One `make` per body. Its overrides win over derivation:
+`material:` (a material id the target has), `perimeters:` (1–50),
+`infill:` (percent) and `layer:` (length). `make` writes no files in phase
+1. `export` is unchanged and independent.
+
+### 16.4 Derivation and statuses
+
+For each `make`:
+
+1. The target's materials, minus those it can't print (no enclosure, no
+   hardened nozzle), are filtered by the hard material requirements
+   (`environment`, `temperature`, `chemical`, `contact`). `outdoor` needs
+   UV and moisture resistance of at least `fair`; `wet` needs good
+   moisture and fair water resistance, `submerged` good for both.
+2. The rest are ranked by the soft requirements in written order: `cost
+   low` prefers cheaper, a static `load` stiffer, a cyclic or impact
+   `load` tougher, `flex` tough (and for `snap` and `spring`, stiff). Each
+   one only breaks the ties left by those before it. The table order
+   breaks the remaining ties.
+3. Settings: layer height half the nozzle (`finish visible` 0.4 ×,
+   `smooth` 0.3 ×); perimeters 2, or 3 with a static `load`, 4 with a
+   cyclic or impact one; infill 15 % grid, 25 % gyroid with a load, 40 %
+   with an impact load.
+4. Overrides replace the derived values, and the report shows what would
+   have been derived.
+
+Each requirement then gets a status: **met**, **violated**, **unverified**
+(nothing can decide it: strength, deflection, the print orientation),
+**traded off** (a soft one that a requirement written before it, or an
+override, outranked) or **not checked** (the body has no `make`). A
+violated requirement is a warning at its statement, not an error: the
+geometry is still valid. `accuracy` is met if the target holds the
+tolerance. `weight` is met if the body would be light enough printed
+solid, else unverified.
+
+The bundled material table (`crates/makeshift-make/materials.toml`) is
+versioned with the `makeshift 0.1` header. Its mechanical values are
+relative 1–5 scores for ranking, never engineering values.
+
+`makeshift check` evaluates a file that uses any of this and prints, per
+body with requirements or a `make`, the target, the material with the
+reasons it was chosen, the settings, and each requirement's status with
+its notes.

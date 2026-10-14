@@ -7,6 +7,31 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Manufacturing intent, phase 1** (spec §16, ADR 0006). Optional: a file
+  without it evaluates, renders and checks exactly as before.
+  - **Requirements** are values: `environment`, `temperature min: max:`,
+    `chemical`, `contact`, `load`, `flex`, `accuracy`, `finish`, `weight`,
+    `cost`, `quantity`. Written in a body they apply to it; a top-level
+    one is adopted with `require name`, and a `def` can supply a set.
+  - **`for:` on any statement** links it to the requirement or target it
+    is for, even one written later (`param wall = 5mm for: block.radial`).
+    Unknown or wrong links are errors, the formatter puts `for:` last and
+    rename follows links.
+  - **`fdm` targets** (`printer = fdm nozzle: 0.4 enclosure: false`) with
+    values the geometry can use explicitly (`printer.min_wall`,
+    `printer.hole_fit`, `printer.press_fit`), usable as `param` options.
+    `via:` profiles are reported as unsupported for now.
+  - **`make block with: printer`** derives the material from a bundled
+    TOML material table (filter by hard requirements, rank by soft ones in
+    written order) and the print settings, with overrides (`material:`,
+    `perimeters:`, `infill:`, `layer:`). It writes no files yet.
+  - **`makeshift check`** evaluates intent files and prints, per body, the
+    material and why, the settings, and each requirement as met,
+    violated, unverified, traded off or not checked, with the statements
+    that address it. A violated requirement is a warning.
+  - **Units** `N` `kN` `Nm` `g` `kg` `degC`, without a default unit.
+  - New crate `makeshift-make` (requirements, materials, the FDM process,
+    derivation), and `examples/15_bearing_block.shift`.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

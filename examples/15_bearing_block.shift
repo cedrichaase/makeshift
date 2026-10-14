@@ -1,0 +1,42 @@
+makeshift 0.1
+
+# Shaft support for a 608 bearing (22 × 8 × 7 mm), two M4 screws, printed
+# on an open FDM printer. The geometry is the same without the intent
+# lines (spec §16): they derive the material and settings, and link each
+# deliberate dimension to the requirement it is for.
+
+printer = fdm
+
+shop = environment indoor
+warm = temperature min: 5degC max: 45degC
+
+## Shaft axis above the mounting face
+param shaft_h = 20mm
+## Wall around the bearing
+param wall = 5mm min: printer.min_wall max: 10mm for: block.radial
+param screw = m4
+
+bearing_d = 22mm
+bearing_w = 7mm
+
+body block
+  require shop
+  require warm
+  cost low
+
+  base = box size: (56, 14, 6)
+  tower = box size: (bearing_d + 2 * wall, 14, shaft_h + bearing_d / 2 + wall)
+  fillet edge(base.top, tower.left) + edge(base.top, tower.right) r: 3 for: radial
+
+  # Front face: u = +x, v = +z (spec §15.12 on the origin).
+  sketch bore on: tower.front
+    seat = circle at: (0, shaft_h) d: bearing_d + printer.press_fit for: fit
+  b = cut bore depth: bearing_w
+  hole 12mm at: b.end.center on: b.end
+
+  fit = accuracy on: b.side(seat) tol: 0.1mm
+  radial = load 80N on: b.side(seat) dir: -z duty: cyclic
+
+  hole screw at: [(-21, 0), (21, 0)] on: base.top fit: printer.hole_fit
+
+make block with: printer

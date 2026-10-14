@@ -1,0 +1,12 @@
+[package]
+name = "makeshift-make"
+description = "Manufacturing intent: requirements, process targets, material derivation (ADR 0006)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Kernel- and evaluator-independent: the evaluator hands it plain data
+# (requirements, a target, overrides) and gets a report back.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"

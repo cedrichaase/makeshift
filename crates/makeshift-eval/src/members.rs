@@ -590,6 +590,15 @@ impl Evaluator<'_> {
                 )),
                 _ => Err(unknown("edges".into(), &["count"])),
             },
+            Value::Target(t) => self.target_member(*t, name, range),
+            Value::Body(b) if self.bodies[*b].req_names.iter().any(|(n, _)| n == name) => {
+                let (_, v) = self.bodies[*b]
+                    .req_names
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .expect("found");
+                Ok(v.clone())
+            }
             Value::Body(b) => match name {
                 "faces" => Ok(Value::Faces(Rc::new(self.body_faces(*b, &desc, range)?))),
                 "edges" => {
@@ -1301,18 +1310,15 @@ impl Evaluator<'_> {
             "sqrt" => {
                 let (v, r) = need(0, "x")?;
                 let n = num(&v, r)?;
-                if n.dim.len % 2 != 0 || n.dim.ang % 2 != 0 {
+                let Some(d) = n.dim.sqrt() else {
                     return err(format!("unit error: sqrt of {}", n.dim.name()), r);
-                }
+                };
                 if n.v < 0.0 {
                     return err("sqrt of a negative value", r);
                 }
                 Ok(Value::Num(Num {
                     v: n.v.sqrt(),
-                    dim: Dim {
-                        len: n.dim.len / 2,
-                        ang: n.dim.ang / 2,
-                    },
+                    dim: d,
                 }))
             }
             "sin" | "cos" | "tan" => {

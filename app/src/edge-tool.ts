@@ -11,7 +11,9 @@
 // - The context bar toggles Fillet | Chamfer, offers the selection chips
 //   (Loop / Parallel / Whole feature; Whole feature / Edges between / All
 //   edges for faces), takes a typed value, and deletes. Hovering a chip previews what
-//   it would select.
+//   it would select. Its buttons sit in groups by what they do: enter a mode
+//   (Sketch), set the operation (Fillet | Chamfer and its value), change the
+//   selection (the chips), act on the statement (Code, Delete).
 
 import { selectFaces, selectReference, type Expansion, type RefResult } from "./bridge";
 import type { ChangeTracker, TextChange } from "./editor";
@@ -31,6 +33,7 @@ import {
 import type { FaceInfo, MeshData, Span } from "./mesh";
 import type { PreviewResult } from "./preview-loop";
 import { edgeLength } from "./measure";
+import { icon, type IconName } from "./icons";
 import { formatLiteral } from "./numbers";
 import { selectionBody, selectionKind, type Item } from "./selection";
 import type { EdgeFrame, Viewport } from "./viewport";
@@ -50,6 +53,14 @@ const CHIP_LABEL: Record<Chip, string> = {
   feature: "Whole feature",
   shared: "Edges between",
   edges: "All edges",
+};
+
+const CHIP_ICON: Record<Chip, IconName> = {
+  loop: "loop",
+  parallel: "parallel",
+  feature: "feature",
+  shared: "shared",
+  edges: "edges",
 };
 
 export interface Rendered {
@@ -244,7 +255,8 @@ export class EdgeTool {
   /** A chip button: click applies it, resting the pointer on it previews it. */
   private chip(chip: Chip, title: string, body: string, ids: number[], faces: boolean, hint: HTMLElement): HTMLButtonElement {
     const r = this.d.rendered();
-    const b = button(CHIP_LABEL[chip], () => r && void this.applyChip(r, body, ids, faces, chip), title);
+    const b = button(CHIP_LABEL[chip], () => r && void this.applyChip(r, body, ids, faces, chip), title, CHIP_ICON[chip]);
+    b.classList.add("chip");
     const key = chipKey(body, ids, faces, chip);
     b.addEventListener("pointerenter", () => {
       if (!r) return;
@@ -399,13 +411,16 @@ export class EdgeTool {
     if (ctx.kind === "faces") {
       // One flat face: Sketch on it (design doc §5.1).
       const face = ctx.faces.length === 1 ? this.d.rendered()?.data.meta.faces[ctx.faces[0]] : undefined;
-      if (face?.plane) this.bar.append(button("Sketch", () => this.d.sketchOn(face), "sketch on this face (sketch mode)"));
+      if (face?.plane) this.bar.append(group("mode", button("Sketch", () => this.d.sketchOn(face), "sketch on this face (sketch mode)", "sketch")));
       // Faces: widen them (design doc §3.3); Edges between turns them into edges.
       this.bar.append(
-        ctx.faces.length === 1
-          ? this.chip("feature", "select every face of this feature (e.g. boss.sides)", ctx.body, ctx.faces, true, hint)
-          : this.chip("shared", "select the edges where these faces meet (edge(a, b)), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
-        this.chip("edges", "select every edge around the selected faces (b.top.edges), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
+        group(
+          "select",
+          ctx.faces.length === 1
+            ? this.chip("feature", "select every face of this feature (e.g. boss.sides)", ctx.body, ctx.faces, true, hint)
+            : this.chip("shared", "select the edges where these faces meet (edge(a, b)), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
+          this.chip("edges", "select every edge around the selected faces (b.top.edges), to fillet or chamfer", ctx.body, ctx.faces, true, hint),
+        ),
       );
       if (ctx.ref) {
         const ref = el("span", "ref");
@@ -423,11 +438,12 @@ export class EdgeTool {
 
     const seg = el("div", "segmented");
     for (const k of ["fillet", "chamfer"] as EdgeOpKind[]) {
-      const b = button(k === "fillet" ? "Fillet" : "Chamfer", () => this.setKind(k));
+      const b = button(k === "fillet" ? "Fillet" : "Chamfer", () => this.setKind(k), "", k);
       b.classList.toggle("active", k === kind);
       seg.append(b);
     }
-    this.bar.append(seg);
+    const operation = group("operation", seg);
+    this.bar.append(operation);
 
     // The value: an input when it is a literal, the expression when it is driven.
     const label = el("label", "value");
@@ -455,7 +471,7 @@ export class EdgeTool {
       });
       label.append(input, " mm");
     }
-    this.bar.append(label);
+    operation.append(label);
 
     if (ctx.kind === "edges" && ctx.edges.length === 1) {
       // The edge's size (design doc §3.1): a full circle shows its diameter.
@@ -467,20 +483,23 @@ export class EdgeTool {
         size.textContent =
           closed && row.curve === "circle" ? `⌀ ${formatLiteral(round2(length / Math.PI), 1)} mm` : `${formatLiteral(round2(length), 1)} mm`;
         size.title = closed && row.curve === "circle" ? "diameter of the edge" : "length of the edge";
-        this.bar.append(size);
+        operation.append(size);
       }
       const titles = {
         loop: "select all edges of the face",
         parallel: "select all straight edges of this feature parallel to this one",
         feature: "select every edge of this feature (F.edges)",
       };
-      for (const how of ["loop", "parallel", "feature"] as const) {
-        this.bar.append(this.chip(how, titles[how], ctx.body, ctx.edges, false, hint));
-      }
+      this.bar.append(group("select", ...(["loop", "parallel", "feature"] as const).map((how) => this.chip(how, titles[how], ctx.body, ctx.edges, false, hint))));
     }
     if (op) {
-      this.bar.append(button("Code", () => this.d.showInCode(op), "show the statement in the editor"));
-      this.bar.append(button("Delete", () => this.remove(), "remove this statement (Delete)"));
+      this.bar.append(
+        group(
+          "statement",
+          button("Code", () => this.d.showInCode(op), "show the statement in the editor", "code"),
+          button("Delete", () => this.remove(), "remove this statement (Delete)", "trash"),
+        ),
+      );
     }
     const ref = el("span", "ref");
     ref.textContent = ctx.kind === "edges" ? (ctx.ref?.reference ?? "…") : (op?.reference ?? "");
@@ -641,9 +660,19 @@ function el(tag: string, cls: string): HTMLElement {
   return e;
 }
 
-function button(text: string, onClick: () => void, title = ""): HTMLButtonElement {
+/** A run of context-bar buttons that do the same kind of thing; a divider separates runs. */
+function group(what: "mode" | "operation" | "select" | "statement", ...children: HTMLElement[]): HTMLElement {
+  const g = el("div", `group ${what}`);
+  g.setAttribute("role", "group");
+  g.setAttribute("aria-label", what);
+  g.append(...children);
+  return g;
+}
+
+function button(text: string, onClick: () => void, title = "", glyph?: IconName): HTMLButtonElement {
   const b = document.createElement("button");
-  b.textContent = text;
+  if (glyph) b.append(icon(glyph));
+  b.append(text);
   if (title) b.title = title;
   b.addEventListener("click", (e) => {
     e.stopPropagation();

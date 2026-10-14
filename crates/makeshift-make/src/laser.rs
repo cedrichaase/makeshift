@@ -26,6 +26,12 @@ pub struct Laser {
     pub stock: Option<Vec<String>>,
     /// Overrides the stock's kerf, mm.
     pub kerf: Option<f64>,
+    /// The cut is offset by whoever cuts it: a service with
+    /// `kerf_compensated = true` in its `[service]`. The evaluator sets it
+    /// from the profile's [`crate::profile::ServiceInfo`] before wrapping the
+    /// target in a [`crate::Service`]. Then `target.kerf` is 0 and the files
+    /// are the part at its nominal size.
+    pub kerf_compensated: bool,
     /// What it holds in the sheet's plane, ± mm.
     pub xy_tolerance: f64,
     /// The bed, mm; `None`: not checked.
@@ -43,6 +49,7 @@ impl Default for Laser {
         Laser {
             stock: None,
             kerf: None,
+            kerf_compensated: false,
             xy_tolerance: 0.1,
             bed: None,
             catalog: materials::bundled_stock(),
@@ -82,6 +89,7 @@ impl Laser {
             t.xy_tolerance = x;
         }
         t.kerf = profile::length(m, "machine", "kerf")?;
+        t.kerf_compensated = p.service.as_ref().is_some_and(|s| s.kerf_compensated);
         t.extra = profile::extra_values(&p.values, &[], VALUES)?;
         let st = p.stock()?;
         if !st.is_empty() {
@@ -209,6 +217,11 @@ impl Laser {
                 None => "webs wide enough for the stock".into(),
             },
         );
+        // only stock that says how small a hole it keeps (sheet metal)
+        let hole_stock = stock.or(p.aim).filter(|s| s.min_hole.is_some());
+        let mut hole = hole_stock
+            .and_then(|s| s.min_hole)
+            .map(|h| blank("laser/min_hole", format!("holes ≥ {}mm across", num(h))));
         let mut bed = self.bed.map(|b| {
             blank(
                 "laser/bed",
@@ -222,6 +235,7 @@ impl Laser {
                 out.push(plate);
                 out.push(thick);
                 out.push(web);
+                out.extend(hole);
                 out.extend(bed);
                 return out;
             }
@@ -263,6 +277,7 @@ impl Laser {
                 out.push(plate);
                 out.push(thick);
                 out.push(web);
+                out.extend(hole);
                 out.extend(bed);
                 return out;
             }
@@ -342,6 +357,43 @@ impl Laser {
                 });
             }
         }
+        // holes
+        if let (Some(c), Some(st)) = (hole.as_mut(), hole_stock) {
+            let need = st.min_hole.expect("filtered above");
+            let mut narrowest: Option<f64> = None;
+            let mut small = Vec::new();
+            for ct in geometry::outline(s, pl).iter().filter(|c| c.inner) {
+                let w = min_width(&ct.points);
+                narrowest = Some(narrowest.map_or(w, |n: f64| n.min(w)));
+                if w < need - 0.02 {
+                    small.push((w, contour_faces(s, pl, &ct.points)));
+                }
+            }
+            c.note = narrowest.map(|w| format!("smallest {}mm", num(round2(w))));
+            c.outcome = if small.is_empty() {
+                CheckOutcome::Pass
+            } else {
+                CheckOutcome::Fail
+            };
+            let name = self.material_of(&st.id).map_or("", |m| m.name.as_str());
+            for (w, faces) in small.into_iter().take(3) {
+                let what = match faces.first().map(|&f| s.face_name(f)) {
+                    Some(n) if n != "a face" => format!("the hole at {n}"),
+                    _ => "a hole".to_string(),
+                };
+                c.findings.push(Finding {
+                    rule: c.rule,
+                    message: format!(
+                        "{what} is {}mm across; the stock {name} keeps holes of {}mm or more",
+                        num(round2(w)),
+                        num(need)
+                    ),
+                    faces,
+                    help: Some("make the hole larger, or drill it after cutting".into()),
+                    fix: None,
+                });
+            }
+        }
         // bed
         if let (Some(c), Some(b)) = (bed.as_mut(), self.bed) {
             let o = geometry::outline(s, pl);
@@ -380,6 +432,7 @@ impl Laser {
         out.push(plate);
         out.push(thick);
         out.push(web);
+        out.extend(hole);
         out.extend(bed);
         out
     }
@@ -391,6 +444,56 @@ struct Picked<'a> {
     plate: Option<Result<Plate, NotPlate>>,
     /// The stock the requirements prefer at any thickness.
     aim: Option<&'a Stock>,
+}
+
+/// A contour's smallest width: its extent across eight directions, the
+/// narrowest of them (exact for rectangles along the axes, within 8 % for
+/// anything convex).
+fn min_width(pts: &[[f64; 2]]) -> f64 {
+    (0..8)
+        .map(|k| {
+            let a = f64::from(k) * std::f64::consts::PI / 8.0;
+            let (c, s) = (a.cos(), a.sin());
+            let (lo, hi) = pts
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
+                    let d = p[0] * c + p[1] * s;
+                    (l.min(d), h.max(d))
+                });
+            hi - lo
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The side faces of a plate that a contour runs along, in the order
+/// found.
+fn contour_faces(s: &Shape, p: &Plate, pts: &[[f64; 2]]) -> Vec<u32> {
+    let near = |q: [f64; 2]| {
+        (0..pts.len()).any(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 {
+                (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (ex, ey) = (q[0] - a[0] - t * dx, q[1] - a[1] - t * dy);
+            ex * ex + ey * ey < 0.05 * 0.05
+        })
+    };
+    let mut out = Vec::new();
+    for t in 0..s.triangles.len() {
+        if geometry::dot(s.normal(t), p.normal).abs() >= 1e-3 {
+            continue;
+        }
+        let c = geometry::centroid(s.tri(t));
+        let f = s.face_of_tri[t];
+        if !out.contains(&f) && near([geometry::dot(c, p.u), geometry::dot(c, p.v)]) {
+            out.push(f);
+        }
+    }
+    out
 }
 
 fn round2(v: f64) -> f64 {
@@ -432,6 +535,7 @@ impl Process for Laser {
             "xy_tolerance" => Ok(Quantity::Length(self.xy_tolerance)),
             "thickness" => self.single().map(|s| Quantity::Length(s.thickness)),
             "min_web" => self.single().map(|s| Quantity::Length(s.min_web)),
+            "kerf" if self.kerf_compensated => Ok(Quantity::Length(0.0)),
             "kerf" => match self.kerf {
                 Some(k) => Ok(Quantity::Length(k)),
                 None => self.single().map(|s| Quantity::Length(s.kerf)),
@@ -514,12 +618,19 @@ impl Process for Laser {
         if contours.is_empty() {
             return Err(format!("body `{}` has no outline", job.body));
         }
+        let kerf = if self.kerf_compensated {
+            "kerf compensated by the service: nominal size".to_string()
+        } else {
+            format!(
+                "kerf {} not compensated",
+                kerf.map_or("unknown".to_string(), |k| format!("{}mm", num(k)))
+            )
+        };
         let mut note = format!(
-            "makeshift: body {}, {}, {}mm thick; kerf {} not compensated; inner contours first",
+            "makeshift: body {}, {}, {}mm thick; {kerf}; inner contours first",
             job.body,
             stock,
             num(round3(p.thickness)),
-            kerf.map_or("unknown".to_string(), |k| format!("{}mm", num(k)))
         );
         if let Some(pr) = &self.profile {
             note.push_str(&format!("; profile {} {}", pr.id, pr.short_hash()));
@@ -593,11 +704,22 @@ impl Process for Laser {
         let mut settings = Vec::new();
         let mut details = Vec::new();
         if let Some(s) = stock {
-            settings.push(Choice {
-                name: "kerf",
-                value: format!("{}mm", num(self.kerf_of(s))),
-                overridden: false,
-                why: Some("not compensated: write `target.kerf` where a fit needs it".into()),
+            settings.push(if self.kerf_compensated {
+                Choice {
+                    name: "kerf",
+                    value: "0mm".into(),
+                    overridden: false,
+                    why: Some(
+                        "compensated by the service: draw the part at its nominal size".into(),
+                    ),
+                }
+            } else {
+                Choice {
+                    name: "kerf",
+                    value: format!("{}mm", num(self.kerf_of(s))),
+                    overridden: false,
+                    why: Some("not compensated: write `target.kerf` where a fit needs it".into()),
+                }
             });
             if !s.settings.is_empty() {
                 let v: Vec<String> = s.settings.iter().map(|(k, v)| format!("{k} {v}")).collect();
@@ -757,6 +879,101 @@ mod tests {
         let d = Laser::default().derive(&job(&s, &[], &ov));
         assert_eq!(d.checks[0].outcome, CheckOutcome::Pass);
         assert_eq!(d.checks[1].outcome, CheckOutcome::Fail);
+    }
+
+    /// A square plate `w` wide and `t` thick with a square hole from `a` to
+    /// `b` in x and y: faces bottom, top, four outer sides, four hole sides.
+    fn plate_with_hole(w: f64, t: f64, a: f64, b: f64) -> Shape {
+        let mut positions = Vec::new();
+        for z in [0.0, t] {
+            for (x, y) in [(0.0, 0.0), (w, 0.0), (w, w), (0.0, w)] {
+                positions.push([x, y, z]);
+            }
+            for (x, y) in [(a, a), (b, a), (b, b), (a, b)] {
+                positions.push([x, y, z]);
+            }
+        }
+        // outer i, inner 4 + i; top layer + 8
+        let mut triangles = Vec::new();
+        let mut face_of_tri = Vec::new();
+        let mut quad = |q: [u32; 4], f: u32| {
+            triangles.push([q[0], q[1], q[2]]);
+            triangles.push([q[0], q[2], q[3]]);
+            face_of_tri.extend([f, f]);
+        };
+        for i in 0..4u32 {
+            let j = (i + 1) % 4;
+            // top ring, counter-clockwise from above
+            quad([8 + i, 8 + j, 12 + j, 12 + i], 1);
+            // bottom ring, seen from below
+            quad([i, 4 + i, 4 + j, j], 0);
+            // outer side
+            quad([i, j, 8 + j, 8 + i], 2 + i);
+            // hole side, facing into the hole
+            quad([4 + j, 4 + i, 12 + i, 12 + j], 6 + i);
+        }
+        Shape {
+            positions,
+            triangles,
+            face_of_tri,
+            faces: vec![geometry::Face::default(); 10],
+        }
+    }
+
+    #[test]
+    fn small_holes_in_stock_that_says_so() {
+        let s = plate_with_hole(40.0, 1.5, 10.0, 11.0);
+        assert!((s.volume() - (1600.0 - 1.0) * 1.5).abs() < 1e-6);
+        let ov = Overrides::default();
+        let steel = Stock {
+            id: "steel_1_5mm".into(),
+            material: "steel_mild".into(),
+            thickness: 1.5,
+            kerf: 0.2,
+            min_web: 1.5,
+            min_hole: Some(1.5),
+            processes: vec!["laser".into()],
+            sheet: None,
+            price: None,
+            settings: Vec::new(),
+        };
+        let m = materials::stock_as_material(&steel, materials::lookup("steel_mild").unwrap());
+        let t = Laser {
+            catalog: vec![(steel.clone(), m.clone())],
+            ..Laser::default()
+        };
+        let d = t.derive(&job(&s, &[], &ov));
+        let c = d
+            .checks
+            .iter()
+            .find(|c| c.rule == "laser/min_hole")
+            .unwrap();
+        assert_eq!(c.outcome, CheckOutcome::Fail);
+        assert_eq!(c.note.as_deref(), Some("smallest 1mm"));
+        let f = &c.findings[0];
+        assert!(
+            f.message
+                .contains("a hole is 1mm across; the stock mild steel 1.5mm keeps holes of 1.5mm"),
+            "{f:?}"
+        );
+        assert_eq!(f.faces, vec![6, 7, 8, 9]);
+        assert_eq!(f.fix, None);
+        // a larger hole passes
+        let s = plate_with_hole(40.0, 1.5, 10.0, 14.0);
+        let d = t.derive(&job(&s, &[], &ov));
+        let c = d
+            .checks
+            .iter()
+            .find(|c| c.rule == "laser/min_hole")
+            .unwrap();
+        assert_eq!(c.outcome, CheckOutcome::Pass, "{c:?}");
+        // bundled stock doesn't say: no rule
+        let s = plate_with_hole(40.0, 3.0, 10.0, 11.0);
+        let d = Laser::default().derive(&job(&s, &[], &ov));
+        assert!(d.checks.iter().all(|c| c.rule != "laser/min_hole"));
+        // a slot is as wide as its narrow side
+        let w = min_width(&[[0.0, 0.0], [4.0, 0.0], [4.0, 1.0], [0.0, 1.0]]);
+        assert!((w - 1.0).abs() < 1e-9, "{w}");
     }
 
     #[test]

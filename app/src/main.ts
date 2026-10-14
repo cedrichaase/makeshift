@@ -878,6 +878,99 @@ async function main(): Promise<void> {
     out.changed_lines = doc().split("\n").length - original.split("\n").length;
     log(`SELFTEST-SKETCH ${JSON.stringify(out)}`);
     await quit();
+  } else if (bench === "selftest-freehand") {
+    // The Freehand tool (design doc §5.2, ADR 0005) through the real UI:
+    // a rough right triangle on a face, accepted from the chip; a rough
+    // circle on the bed, held at the end; a rough rect dropped with Esc.
+    const settle = async (pred: () => boolean, ms = 8000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const step = (what: string) => log(`SELFTEST-FREEHAND step ${what}`);
+    window.addEventListener("error", (e) => step(`error ${e.message}`));
+    window.addEventListener("unhandledrejection", (e) => step(`rejection ${String(e.reason)}`));
+    const canvas = viewport.renderer.domElement;
+    const fire = (type: string, p: { x: number; y: number }) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, { pointerId: 17, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: p.x, clientY: p.y, bubbles: true }),
+      );
+    const P = (x: number, y: number, z: number) => viewport.toClient(new Vector3(x, y, z));
+    /** A stroke through `pts` (world, wobbling a little), resting `hold` ms at the end before lifting. */
+    const stroke = async (pts: [number, number, number][], hold = 0) => {
+      const path: { x: number; y: number }[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [a, b] = [pts[i], pts[(i + 1) % pts.length]];
+        for (let k = 0; k < 12; k++) {
+          const t = k / 12;
+          const w = 0.4 * Math.sin((i * 12 + k) * 0.9);
+          path.push(P(a[0] + (b[0] - a[0]) * t + w, a[1] + (b[1] - a[1]) * t - w, a[2]));
+        }
+      }
+      path.push(P(...pts[0]));
+      // the moves in one go, as a pointer streams them: a hidden window's
+      // throttled timers would otherwise make every pause a hold
+      fire("pointerdown", path[0]);
+      for (const p of path.slice(1)) fire("pointermove", p);
+      if (hold) await new Promise((r) => setTimeout(r, hold));
+      fire("pointerup", path[path.length - 1]);
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const chip = () => document.querySelector<HTMLElement>(".freehand-chip");
+    const chipOpen = () => !!chip() && !chip()!.hidden;
+    const out: Record<string, unknown> = {};
+    exampleSwitched = true;
+    step("start");
+    editor.setText(EXAMPLES[FILLET_DEMO]);
+    await settle(() => !!current?.source.includes("body block"));
+    step(`loaded ${current?.source.length}`);
+    const original = doc();
+    sketchTool.setTool("freehand");
+
+    // 1. a right triangle on the top face, picked from the chip
+    await stroke([
+      [-10, -8, 20],
+      [10, -8, 20],
+      [-10, 6, 20],
+    ]);
+    step("triangle drawn");
+    out.chip = (await settle(chipOpen)) ? [...chip()!.querySelectorAll("button")].map((b) => b.textContent) : null;
+    step(`chip ${JSON.stringify(out.chip)}`);
+    chip()?.querySelector<HTMLButtonElement>("button")?.click();
+    out.triangle = (await settle(() => /constrain perpendicular/.test(doc())))
+      ? doc()
+          .split("\n")
+          .filter((l) => /^\s*(l\d+ = line|constrain|sketch)/.test(l))
+          .map((l) => l.trim())
+      : doc();
+    out.chip_closed = !chipOpen();
+    await settle(() => current?.source === doc());
+    out.triangle_ok = current?.data.meta.ok;
+
+    // 2. a circle on the bed beside the block, held still at the end
+    const before = doc();
+    const ring: [number, number, number][] = [];
+    for (let i = 0; i < 24; i++) ring.push([40 + 9 * Math.cos((i / 24) * 2 * Math.PI), 9.5 * Math.sin((i / 24) * 2 * Math.PI), 0]);
+    await stroke(ring, 800);
+    out.circle = (await settle(() => doc() !== before && /circle at:/.test(doc()))) ? doc().split("\n").find((l) => /circle at:/.test(l))?.trim() : null;
+    out.chip_after_hold = chipOpen();
+
+    // 3. a rect, dropped with Esc: nothing is written
+    await settle(() => current?.source === doc());
+    const kept = doc();
+    await stroke([
+      [30, -30, 0],
+      [50, -30, 0],
+      [50, -20, 0],
+      [30, -20, 0],
+    ]);
+    out.rect_offered = (await settle(chipOpen)) ? chip()!.querySelector("button")?.textContent : null;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await new Promise((r) => setTimeout(r, 300));
+    out.dropped = !chipOpen() && doc() === kept;
+    out.changed_lines = doc().split("\n").length - original.split("\n").length;
+    log(`SELFTEST-FREEHAND ${JSON.stringify(out)}`);
+    await quit();
   } else if (bench === "selftest-svg") {
     // SVG import (spec §6.3) through the real UI and evaluator: example 14
     // finds its emblem.svg; Import SVG's entity on the bed is moved and

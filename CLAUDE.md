@@ -19,7 +19,8 @@ Read before changing behaviour:
 | `crates/makeshift-fmt` | canonical formatter (spec §12), and range formatting of only the statements an edit touched (`range.rs`, `format_ranges`) |
 | `crates/makeshift-eval` | evaluator: values and units, scopes and macros, sketches and profiles, constraint solver, features, references → `Kernel` calls. Also `text.rs` (bundled fonts), `svg.rs` (`svg` import via usvg, relative to `Options::base_dir`, ADR 0004), `offset.rs` (`offset` entity), `locks.rs` (which constraints are GUI locks), `provenance.rs` / `refwriter.rs` (face table and reference writing for the GUI), `suggest.rs` (`fmt --suggest-refs`), `intent.rs` (`makeshift intents`: likely intents of viewport literals as verified rewrites, ADR 0003), `Session` (§8.1 stability warning). Kernel-independent |
 | `crates/makeshift-kernel` | `Kernel` trait, OCCT backend (C++ facade in `cpp/`, bridged with `cxx`), history-based naming (`naming.rs`), mesh and STL/3MF export, STEP from the B-rep (`write_step`), `MemoKernel` (`memo.rs`: op cache the app keeps across renders, ADR 0002) |
-| `crates/makeshift-cli` | `makeshift` binary: `fmt` (also `--suggest-refs [--write]`, which evaluates), `check`, `render` (`.3mf`, `.stl`, `.step`), `intents` (`--near`, `--json`, `--apply ID`) |
+| `crates/makeshift-freehand` | freehand shape recognition (ADR 0005): a stroke → ranked sketch entities with round values. No dependencies, no kernel, so the app uses it on iOS too. Tuned on synthetic hand-drawn strokes (`tests/synthetic.rs`); recorded misses go in `tests/strokes/` |
+| `crates/makeshift-cli` | `makeshift` binary: `fmt` (also `--suggest-refs [--write]`, which evaluates), `check`, `render` (`.3mf`, `.stl`, `.step`), `intents` (`--near`, `--json`, `--apply ID`), `freehand STROKE.json` (replay a stroke copied from the app) |
 | `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace; it renders with `makeshift-eval` (`model.rs`, macOS only) |
 | `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
@@ -41,6 +42,7 @@ cargo run --release -p makeshift-cli -- render examples/04_enclosure.shift --out
 cargo run --release -p makeshift-cli -- render examples/01_spacer.shift -o /tmp/spacer.step
 cargo run -p makeshift-cli -- fmt --suggest-refs FILE.shift   # stable refs for face_near/edge_near picks
 cargo run -p makeshift-cli -- intents --near FILE.shift        # likely intents (flush rects, regular polygons), verified
+cargo run -p makeshift-cli -- freehand STROKE.json             # what a copied Freehand stroke is recognised as
 
 cd app && npm install && npm run tauri dev        # desktop app
 npm --prefix app test                             # frontend unit tests

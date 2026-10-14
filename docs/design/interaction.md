@@ -424,6 +424,20 @@ The sketch ends with **Done**, Esc, or by tapping empty space twice.
 | Line chain | tap points, tap the first point to close | one `line` per segment, chained: `l2 = line from: l1.end to: (30, 20)` |
 | Arc | three taps (start, end, through) | `arc from: … to: … through: …` |
 | Slot | drag centre line, then width | `slot from: … to: … w: …` |
+| Freehand | draw the shape by hand, then pick what it becomes | the picked shape, as above; see below |
+
+**Freehand** (added 2026-10-14, ADR 0005): draw the shape the way you
+would on paper. Lifting the pointer shows a chip with what the stroke
+looks like, best first (a circle, a rect or square, a right or
+equilateral triangle, a regular polygon, chained lines), with the best
+selected and previewed; picking one writes it like the tools above, with
+round values near what was drawn. "Keep freehand" writes a simplified
+`polyline`. Holding still for half a second at the end of the stroke
+takes the best shape without the chip, as note apps do. The stroke itself
+is never written. A right triangle comes with its corner locked
+(`perpendicular`, §5.6), so dragging its corners keeps it right. Every
+input method draws with it while it is being tried out; a Pencil keeps
+fingers from drawing as everywhere else (§8).
 
 Not in the strip, code only: `polygon`, `text` (its content is typing),
 `offset`, `point`, construction geometry, region arithmetic. A rectangle's
@@ -758,7 +772,7 @@ user changes a wall thickness without the keyboard, and it is the
 | Body select | double-click anywhere on it | same | double-tap | double-tap |
 | Drag handle | drag | drag | drag (handles only) | drag |
 | Drag face directly | drag on selected face | same | **no** (orbits) | drag on selected face |
-| Draw | with a shape tool | same | with a shape tool, when no Pencil has been seen | with a shape tool |
+| Draw | with a shape tool (Freehand included) | same | with a shape tool, when no Pencil has been seen | with a shape tool |
 | Context menu | right-click | two-finger click | long-press | long-press |
 | Disambiguate pick | hover shows band | same | long-press list | hover shows band |
 | Cancel | Esc | Esc | tap empty space | tap empty space |
@@ -896,8 +910,9 @@ See `CHANGELOG.md`.
 9. **iPad layout:** code peek, slide-over editor, outline, keypad popover,
    gesture undo, Parameters drawer. Real-device session for Pencil, Scribble
    and gestures. (iPad evaluation also needs the OCCT 8 build.)
-10. Later: `shell` and `hole` in the viewport, Pencil shape recognition
-   (draw a rough box, get a `rect`), the LLM hooks (§10).
+10. Later: `shell` and `hole` in the viewport, the LLM hooks (§10).
+    Pencil shape recognition is the Freehand tool (§5.2, ADR 0005, built
+    2026-10-14).
 
 ---
 

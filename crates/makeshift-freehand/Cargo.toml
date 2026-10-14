@@ -1,0 +1,13 @@
+[package]
+name = "makeshift-freehand"
+description = "Freehand shape recognition: a drawn stroke as ranked sketch entities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# No dependencies, no kernel: the app uses it on every target, iOS included
+# (ADR 0005).
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

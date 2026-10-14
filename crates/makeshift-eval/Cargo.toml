@@ -11,3 +11,7 @@ makeshift-kernel = { path = "../makeshift-kernel" }
 makeshift-fmt = { path = "../makeshift-fmt" }
 rustybuzz = "0.20.1"
 usvg = { version = "0.48.1", default-features = false }
+
+[dev-dependencies]
+# what the Freehand tool writes must evaluate (tests/freehand.rs)
+makeshift-freehand = { path = "../makeshift-freehand" }

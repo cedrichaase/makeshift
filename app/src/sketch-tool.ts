@@ -32,6 +32,10 @@
 //   chained to the previous one (`l2 = line from: l1.end to: (…)`).
 //   Clicking the first point again closes it (`to: l1.start`); Esc, Enter
 //   or clicking the last point again ends it.
+// - Freehand (design doc §5.2, ADR 0005): the Freehand tool (F) draws a
+//   stroke, with any pointer; lifting it offers the shapes it looks like
+//   (`freehand.ts`), and holding still at its end takes the best at once.
+//   Only the chosen shape is written.
 // - Datum planes (design doc §5.1): off the model, shapes go on the plane
 //   picked in the strip (xy, the bed, by default; or xz / yz).
 // - Points, rotation and locks of the picked entity: `sketch-edit.ts`.
@@ -50,7 +54,9 @@ import {
   Vector2,
   Vector3,
 } from "three/webgpu";
+import { log, recognizeStroke, type FreehandRow } from "./bridge";
 import type { TextChange } from "./editor";
+import { FreehandChip, HOLD_MS, HOLD_PX, MIN_STROKE_PX, outlinePath, strokeJson } from "./freehand";
 import type { Rendered } from "./edge-tool";
 import type { FaceInfo, PlaneFrame, SketchRow } from "./mesh";
 import { formatLiteral } from "./numbers";
@@ -79,7 +85,7 @@ import { lineAngle, nextSegment, type Chain } from "./sketch-lines";
 import type { DatumPlane } from "./sketch-text";
 import type { PointerTool, Viewport } from "./viewport";
 
-type ToolName = "select" | "line" | "rect" | "circle";
+type ToolName = "select" | "line" | "rect" | "circle" | "freehand";
 
 const BED: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
 /** Datum plane frames (spec §6.2). */
@@ -128,6 +134,23 @@ interface Target {
   plane?: DatumPlane;
 }
 
+/** A freehand stroke being drawn: plane points as drawn (unsnapped), and where the pointer rests. */
+interface Stroke {
+  target: Target;
+  pts: P2[];
+  /** Length on screen (px). */
+  px: number;
+  x: number;
+  y: number;
+  /** Where the pointer came to rest, and the timer that takes the best shape if it stays. */
+  rest: { x: number; y: number };
+  timer: number;
+  /** Held: the best shape is being taken; the rest of the stroke is ignored. */
+  held: boolean;
+  /** Dropped (Esc, another stroke or tool): whatever is still being worked out for it is thrown away. */
+  dropped: boolean;
+}
+
 export class SketchTool implements PointerTool {
   private readonly d: SketchToolDeps;
   private tool: ToolName = "select";
@@ -150,6 +173,11 @@ export class SketchTool implements PointerTool {
   /** Line segments are written one at a time, in order. */
   private lineQueue: Promise<void> = Promise.resolve();
   private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
+  /** Freehand: the stroke being drawn. */
+  private stroke: Stroke | null = null;
+  /** Freehand: a lifted stroke whose shapes the chip offers. */
+  private offer: { target: Target; pts: P2[]; grid: number } | null = null;
+  private readonly chip: FreehandChip;
   private readonly handle: HTMLElement;
   private dragging = false;
   /** Sketch mode: every shape goes on this plane, whatever is under the pointer. */
@@ -176,6 +204,7 @@ export class SketchTool implements PointerTool {
       ["line", "╱", "L", "Line (L): click point after point; click the first point to close, Esc or Enter to end"],
       ["rect", "▭", "R", "Rectangle (R): drag corner to corner on a flat face or the bed"],
       ["circle", "◯", "C", "Circle (C): drag from the centre outwards"],
+      ["freehand", "✎", "F", "Freehand (F): draw a shape by hand and pick what it becomes; hold still at the end to take the best one"],
     ] as const) {
       const b = document.createElement("button");
       b.textContent = label;
@@ -212,6 +241,14 @@ export class SketchTool implements PointerTool {
     this.handle.hidden = true;
     this.handle.title = "drag out to extrude, in to cut";
     d.container.append(this.handle);
+    this.chip = new FreehandChip(d.container, {
+      preview: (row) => {
+        if (this.offer) this.showDraftPath(row ? outlinePath(row) : null, this.offer.target.frame);
+      },
+      accept: (row) => void this.acceptShape(row),
+      dismiss: () => this.dropStroke(),
+      copy: () => this.copyStroke(),
+    });
     this.attachHandle();
     this.dims = new SketchDims({
       viewport: d.viewport,
@@ -250,11 +287,13 @@ export class SketchTool implements PointerTool {
     d.viewport.beforeClick = (e) => this.click(e);
     window.addEventListener("keydown", (e) => {
       if (document.activeElement !== document.body || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (this.chip.key(e)) return e.preventDefault();
       const k = e.key.toLowerCase();
       if (k === "v") this.setTool("select");
       else if (k === "l") this.setTool("line");
       else if (k === "r") this.setTool("rect");
       else if (k === "c") this.setTool("circle");
+      else if (k === "f") this.setTool("freehand");
       else if (this.chain && (e.key === "Escape" || e.key === "Enter")) this.endChain();
       else if (e.key === "Escape") {
         this.setTool("select");
@@ -268,6 +307,7 @@ export class SketchTool implements PointerTool {
 
   setTool(t: ToolName): void {
     if (t !== "line") this.endChain();
+    if (t !== this.tool) this.dropStroke();
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
     this.showDatum();
@@ -314,9 +354,9 @@ export class SketchTool implements PointerTool {
     return this.locked !== null;
   }
 
-  /** The sketch picked with Select, for Delete; null while a shape or chain is being drawn. */
+  /** The sketch picked with Select, for Delete; null while a shape, chain or freehand stroke is being drawn or offered. */
   get selectedSketch(): SketchRow | null {
-    return this.drawing || this.chain || this.moving?.started ? null : this.activeRow();
+    return this.drawing || this.chain || this.stroke || this.offer || this.moving?.started ? null : this.activeRow();
   }
 
   /** Forget the picked sketch (it was deleted). */
@@ -405,6 +445,7 @@ export class SketchTool implements PointerTool {
     // Sketch mode: a drag that starts off the face leaves it and orbits.
     if (this.locked && !this.onLockedFace(e.clientX, e.clientY)) return "orbit";
     if (e.pointerType === "touch" && this.d.viewport.penSeen) return false;
+    if (this.tool === "freehand") return this.startStroke(e);
     if (this.tool === "line") {
       const target = this.chain?.target ?? this.targetAt(e.clientX, e.clientY);
       const p = target && this.toPlane(e.clientX, e.clientY, target.frame);
@@ -431,6 +472,7 @@ export class SketchTool implements PointerTool {
 
   move(e: PointerEvent): void {
     if (this.moving) return this.moveSketch(e);
+    if (this.stroke) return this.extendStroke(e);
     if (this.tool === "line") return this.hoverLine(e);
     const dr = this.drawing;
     if (!dr) return;
@@ -453,6 +495,7 @@ export class SketchTool implements PointerTool {
 
   up(e: PointerEvent, cancelled: boolean): void {
     if (this.moving) return this.endMove(cancelled);
+    if (this.stroke) return void this.endStroke(e, cancelled);
     if (this.tool === "line") return this.lineUp(e, cancelled);
     const dr = this.drawing;
     this.drawing = null;
@@ -650,6 +693,139 @@ export class SketchTool implements PointerTool {
   }
 
   // -------------------------------------------------------------------------
+  // Freehand (design doc §5.2, ADR 0005)
+
+  private startStroke(e: PointerEvent): boolean {
+    this.dropStroke();
+    const target = this.targetAt(e.clientX, e.clientY);
+    const p = target && this.toPlane(e.clientX, e.clientY, target.frame);
+    if (!target || !p) return false;
+    this.stroke = { target, pts: [p], px: 0, x: e.clientX, y: e.clientY, rest: { x: e.clientX, y: e.clientY }, timer: 0, held: false, dropped: false };
+    return true;
+  }
+
+  private extendStroke(e: PointerEvent): void {
+    const st = this.stroke!;
+    if (st.held) return;
+    // a Pencil reports more points than there are frames
+    const all = e.getCoalescedEvents?.() ?? [];
+    for (const ev of all.length ? all : [e]) {
+      const p = this.toPlane(ev.clientX, ev.clientY, st.target.frame);
+      if (!p) continue;
+      st.px += Math.hypot(ev.clientX - st.x, ev.clientY - st.y);
+      st.x = ev.clientX;
+      st.y = ev.clientY;
+      st.pts.push(p);
+    }
+    this.showInk(st.pts, st.target.frame);
+    // resting: the timer runs while the pointer stays within a few pixels
+    if (Math.hypot(e.clientX - st.rest.x, e.clientY - st.rest.y) > HOLD_PX || !st.timer) {
+      st.rest = { x: e.clientX, y: e.clientY };
+      clearTimeout(st.timer);
+      st.timer = window.setTimeout(() => void this.holdStroke(st), HOLD_MS);
+    }
+  }
+
+  /**
+   * Held still at the end: write the best shape now. If there is none, or
+   * it doesn't evaluate, the chip offers them all (at once if the pointer
+   * was lifted meanwhile, else when it is).
+   */
+  private async holdStroke(st: Stroke): Promise<void> {
+    if (this.stroke !== st || st.px < MIN_STROKE_PX) return;
+    st.held = true;
+    const grid = this.grid();
+    const rows = await recognizeStroke(st.pts, grid, this.d.doc());
+    if (st.dropped) return;
+    const lifted = this.stroke !== st;
+    const best = rows.find((r) => r.kind !== "freehand");
+    if (!best && !lifted) {
+      st.held = false;
+      return;
+    }
+    this.stroke = null;
+    const offer = { target: st.target, pts: st.pts, grid };
+    this.offer = offer;
+    if (best && (await this.acceptShape(best))) return;
+    if (this.offer === offer && rows.length) this.chip.show(rows, st.x, st.y);
+  }
+
+  private async endStroke(e: PointerEvent, cancelled: boolean): Promise<void> {
+    const st = this.stroke!;
+    clearTimeout(st.timer);
+    this.stroke = null;
+    if (st.held) return; // holdStroke finishes it
+    if (cancelled || st.px < MIN_STROKE_PX) return this.showInk(null, st.target.frame);
+    const grid = this.grid();
+    const rows = await recognizeStroke(st.pts, grid, this.d.doc());
+    if (this.stroke || this.offer) return; // another stroke started meanwhile
+    if (!rows.length) {
+      this.showInk(null, st.target.frame);
+      return this.d.status("freehand: the stroke is too short to read", true);
+    }
+    this.offer = { target: st.target, pts: st.pts, grid };
+    this.chip.show(rows, e.clientX, e.clientY);
+  }
+
+  /**
+   * Write a chosen shape: like a shape tool, into the open sketch on the
+   * stroke's plane or a new one. False if it didn't evaluate (the stroke
+   * stays on offer).
+   */
+  private async acceptShape(row: FreehandRow): Promise<boolean> {
+    const offer = this.offer;
+    if (!offer) return false;
+    const doc = this.d.doc();
+    const plan = this.planEntity(offer.target, row.statements.join("\n"));
+    if (!plan) {
+      this.dropStroke();
+      return false;
+    }
+    const res = await this.d.preview(applyChanges(doc, plan.changes));
+    if (this.offer !== offer) return false;
+    if (!res.ok || this.d.doc() !== doc) {
+      this.d.restore();
+      if (!res.stale) this.d.status(`freehand: ${row.title}: ${res.message ?? "the text changed meanwhile"}`, true);
+      return false;
+    }
+    this.dropStroke();
+    this.active = plan.active;
+    this.pickAt = null;
+    this.d.status(`freehand: wrote ${row.title}`);
+    await this.d.apply(plan.changes);
+    return true;
+  }
+
+  /** Forget the stroke and its offer; nothing was written. */
+  private dropStroke(): void {
+    if (this.stroke) {
+      clearTimeout(this.stroke.timer);
+      this.stroke.dropped = true;
+    }
+    this.stroke = null;
+    this.offer = null;
+    this.chip.hide();
+    this.showInk(null, BED);
+    this.showDraftPath(null, BED);
+  }
+
+  private copyStroke(): void {
+    const o = this.offer;
+    if (!o) return;
+    const json = strokeJson(o.pts, o.grid);
+    log(`freehand stroke: ${json}`);
+    void navigator.clipboard?.writeText(json).then(
+      () => this.d.status("stroke copied: `makeshift freehand -` reads it"),
+      () => this.d.status("couldn't copy the stroke; it is in the log", true),
+    );
+  }
+
+  /** The stroke as drawn, faint (null clears it). */
+  private showInk(pts: P2[] | null, f: PlaneFrame): void {
+    this.showPath("ink", pts, f, new LineBasicMaterial({ color: 0xd7dae0, transparent: true, opacity: 0.55 }));
+  }
+
+  // -------------------------------------------------------------------------
   // Showing sketches
 
   private activeRow(r = this.d.rendered()): SketchRow | null {
@@ -778,8 +954,13 @@ export class SketchTool implements PointerTool {
 
   /** A draft polyline on a plane (null clears it). */
   private showDraftPath(pts: P2[] | null, f: PlaneFrame): void {
+    this.showPath("draft", pts, f, new LineBasicMaterial({ color: 0xff9f3c }));
+  }
+
+  /** A polyline overlay on a plane, one per `tag` (null clears it). */
+  private showPath(tag: "draft" | "ink", pts: P2[] | null, f: PlaneFrame, material: LineBasicMaterial): void {
     const g = this.d.viewport.overlays;
-    const old = g.children.find((o) => o.userData.draft);
+    const old = g.children.find((o) => o.userData[tag]);
     if (old) {
       g.remove(old);
       (old as Line).geometry.dispose();
@@ -795,8 +976,8 @@ export class SketchTool implements PointerTool {
       }
       const lg = new BufferGeometry();
       lg.setAttribute("position", new Float32BufferAttribute(pos, 3));
-      const line = new Line(lg, new LineBasicMaterial({ color: 0xff9f3c }));
-      line.userData.draft = true;
+      const line = new Line(lg, material);
+      line.userData[tag] = true;
       g.add(line);
     }
     this.d.viewport.requestRender();

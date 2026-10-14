@@ -48,8 +48,8 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
 
 ## Using it
 
-- Pick an example from the toolbar (two push/pull demos, then the corpus in
-  `examples/`), or open a `.shift` file with File → Open… (⌘O).
+- Pick an example with File → Open Example (three demos, then the corpus
+  in `examples/`), or open a `.shift` file with File → Open… (⌘O).
 - **Save** (⌘S) writes back to the opened or last saved file; for an example
   it asks where, like **Save As…** (⇧⌘S). The Rust side
   keeps the current path, so the webview never chooses where to write, and
@@ -114,14 +114,15 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   Delete in the viewport deletes the selected face's feature or the
   selected body. Uses of what it bound are marked in the text with a
   **delete dependants** button.
-- **Parameters** (toolbar) opens the customizer: every top-level `param`
+- **Fit**, **Parameters**, **Simplify** and **Bodies** sit at the top
+  right of the viewport. **Parameters** opens the customizer: every top-level `param`
   with its `##` doc comment, as a slider, number field, picker or switch.
 - On an error, the dimmed model shows where it is in red; click the
   message at the end of the line to select it and show only it.
 
 ## Benchmark
 
-The toolbar's *Benchmark* button, or headless-ish from a terminal:
+Headless-ish from a terminal (or `?bench=1` in a browser):
 
 ```sh
 MAKESHIFT_BENCH=1 src-tauri/target/release/bundle/macos/makeshift.app/Contents/MacOS/makeshift-app
@@ -136,7 +137,7 @@ triangles) to stderr and quits.
 
 | Path | What |
 |---|---|
-| `src/main.ts` | wiring: edit → debounce → render → viewport; toolbar; `MAKESHIFT_BENCH` modes |
+| `src/main.ts` | wiring: edit → debounce → render → viewport; viewport buttons; File menu; `MAKESHIFT_BENCH` modes |
 | `src/editor.ts` | CodeMirror setup, change tracking, viewport-driven edits |
 | `src/shift-lang.ts` | `.shift` highlighting (StreamLanguage) |
 | `src/viewport.ts` | three.js scene, input, picking, push/pull |

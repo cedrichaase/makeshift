@@ -180,6 +180,11 @@ export async function forgetFile(): Promise<void> {
   if (inTauri) await invoke("forget_file");
 }
 
+/** List the examples under File → Open Example (desktop; a no-op on iPadOS). */
+export async function setExamples(names: string[]): Promise<void> {
+  if (inTauri) await invoke("set_examples", { names });
+}
+
 export interface ExportedFile {
   path: string;
   name: string;

@@ -242,10 +242,23 @@ pub fn write_source(path: &Path, text: &str) -> Result<(), String> {
 /// `save`, `save-as`, `import-svg`, `export`); the frontend does the rest.
 #[cfg(desktop)]
 pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
+    build_menu(app, &[])
+}
+
+/// `menu`, plus File → Open Example with one item per name when there are
+/// any. Choosing an example emits `menu-file` with `example:<name>`.
+#[cfg(desktop)]
+fn build_menu(app: &tauri::AppHandle, examples: &[String]) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
     let menu = Menu::default(app)?;
     let new = MenuItem::with_id(app, "new", "New", true, Some("CmdOrCtrl+N"))?;
     let open = MenuItem::with_id(app, "open", "Open…", true, Some("CmdOrCtrl+O"))?;
+    let example_items = examples
+        .iter()
+        .map(|name| MenuItem::with_id(app, format!("example:{name}"), name, true, None::<&str>))
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let example_refs: Vec<&dyn IsMenuItem<tauri::Wry>> = example_items.iter().map(|i| i as _).collect();
+    let open_example = Submenu::with_items(app, "Open Example", !examples.is_empty(), &example_refs)?;
     let save = MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?;
     let save_as = MenuItem::with_id(app, "save-as", "Save As…", true, Some("CmdOrCtrl+Shift+S"))?;
     let import_svg = MenuItem::with_id(app, "import-svg", "Import SVG…", true, Some("CmdOrCtrl+Shift+I"))?;
@@ -262,13 +275,34 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             file.prepend(&PredefinedMenuItem::separator(app)?)?;
             file.prepend(&save_as)?;
             file.prepend(&save)?;
+            file.prepend(&open_example)?;
             file.prepend(&open)?;
             file.prepend(&new)?;
         }
         // no File menu on this platform's default: add one after the app menu
-        None => menu.insert(&Submenu::with_items(app, "File", true, &[&new, &open, &save, &save_as, &PredefinedMenuItem::separator(app)?, &import_svg, &export])?, 1)?,
+        None => menu.insert(
+            &Submenu::with_items(
+                app,
+                "File",
+                true,
+                &[&new, &open, &open_example, &save, &save_as, &PredefinedMenuItem::separator(app)?, &import_svg, &export],
+            )?,
+            1,
+        )?,
     }
     Ok(menu)
+}
+
+/// Fill File → Open Example (the examples live in the frontend). Items can't
+/// be added to the installed macOS menu, so this rebuilds and replaces it.
+/// Without a menu (iPadOS) this does nothing.
+#[tauri::command]
+pub fn set_examples(app: tauri::AppHandle, names: Vec<String>) -> Result<(), String> {
+    #[cfg(desktop)]
+    app.set_menu(build_menu(&app, &names).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    #[cfg(not(desktop))]
+    let _ = (app, names);
+    Ok(())
 }
 
 /// Forward File menu choices to the frontend.
@@ -276,7 +310,7 @@ pub fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
 pub fn on_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     use tauri::Emitter;
     let id = event.id().as_ref();
-    if matches!(id, "new" | "open" | "save" | "save-as" | "import-svg" | "export") {
+    if matches!(id, "new" | "open" | "save" | "save-as" | "import-svg" | "export") || id.starts_with("example:") {
         let _ = app.emit("menu-file", id);
     }
 }

@@ -21,7 +21,7 @@
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
-//!   Open… / Save / Save As… (`files.rs`). The File menu's items emit `menu-file`.
+//!   Open… / Open Example / Save / Save As… (`files.rs`). The File menu's items emit `menu-file`.
 //! - `export_file(source, suggested_name)`: File → Export… to `.3mf` /
 //!   `.stl`, like `makeshift render -o` (`export.rs`).
 //! - `rename_target`, `rename_symbol`, `delete_statement`,
@@ -480,6 +480,7 @@ pub fn run() {
             files::save_file,
             files::forget_file,
             files::pick_svg,
+            files::set_examples,
             export::export_file,
             rename_target,
             rename_symbol,

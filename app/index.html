@@ -9,13 +9,6 @@
     <header id="toolbar">
       <strong>makeshift</strong>
       <span id="file-name" title=""></span>
-      <label>Example
-        <select id="example"></select>
-      </label>
-      <button id="fit" title="Fit view (F)">Fit</button>
-      <button id="params" title="Parameters: tweak the file's params (customizer)">Parameters</button>
-      <button id="simplify" title="Simplify: likely intents in what you drew">Simplify</button>
-      <button id="bench" title="Run the spike benchmark (results in the console / terminal)">Benchmark</button>
       <span id="status-render" class="status"></span>
     </header>
     <main id="split">
@@ -23,6 +16,11 @@
       <div id="divider" role="separator" aria-orientation="vertical"></div>
       <section id="viewport">
         <div id="tool-strip" class="tool-strip"></div>
+        <div id="view-actions">
+          <button id="fit" title="Fit view (F)">Fit</button>
+          <button id="params" title="Parameters: tweak the file's params (customizer)">Parameters</button>
+          <button id="simplify" title="Simplify: likely intents in what you drew">Simplify</button>
+        </div>
         <div id="hud"></div>
       </section>
     </main>

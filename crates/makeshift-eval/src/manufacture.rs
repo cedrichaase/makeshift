@@ -9,9 +9,11 @@
 use std::sync::Arc;
 
 use makeshift_make::geometry::{Face, Shape};
+use makeshift_make::profile::Kind;
 use makeshift_make::{
-    Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, Laser, Link, Overrides, Process, Profile,
-    Quantity, ReqKind, Requirement, Status,
+    Configure, Cost, Duty, Environment, Fdm, Finish, FlexKind, Job, LabelKind, LabelValue, Laser,
+    Link, Overrides, Powder, Process, Profile, Quantity, ReqKind, Requirement, Resin, Router,
+    Service, Status,
 };
 use makeshift_syntax::ast::{self, Expr};
 use makeshift_syntax::signatures::{FOR_LABEL, Words, signature, words};
@@ -453,6 +455,19 @@ impl Evaluator<'_> {
             None => None,
         };
         let process: Arc<dyn Process> = match args.head.as_str() {
+            "service" => {
+                let Some(p) = profile else {
+                    return err(
+                        "`service` takes a service profile: `shop = service via: \"generic/sls-pa12\"`",
+                        args.head_range,
+                    );
+                };
+                Arc::new(self.service(&args, p)?)
+            }
+            "resin" => Arc::new(self.configured(&args, profile, Resin::generic)?),
+            "cnc_router" => Arc::new(self.configured(&args, profile, Router::generic)?),
+            "sls" => Arc::new(self.configured(&args, profile, || Powder::generic_for("sls"))?),
+            "mjf" => Arc::new(self.configured(&args, profile, || Powder::generic_for("mjf"))?),
             "laser" => {
                 let base = match profile {
                     Some(p) => Laser::from_profile(p).map_err(|e| self.profile_err(&args, e))?,
@@ -550,6 +565,27 @@ impl Evaluator<'_> {
         };
         let p = Profile::parse(id, &src, origin)
             .map_err(|e| Diagnostic::error(format!("profile `{id}` ({where_}): {e}"), r))?;
+        match (p.kind == Kind::Service, process == "service") {
+            (true, false) => {
+                return err(
+                    format!(
+                        "profile `{id}` is a service: someone else makes the part, so write `service via: \"{id}\"`"
+                    ),
+                    r,
+                );
+            }
+            (false, true) => {
+                return err(
+                    format!(
+                        "profile `{id}` is a machine, not a service: write `{} via: \"{id}\"`",
+                        p.process
+                    ),
+                    r,
+                );
+            }
+            (true, true) => return Ok(p),
+            (false, false) => {}
+        }
         if p.process != process {
             return err(
                 format!(
@@ -570,6 +606,157 @@ impl Evaluator<'_> {
             _ => String::new(),
         };
         Box::new(Diagnostic::error(format!("profile `{id}`: {e}"), l.range))
+    }
+
+    /// A target of a process that reads its own labels (§16.8): a profile's
+    /// values or generic ones, then each label over them.
+    fn configured<T: Configure>(
+        &mut self,
+        args: &Args,
+        profile: Option<Arc<Profile>>,
+        generic: impl FnOnce() -> T,
+    ) -> EResult<T> {
+        let mut t = match profile {
+            Some(p) => T::from_profile(p).map_err(|e| self.profile_err(args, e))?,
+            None => generic(),
+        };
+        for l in &args.labels {
+            if l.name == "via" {
+                continue;
+            }
+            let Some((_, kind)) = T::labels().iter().find(|(n, _)| *n == l.name) else {
+                return self.unknown_label(&l.name, &args.head, l.name_range);
+            };
+            let v = self.label_value(*kind, &l.name, &l.value, l.range)?;
+            t.set(&l.name, v).map_err(|e| Diagnostic::error(e, l.range))?;
+        }
+        Ok(t)
+    }
+
+    /// A target label's value as its process wants it.
+    fn label_value(
+        &self,
+        kind: LabelKind,
+        label: &str,
+        v: &Value,
+        r: TextRange,
+    ) -> EResult<LabelValue> {
+        Ok(match kind {
+            LabelKind::Length => LabelValue::Length(self.to_length(v, r)?),
+            LabelKind::Angle => LabelValue::Angle(self.to_angle(v, r)?),
+            LabelKind::Number => LabelValue::Number(self.to_number(v, r)?),
+            LabelKind::Bool => LabelValue::Bool(self.to_bool(v, r)?),
+            LabelKind::Words => {
+                let eg = if label == "stock" {
+                    "plywood_12mm"
+                } else {
+                    "[pla, petg]"
+                };
+                LabelValue::Words(self.symbols(v, r, label, eg)?)
+            }
+            LabelKind::Size2 => {
+                let b = self.to_vec3(v, r)?;
+                if b[2] != 0.0 {
+                    return err(format!("`{label}:` takes two values, `(600, 300)`"), r);
+                }
+                LabelValue::Size(vec![b[0], b[1]])
+            }
+            LabelKind::Size3 => LabelValue::Size(self.to_vec3(v, r)?.to_vec()),
+        })
+    }
+
+    /// `service via: "<id>"` (§16.8): the profile's process, made by
+    /// someone else. `materials:` and `stock:` narrow what it offers.
+    fn service(&mut self, args: &Args, p: Arc<Profile>) -> EResult<Service> {
+        let label = |n: &str| args.labels.iter().find(|l| l.name == n);
+        let materials = match label("materials") {
+            Some(l) => Some((self.symbols(&l.value, l.range, "materials", "[pa12]")?, l)),
+            None => None,
+        };
+        let stock = match label("stock") {
+            Some(l) => Some((self.symbols(&l.value, l.range, "stock", "al5052_3_2mm")?, l)),
+            None => None,
+        };
+        let process = p.process.clone();
+        let takes_stock = matches!(process.as_str(), "laser" | "cnc_router");
+        for (l, wrong) in [(materials.as_ref(), takes_stock), (stock.as_ref(), !takes_stock)] {
+            if let Some((_, l)) = l
+                && wrong
+            {
+                return err(
+                    format!(
+                        "`{}:` doesn't apply to this service: it {} ({process})",
+                        l.name,
+                        if takes_stock {
+                            "cuts stock, so it takes `stock:`"
+                        } else {
+                            "prints materials, so it takes `materials:`"
+                        }
+                    ),
+                    l.name_range,
+                );
+            }
+        }
+        let narrow = |set: &mut dyn FnMut(Vec<String>) -> Result<(), String>| -> EResult<()> {
+            if let Some((ids, l)) = materials.as_ref().or(stock.as_ref()) {
+                set(ids.clone()).map_err(|e| Diagnostic::error(e, l.range))?;
+            }
+            Ok(())
+        };
+        let compensated = p.service.as_ref().is_some_and(|s| s.kerf_compensated);
+        let inner: Arc<dyn Process> = match process.as_str() {
+            "fdm" => {
+                let mut t = Fdm::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;
+                narrow(&mut |ids| {
+                    for id in &ids {
+                        t.check_material(id)?;
+                    }
+                    t.materials = Some(ids);
+                    Ok(())
+                })?;
+                Arc::new(t)
+            }
+            "laser" => {
+                let mut t = Laser::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;
+                t.kerf_compensated = compensated;
+                narrow(&mut |ids| {
+                    for id in &ids {
+                        t.check_material(id)?;
+                    }
+                    t.stock = Some(ids);
+                    Ok(())
+                })?;
+                Arc::new(t)
+            }
+            "resin" => Arc::new(self.narrowed::<Resin>(args, &p, &narrow, "materials")?),
+            "sls" | "mjf" => Arc::new(self.narrowed::<Powder>(args, &p, &narrow, "materials")?),
+            "cnc_router" => {
+                Arc::new(self.narrowed::<Router>(args, &p, &narrow, "stock")?)
+            }
+            other => {
+                return Err(self.profile_err(
+                    args,
+                    format!(
+                        "profile.process: `{other}`; a service runs fdm, resin, sls, mjf, laser or cnc_router"
+                    ),
+                ));
+            }
+        };
+        Service::new(inner, p).map_err(|e| self.profile_err(args, e))
+    }
+
+    /// A service's inner target of a [`Configure`] process, narrowed by
+    /// `materials:` or `stock:`.
+    fn narrowed<T: Configure>(
+        &self,
+        args: &Args,
+        p: &Arc<Profile>,
+        narrow: &dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()>,
+        label: &str,
+    ) -> EResult<T> {
+        let mut t = T::from_profile(p.clone()).map_err(|e| self.profile_err(args, e))?;
+        narrow(&mut |ids| t.set(label, LabelValue::Words(ids)))?;
+        Ok(t)
     }
 
     /// The `fdm` labels, over `t` (generic values or a profile's).
@@ -666,7 +853,7 @@ impl Evaluator<'_> {
     fn symbols(&self, v: &Value, r: TextRange, label: &str, eg: &str) -> EResult<Vec<String>> {
         let items: Vec<Value> = match v {
             Value::List(items) => items.as_ref().clone(),
-            Value::Symbol(_) if label == "stock" => vec![v.clone()],
+            Value::Symbol(_) if label == "stock" || label == "materials" => vec![v.clone()],
             o => {
                 return err(
                     format!(
@@ -763,6 +950,13 @@ impl Evaluator<'_> {
                     } else {
                         ov.material = Some(id);
                     }
+                }
+                "finish" => {
+                    let id = self.to_symbol(v, r, &[])?.to_string();
+                    if let Err(e) = process.check_finish(&id) {
+                        return err(e, r);
+                    }
+                    ov.finish = Some(id);
                 }
                 "perimeters" => {
                     let n = self.to_count(v, r)?;

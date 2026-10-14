@@ -78,7 +78,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     // manufacturing intent (§16)
     Statement "require": [],
     Statement "make": [
-        "with", "material", "stock", "perimeters", "infill", "layer", "rotate",
+        "with", "material", "stock", "finish", "perimeters", "infill", "layer", "rotate",
     ],
     Requirement "environment": [],
     Requirement "temperature": ["min", "max"],
@@ -96,6 +96,13 @@ pub static SIGNATURES: &[Signature] = sigs![
         "xy_tolerance", "bed", "max_bridge",
     ],
     Process "laser": ["via", "stock", "kerf", "xy_tolerance", "bed"],
+    Process "resin": [
+        "via", "materials", "layer", "hole_fit", "press_fit", "clearance", "xy_tolerance", "bed",
+    ],
+    Process "cnc_router": ["via", "stock", "tool", "flute", "xy_tolerance", "bed"],
+    Process "sls": ["via", "materials", "xy_tolerance", "bed"],
+    Process "mjf": ["via", "materials", "xy_tolerance", "bed"],
+    Process "service": ["via", "materials", "stock"],
     // standard library (§6.5, §9, §10.1)
     Function "grid": ["count", "pitch", "at"],
     Function "polar": ["count", "r", "start"],
@@ -155,15 +162,18 @@ pub fn words(cmd: &str, label: Option<&str>) -> Option<Words> {
         ("flex", Some("kind")) => Fixed(&["snap", "hinge", "spring"]),
         ("finish", None) => Fixed(&["visible", "smooth"]),
         ("cost", None) => Fixed(&["low", "any"]),
-        ("fdm", Some("materials")) | ("make", Some("material")) => Materials,
-        ("laser", Some("stock")) | ("make", Some("stock")) => Stock,
+        ("fdm" | "resin" | "sls" | "mjf" | "service", Some("materials"))
+        | ("make", Some("material" | "finish")) => Materials,
+        ("laser" | "cnc_router" | "service", Some("stock")) | ("make", Some("stock")) => Stock,
         _ => return None,
     })
 }
 
 /// Process names: a target command, and in an expression the process's
 /// name as a symbol (`if target.process == fdm`, spec §16.3).
-pub const PROCESSES: &[&str] = &["fdm", "laser"];
+/// `service` is a target command too, but its process comes from its
+/// profile (§16.8).
+pub const PROCESSES: &[&str] = &["fdm", "laser", "resin", "cnc_router", "sls", "mjf"];
 
 #[cfg(test)]
 mod tests {

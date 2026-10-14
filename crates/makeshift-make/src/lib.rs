@@ -281,6 +281,14 @@ pub trait Process: std::fmt::Debug {
     fn make_labels(&self) -> &'static [&'static str];
     /// Whether `material: <id>` (or `stock:`) names one this target has.
     fn check_material(&self, id: &str) -> Result<(), String>;
+    /// Whether `make … finish: <id>` names a finish this target offers:
+    /// only services have finishes.
+    fn check_finish(&self, id: &str) -> Result<(), String> {
+        Err(format!(
+            "`{id}`: a {} target has no finishes; a service profile lists them",
+            self.name()
+        ))
+    }
     /// Derives the choices for one `make`, checks the requirements and runs
     /// the design rules on [`Job::shape`].
     fn derive(&self, job: &Job) -> Derivation;

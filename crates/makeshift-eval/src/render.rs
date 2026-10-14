@@ -375,6 +375,21 @@ pub fn write_file(
                 )),
             });
         }
+        if m.process
+            .outputs()
+            .iter()
+            .any(|o| matches!(o, makeshift_make::Output::Mesh(e) if *e == ext))
+        {
+            // another mesh format (resin's STL): as `export` writes it
+            write(&file.path, &objects).map_err(|e| Diagnostic::error(e, r))?;
+            return Ok(Written {
+                bodies: names(),
+                mesh: Some((
+                    objects.iter().map(|(_, m)| m.triangles.len()).sum(),
+                    objects.iter().all(|(_, m)| m.report().watertight()),
+                )),
+            });
+        }
         let shape = crate::manufacture::shape_of(objects.into_iter().next().map(|(_, m)| m));
         let job = makeshift_make::Job {
             shape: Some(&shape),

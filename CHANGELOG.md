@@ -648,6 +648,10 @@ yet, so changes are grouped by date until 0.1.0.
   allowance (user decision 2026-10-12).
 
 ### Changed
+- **The app's toolbar no longer repeats the File menu.** New, Open…, Save,
+  SVG… and Export… are gone from it; they stay in the native File menu
+  with their shortcuts (⌘N, ⌘O, ⌘S, ⇧⌘S, ⇧⌘I, ⇧⌘E). On iPadOS, which has
+  no native menu yet, only New was working; start from an example there.
 - **Double-click selects the body anywhere; sketch mode via a Sketch
   chip** (design doc §3.1, §5.1). A double-click or double-tap on any
   face of a body, flat ones included, now selects the whole body, as in

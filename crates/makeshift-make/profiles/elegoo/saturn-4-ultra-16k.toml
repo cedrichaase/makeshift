@@ -1,0 +1,23 @@
+# Elegoo Saturn 4 Ultra 16K, an MSLA resin printer (10" 16K mono LCD,
+# 15120 × 6230 px, 14 × 19 µm pixels). Bundled with makeshift and versioned
+# with the language (spec §16.7): `printer = resin via: "elegoo/saturn-4-ultra-16k"`.
+# A copy in profiles/elegoo/ next to a source file wins over this one.
+#
+# Sources (checked 2026-10-14): Elegoo's product page and the 3DJake listing
+# (3djake.com/elegoo/saturn-4-ultra-16k) for the build volume; layer and
+# tolerance are generic consumer-MSLA values (Formlabs design specs).
+# Quantities follow the language: a bare number is mm, any other unit a
+# string.
+
+[profile]
+name = "Elegoo Saturn 4 Ultra 16K"
+kind = "machine"
+process = "resin"
+
+[machine]
+bed = [211.68, 118.37, 220]
+layer = 0.05
+xy_tolerance = 0.1
+
+# No [[material]] list: it prints any resin. Exposure comes from the resin's
+# own profile in the slicer (Chitubox, Lychee), never from makeshift.

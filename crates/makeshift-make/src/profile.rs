@@ -15,8 +15,17 @@ use crate::materials::{self, Material, MaterialOverride, Price, Stock};
 
 /// The profiles bundled with makeshift, by id. They are versioned with the
 /// language, like the material table.
-pub const BUNDLED: &[(&str, &str)] =
-    &[("creality/k1", include_str!("../profiles/creality/k1.toml"))];
+pub const BUNDLED: &[(&str, &str)] = &[
+    ("creality/k1", include_str!("../profiles/creality/k1.toml")),
+    (
+        "elegoo/saturn-4-ultra-16k",
+        include_str!("../profiles/elegoo/saturn-4-ultra-16k.toml"),
+    ),
+    (
+        "anycubic/photon-mono-m7-pro",
+        include_str!("../profiles/anycubic/photon-mono-m7-pro.toml"),
+    ),
+];
 
 /// Where a profile was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -527,8 +536,10 @@ min_web = 2
     fn bundled_profiles_parse() {
         for (id, src) in BUNDLED {
             let p = Profile::parse(id, src, Origin::Bundled).unwrap();
+            let (ms, st) = (p.materials().unwrap(), p.stock().unwrap());
+            // a resin printer prints any resin: no list
             assert!(
-                !p.materials().unwrap().is_empty() || !p.stock().unwrap().is_empty(),
+                p.process == "resin" || !ms.is_empty() || !st.is_empty(),
                 "{id}"
             );
         }

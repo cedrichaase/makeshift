@@ -193,6 +193,109 @@ ease = 4
 cost = 3
 needs = []
 
+# --- resin
+# Photopolymer resins, printed by an MSLA/SLA printer (`resin`, phase 4).
+# Sources (checked 2026-10-14): Formlabs design specs and datasheets (Clear
+# V4/V5, Tough 2000, High Temp, Flexible 80A), Siraya Tech Blu, Elegoo and
+# Anycubic resin pages.
+# - temp_max is a continuous service temperature, well below the heat
+#   deflection temperature at 0.45MPa (standard 55–74degC, tough ~70,
+#   water-washable 60–65, high-temp ~238): cured resin creeps under load
+#   long before it deflects in the HDT test.
+# - uv: poor for all. Cured resin keeps curing in sunlight, yellows and gets
+#   brittle outdoors unless it is painted or coated.
+# - contact: none. Uncured resin is a skin sensitiser, and a cured part isn't
+#   food or skin safe unless the specific product is certified for it (dental
+#   and biocompatible resins are, per product, so there is no generic entry).
+# - water-washable resin absorbs water even when cured: moisture poor.
+# - cost is relative within resins (standard ~20–30EUR/kg, tough 25–35,
+#   water-washable 20–35, flexible 45–70, high-temp 80–300).
+
+[[material]]
+id = "resin_standard"
+name = "standard resin"
+processes = ["resin"]
+density = "1.15g/cm3"
+temp_max = "45degC"
+temp_min = "-10degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 4
+toughness = 1
+ease = 4
+cost = 1
+needs = []
+
+[[material]]
+id = "resin_tough"
+name = "tough resin (ABS-like)"
+processes = ["resin"]
+density = "1.15g/cm3"
+temp_max = "50degC"
+temp_min = "-20degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 3
+toughness = 3
+ease = 4
+cost = 2
+needs = []
+
+[[material]]
+id = "resin_washable"
+name = "water-washable resin"
+processes = ["resin"]
+density = "1.10g/cm3"
+temp_max = "45degC"
+temp_min = "-10degC"
+uv = "poor"
+moisture = "poor"
+chemicals = { oil = "fair", fuel = "poor", ipa = "fair", acetone = "poor", water = "poor", cleaner = "poor" }
+contact = []
+stiffness = 3
+toughness = 1
+ease = 5
+cost = 1
+needs = []
+
+[[material]]
+id = "resin_flexible"
+name = "flexible resin (80A)"
+processes = ["resin"]
+density = "1.10g/cm3"
+temp_max = "40degC"
+temp_min = "-20degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "fair", fuel = "poor", ipa = "poor", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 1
+toughness = 4
+ease = 2
+cost = 3
+needs = []
+
+[[material]]
+id = "resin_high_temp"
+name = "high-temp resin"
+processes = ["resin"]
+density = "1.20g/cm3"
+temp_max = "120degC"
+temp_min = "0degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "fair", cleaner = "fair" }
+contact = []
+stiffness = 5
+toughness = 1
+ease = 2
+cost = 5
+needs = []
+
 # Stock: what a laser target cuts (`laser stock: plywood_6mm`). Thicknesses
 # are nominal; a profile (phase 3) gives the measured ones. kerf is the
 # width the beam removes, a typical CO2 value; min_web the narrowest web

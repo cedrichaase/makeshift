@@ -38,6 +38,7 @@ import { svgStatement } from "./sketch-text";
 import { DeleteFlow } from "./delete-feature";
 import { Customizer } from "./customizer";
 import { IntentsPanel, fetchIntents } from "./intents";
+import { RemediesPanel, fetchRemedies } from "./remedies";
 import { locateDiagnostic, mergeLocated, type Located } from "./error-locate";
 import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
@@ -223,6 +224,8 @@ async function main(): Promise<void> {
       current = { data, tracker, source };
       // likely intents in what was drawn, at the lowest priority (ADR 0003)
       void intentsPanel.refresh(source);
+      // fixes for the design-rule findings of its makes (spec §16.6), likewise
+      void fixPanel.refresh(source);
       visibility.rendered(data.meta);
       viewport.setMesh(data, { fit, hidden: visibility.hidden(data.meta) });
       applyVisibility();
@@ -269,6 +272,7 @@ async function main(): Promise<void> {
     timer = setTimeout(doRender, immediate ? 0 : DEBOUNCE_MS);
     // text-only services: the params drawer and uses of deleted names
     intentsPanel.invalidate();
+    fixPanel.invalidate();
     clearTimeout(textTimer);
     textTimer = setTimeout(() => {
       void customizer.refresh();
@@ -579,7 +583,24 @@ async function main(): Promise<void> {
       if (current) viewport.setMesh(current.data, { fit: false });
     },
     status: (t, e) => setStatus(t, e),
-    opened: () => customizer.setOpen(false),
+    opened: () => {
+      customizer.setOpen(false);
+      fixPanel.setOpen(false);
+    },
+  });
+  // --- the Fix panel (spec §16.6): remedies for a make's findings -----------
+  const fixPanel = new RemediesPanel({
+    container: $("viewport"),
+    toggle: $("fix"),
+    doc: () => editor.view.state.doc.toString(),
+    fetch: fetchRemedies,
+    apply: (changes) => editor.applyChanges(changes),
+    highlight: (spans) => editor.highlightSpans(spans.map(([from, to]) => ({ from, to }))),
+    status: (t, e) => setStatus(t, e),
+    opened: () => {
+      customizer.setOpen(false);
+      intentsPanel.setOpen(false);
+    },
   });
   // easter egg: `Clippy=1` in makeshift.ini tells the same panel as a paperclip
   const eggs = easterEggs();
@@ -588,7 +609,10 @@ async function main(): Promise<void> {
   });
   // the two drawers share the corner: opening Parameters closes Simplify
   $("params").addEventListener("click", () => {
-    if (customizer.isOpen) intentsPanel.setOpen(false);
+    if (customizer.isOpen) {
+      intentsPanel.setOpen(false);
+      fixPanel.setOpen(false);
+    }
   });
 
   // --- document: which file the text belongs to, and unsaved changes ------
@@ -1882,6 +1906,53 @@ body block
     out.undone = doc() === src;
     out.final_text = doc();
     log(`SELFTEST-INTENTS ${JSON.stringify(out)}`);
+    await quit();
+  } else if (bench === "selftest-fix") {
+    // The Fix panel end to end (spec §16.6): a thin fdm wall gets a
+    // `thicken` remedy after the render; hover highlights what it is
+    // about; Apply rewrites the text in one undo step; then nothing is left
+    // to fix and the button goes once the panel closes.
+    const settle = async (pred: () => boolean, ms = 30000) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end && !pred()) await new Promise((r) => setTimeout(r, 50));
+      return pred();
+    };
+    const doc = () => editor.view.state.doc.toString();
+    const out: Record<string, unknown> = {};
+    const src =
+      "makeshift 0.1\n\nprinter = fdm\n\nparam wall = 0.8mm\n\nbody plate\n  box size: (30, 20, wall)\n\n" +
+      "make plate with: printer\n";
+    const button = $("fix");
+    const badge = () => button.querySelector<HTMLElement>(".badge");
+    loadDocument("plate", "", src);
+    out.rendered = await settle(() => current?.source === src);
+    out.button_shown = await settle(() => !button.hidden);
+    out.badge = badge()?.hidden ? "" : badge()?.textContent;
+    button.click();
+    const rows = () => [...document.querySelectorAll<HTMLElement>(".fix-panel .intent-row")];
+    await settle(() => rows().length > 0);
+    out.rule = document.querySelector(".fix-panel .fix-rule")?.textContent;
+    out.rows = rows().map((r) => ({
+      id: r.dataset.id,
+      title: r.querySelector(".intent-title")?.textContent,
+      chip: r.querySelector(".intent-chip")?.textContent,
+      code: r.querySelector(".intent-code")?.textContent ?? null,
+    }));
+    const thicken = rows().find((r) => r.dataset.id?.startsWith("thicken"))!;
+    thicken.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    out.highlighted = await settle(() => !!document.querySelector(".cm-feature"));
+    log("SELFTEST-FIX-READY");
+    await new Promise((r) => setTimeout(r, 4000)); // time for a screenshot
+    thicken.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+    thicken.querySelector<HTMLButtonElement>(".intent-apply")!.click();
+    out.applied = await settle(() => doc().includes("param wall = 1.2mm for: printer\n"));
+    out.empty_text = await settle(() => current?.source === doc() && !!document.querySelector(".fix-panel .intents-empty"));
+    button.click();
+    out.button_hidden = button.hidden;
+    undo(editor.view);
+    out.undone = doc() === src;
+    out.final_text = doc();
+    log(`SELFTEST-FIX ${JSON.stringify(out)}`);
     await quit();
   } else if (bench === "idle" || bench === "100k") {
     // Memory sampling modes (sampled from outside with ps): sit idle with the

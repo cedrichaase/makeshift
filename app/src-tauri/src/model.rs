@@ -1013,6 +1013,43 @@ pub fn intents_with(k: &mut Engine, source: &str, cancel: &Cancel) -> edit::Inte
     edit::IntentsResult { intents, ..Default::default() }
 }
 
+/// The `remedies` command (spec §16.6): the verified remedies for the
+/// design-rule findings of `source`'s `make`s, in the evaluator's order
+/// (by finding, the best of each first), with UTF-16 edits.
+pub fn remedies_with(k: &mut Engine, source: &str, cancel: &Cancel) -> edit::RemediesResult {
+    k.inner_mut().set_cancel(cancel.clone());
+    let r = makeshift_eval::remedy::remedies(k, source, &crate::files::eval_options());
+    if cancel.is_cancelled() {
+        return edit::RemediesResult { stale: true, ..Default::default() };
+    }
+    let found = match r {
+        Ok(f) => f,
+        Err(f) => {
+            return edit::RemediesResult {
+                message: Some(format!("the source does not evaluate: {}", f.to_string().trim_end())),
+                ..Default::default()
+            };
+        }
+    };
+    let pos = edit::Offsets::new(source);
+    let remedies = found
+        .into_iter()
+        .map(|r| edit::RemedyRow {
+            id: r.id,
+            rule: r.rule.to_string(),
+            kind: r.kind.to_string(),
+            body: r.body,
+            title: r.title,
+            detail: r.detail,
+            code: r.code,
+            changes: r.edits.iter().map(|e| edit::utf16_change(&pos, e.range, &e.insert)).collect(),
+            covers: r.covers.iter().map(|c| edit::utf16_span(&pos, *c)).collect(),
+            geometry: r.geometry,
+        })
+        .collect();
+    edit::RemediesResult { remedies, ..Default::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1755,6 +1792,47 @@ mod tests {
         let out = String::from_utf16(&u).unwrap();
         assert!(out.contains("  rect1 = rect at: (0, -2.5) size: (50, 115)\n"), "{out}");
         assert!(out.contains("    rect at: rect1.bottom.mid size: (rect1.w, 35) anchor: bottom\n"), "{out}");
+    }
+
+    #[test]
+    fn remedies_come_with_utf16_changes_that_apply_like_the_cli() {
+        // a thin fdm wall, behind a non-ASCII comment: offsets must be UTF-16
+        let src = "makeshift 0.1\n\n# Wand ä😀\nprinter = fdm\n\nparam wall = 0.8mm\n\nbody plate\n  box size: (30, 20, wall)\n\nmake plate with: printer\n";
+        let res = remedies_with(&mut new_engine(), src, &Cancel::new());
+        assert!(res.message.is_none() && !res.stale, "{res:?}");
+        let r = res.remedies.iter().find(|r| r.kind == "thicken").expect("a thicken remedy");
+        assert_eq!(r.rule, "fdm/min_wall");
+        assert_eq!(r.body, "plate");
+        assert!(r.geometry);
+        assert!(!r.covers.is_empty());
+        assert!(utf16_slice(src, r.covers[0][0], r.covers[0][1]).contains("wall"), "{r:?}");
+        // the UTF-16 changes, applied the way the frontend does, give the CLI's `--apply` text
+        let mut u: Vec<u16> = src.encode_utf16().collect();
+        let mut changes = r.changes.clone();
+        changes.sort_by_key(|c| std::cmp::Reverse(c.from));
+        for c in &changes {
+            u.splice(c.from as usize..c.to as usize, c.insert.encode_utf16());
+        }
+        let out = String::from_utf16(&u).unwrap();
+        let cli = makeshift_eval::remedy::remedies(&mut new_engine(), src, &crate::files::eval_options()).unwrap();
+        let same = cli.iter().find(|c| c.id == r.id).unwrap();
+        assert_eq!(out, makeshift_eval::remedy::apply(src, same));
+        assert!(out.contains("param wall = 1.2mm for: printer\n"), "{out}");
+    }
+
+    #[test]
+    fn no_make_no_remedies() {
+        let src = "sketch s on: xy\n  rect at: (0, 0) size: (10, 10)\n\nbody b\n  extrude s by: 2\n";
+        let res = remedies_with(&mut new_engine(), src, &Cancel::new());
+        assert!(res.remedies.is_empty() && res.message.is_none() && !res.stale, "{res:?}");
+    }
+
+    #[test]
+    fn cancelled_remedies_are_stale() {
+        let src = "printer = fdm\n\nbody plate\n  box size: (30, 20, 0.8)\n\nmake plate with: printer\n";
+        let c = Cancel::new();
+        c.cancel();
+        assert!(remedies_with(&mut new_engine(), src, &c).stale);
     }
 
     #[test]

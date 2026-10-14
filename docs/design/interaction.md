@@ -861,6 +861,29 @@ This is the **one** place parametrization surfaces in the UI, and only for
 user changes a wall thickness without the keyboard, and it is the
 "customizer" the spec already anticipates. Closed by default.
 
+### 7.5 Fix panel (both platforms) *(2026-10-14)*
+
+The design rules of a file's `make`s (spec §16) find things: a wall too
+thin to print, an overhang, a plate that isn't the stock's thickness.
+`makeshift remedies` offers verified rewrites for them (§16.6), and the
+**Fix** panel shows the same list. It sits next to Simplify, in the same
+corner and the same look, and works the same way:
+- It **stays out of the way**: the Fix button appears only while a
+  finding has a remedy (a file without a `make` never asks for them). A
+  badge counts the findings.
+- The list is computed after each document render, as the lowest-priority
+  job (a render cancels it), so typing is never blocked.
+- One entry per finding (`fdm/min_wall · plate`), its remedies best first
+  in the order the evaluator gives: the title, a chip ("changes shape" when
+  it moves geometry, which it then links with `for:`; "same shape" for a
+  turn in `make … rotate:`), the rewritten code and what the check now
+  says. Hover (or tap) highlights what it is about in the text.
+- **Apply** writes it as one undoable, formatted edit; the next render
+  then refreshes the list. Nothing is written otherwise (principle 1:
+  geometry never changes implicitly).
+
+Opening Fix, Simplify or Parameters closes the others.
+
 ---
 
 ## 8. Input mapping

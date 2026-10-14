@@ -15,6 +15,7 @@ pub mod order;
 pub mod profile;
 mod rank;
 mod report;
+pub mod resin;
 pub mod slicer;
 
 pub use fdm::Fdm;
@@ -22,6 +23,7 @@ pub use geometry::Shape;
 pub use laser::Laser;
 pub use profile::Profile;
 pub use report::render;
+pub use resin::Resin;
 
 /// The version of the bundled tables, tied to the `makeshift 0.1` header.
 pub const TABLE_VERSION: &str = "0.1";

@@ -147,7 +147,11 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
             }
         }
         // a violated `weight`: lighten the body with pockets (phase 6)
-        for st in d.statuses.iter().filter(|s| s.status == makeshift_make::Status::Violated) {
+        for st in d
+            .statuses
+            .iter()
+            .filter(|s| s.status == makeshift_make::Status::Violated)
+        {
             let Some(req) = m
                 .requirements
                 .iter()
@@ -765,7 +769,9 @@ fn teardrop(
                 }
                 // the drill axis: the normal of a rim of the wall
                 let Some(shape) = b.shape else { continue };
-                let Ok(edges) = k.face_edges(shape, f) else { continue };
+                let Ok(edges) = k.face_edges(shape, f) else {
+                    continue;
+                };
                 let axis = edges.iter().find_map(|&e| {
                     let pl = polys.as_ref()?.get(e as usize)?;
                     if pl.len() < 3 {
@@ -979,8 +985,14 @@ fn drain(
             }
         }
         let cs = corners(lo, hi);
-        let bottom = cs.iter().map(|c| dot(*c, down)).fold(f64::NEG_INFINITY, f64::max);
-        let top = cs.iter().map(|c| dot(*c, down)).fold(f64::INFINITY, f64::min);
+        let bottom = cs
+            .iter()
+            .map(|c| dot(*c, down))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = cs
+            .iter()
+            .map(|c| dot(*c, down))
+            .fold(f64::INFINITY, f64::min);
         let centre = scale(crate::geom::add(lo, hi), 0.5);
         // the outside face below it, facing down as made, nearest first
         let below = infos
@@ -1004,8 +1016,7 @@ fn drain(
         let Some((face, fi)) = below else {
             return Vec::new();
         };
-        let Ok(written) =
-            crate::refwriter::write_face_reference(k, src, o, m.body, &[face as u32])
+        let Ok(written) = crate::refwriter::write_face_reference(k, src, o, m.body, &[face as u32])
         else {
             return Vec::new();
         };
@@ -1038,7 +1049,10 @@ fn drain(
         let at_text = if pts.len() == 1 {
             pt(pts[0])
         } else {
-            format!("[{}]", pts.iter().map(|p| pt(*p)).collect::<Vec<_>>().join(", "))
+            format!(
+                "[{}]",
+                pts.iter().map(|p| pt(*p)).collect::<Vec<_>>().join(", ")
+            )
         };
         stmts.push(format!(
             "hole {d_text} at: {at_text} on: {} depth: {}mm{link}",
@@ -1056,7 +1070,10 @@ fn drain(
             .map(|s| format!("\n{indent}{s}"))
             .collect::<String>(),
     });
-    let holes: usize = stmts.iter().map(|s| if s.contains(" at: [") { 2 } else { 1 }).sum();
+    let holes: usize = stmts
+        .iter()
+        .map(|s| if s.contains(" at: [") { 2 } else { 1 })
+        .sum();
     vec![Candidate {
         kind: "drain",
         edits,
@@ -1107,7 +1124,8 @@ fn lighten(
         return Vec::new();
     };
     let up = crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3]));
-    let planar = |fi: &&makeshift_kernel::FaceInfo| fi.surface == makeshift_kernel::SurfaceKind::Plane;
+    let planar =
+        |fi: &&makeshift_kernel::FaceInfo| fi.surface == makeshift_kernel::SurfaceKind::Plane;
     let Some((face, fi)) = infos
         .iter()
         .enumerate()
@@ -1120,9 +1138,12 @@ fn lighten(
         return Vec::new();
     };
     let process = m.process.name();
-    let rib_value = ["min_wall", "min_web"]
-        .into_iter()
-        .find(|v| matches!(m.process.value(v), Some(Ok(makeshift_make::Quantity::Length(_)))));
+    let rib_value = ["min_wall", "min_web"].into_iter().find(|v| {
+        matches!(
+            m.process.value(v),
+            Some(Ok(makeshift_make::Quantity::Length(_)))
+        )
+    });
     let Some(rib_value) = rib_value else {
         return Vec::new();
     };
@@ -1190,7 +1211,10 @@ fn lighten(
             kind: "lighten",
             edits,
             covers: at,
-            title: format!("lighten it with {}mm hex pockets", makeshift_make::num(cell)),
+            title: format!(
+                "lighten it with {}mm hex pockets",
+                makeshift_make::num(cell)
+            ),
             detail: format!("adds `{stmt}`"),
             geometry: true,
             rank: 0.0,

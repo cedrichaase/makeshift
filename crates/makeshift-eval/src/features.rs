@@ -951,7 +951,9 @@ impl Evaluator<'_> {
         let tip = self.opt_angle(args, "tip")?;
         if tip.is_some() && !matches!(style.as_str(), "clearance" | "tap") {
             return err(
-                format!("unsupported: `tip:` with `style: {style}` (a teardrop works for clearance and tap holes)"),
+                format!(
+                    "unsupported: `tip:` with `style: {style}` (a teardrop works for clearance and tap holes)"
+                ),
                 args.get("tip").expect("tip").1,
             );
         }

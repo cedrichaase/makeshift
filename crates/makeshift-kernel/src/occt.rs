@@ -447,7 +447,9 @@ impl Kernel for OcctKernel {
                 })
                 .collect();
             from_input.sort_unstable();
-            (0..n).filter(|f| from_input.binary_search(f).is_err()).collect()
+            (0..n)
+                .filter(|f| from_input.binary_search(f).is_err())
+                .collect()
         } else {
             history.operands[0]
                 .faces

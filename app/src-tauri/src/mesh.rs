@@ -243,6 +243,39 @@ pub struct EntityRow {
     pub rot: Option<RotRow>,
     /// Why a rectangle can't be rotated from the viewport.
     pub rot_note: Option<String>,
+    /// A `text`'s glyph contours (closed; its `path` is empty).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub glyphs: Vec<Vec<[f64; 2]>>,
+    /// A `text`'s values and how they are written (design doc §5.8).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextRow>,
+}
+
+/// A `text` entity: what it shows, and the literals editing it rewrites.
+/// A `*_note` says why its value can't be changed from the viewport.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TextRow {
+    pub string: String,
+    pub font: String,
+    /// Cap height (mm).
+    pub size: f64,
+    /// The anchor, `at:`.
+    pub at: [f64; 2],
+    /// Ink box: lower left, upper right.
+    pub bounds: [[f64; 2]; 2],
+    /// The string literal, quotes included.
+    pub string_span: Option<Span>,
+    pub string_note: Option<String>,
+    /// The `font:` literal, quotes included; `None` with no note: not written.
+    pub font_span: Option<Span>,
+    pub font_note: Option<String>,
+    pub size_lit: Option<NumSpan>,
+    pub size_note: Option<String>,
+    /// `at:`'s two literals; `None` with no note: not written (the origin).
+    pub at_lit: Option<[NumSpan; 2]>,
+    pub at_note: Option<String>,
+    /// Where a label that is not written goes.
+    pub insert_at: u32,
 }
 
 /// One point label: the value expression's span (`l1.end`, `~(30, 0)`)

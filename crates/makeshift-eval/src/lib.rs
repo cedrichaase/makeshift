@@ -261,6 +261,10 @@ pub struct SketchEntity {
     pub points: Vec<sketch::PointCtl>,
     /// A rectangle's `angle:` (design doc §5.5).
     pub rot: Option<Result<sketch::RotLit, String>>,
+    /// A `text`'s glyph contours, sampled (its `path` is empty).
+    pub glyphs: Vec<Vec<makeshift_kernel::Vec2>>,
+    /// How a `text` writes its string, font, size and anchor (design doc §5.8).
+    pub text: Option<Result<sketch::TextLits, String>>,
 }
 
 /// A profile entity something can be centred on, in sketch coordinates.
@@ -497,6 +501,12 @@ fn sketch_entities(r: &eval::SketchRec) -> Vec<SketchEntity> {
             closed: e.closed.is_some(),
             points: e.points.clone(),
             rot: e.rot.clone(),
+            glyphs: if e.kind == "text" {
+                e.glyphs.iter().map(sketch::Loop::samples).collect()
+            } else {
+                Vec::new()
+            },
+            text: e.text.clone(),
         })
         .collect()
 }

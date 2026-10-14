@@ -240,6 +240,19 @@ export async function recognizeStroke(points: [number, number][], grid: number, 
   return invoke<FreehandRow[]>("freehand", { points, grid, source });
 }
 
+/** The bundled fonts a `text` can use (spec §6.3), in the evaluator's order; just Inter outside Tauri. */
+export async function bundledFonts(): Promise<string[]> {
+  if (!inTauri) return ["Inter", "Inter Bold"];
+  return invoke<string[]>("fonts");
+}
+
+/** A bundled font's file, to show its name in its own face; null if there is none. */
+export async function fontFile(name: string): Promise<ArrayBuffer | null> {
+  if (!inTauri) return null;
+  const buf = await invoke<ArrayBuffer>("font_file", { name });
+  return buf.byteLength ? buf : null;
+}
+
 export async function easterEggs(): Promise<{ clippy: boolean }> {
   if (inTauri) return invoke<{ clippy: boolean }>("easter_eggs");
   return { clippy: new URLSearchParams(location.search).has("clippy") };

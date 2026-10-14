@@ -46,6 +46,7 @@ import { planFaceDrag } from "./face-push";
 import { applyChanges as applyTextChanges } from "./edge-ops";
 import { SketchTool } from "./sketch-tool";
 import { selftestLines } from "./selftest-lines";
+import { selftestText } from "./selftest-text";
 import type { PreviewResult } from "./preview-loop";
 import { attachPointerLog } from "./pointer-log";
 import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples";
@@ -1277,6 +1278,20 @@ async function main(): Promise<void> {
       },
       EXAMPLES[FILLET_DEMO],
     );
+    await quit();
+  } else if (bench === "selftest-text") {
+    exampleSwitched = true;
+    await selftestText(
+      {
+        viewport,
+        sketchTool,
+        doc: () => editor.view.state.doc.toString(),
+        setText: (t) => editor.setText(t),
+        current: () => current,
+        log,
+      },
+      EXAMPLES[FILLET_DEMO],
+    ).catch((e) => log(`SELFTEST-TEXT failed: ${e instanceof Error ? e.stack : e}`));
     await quit();
   } else if (bench === "selftest-visibility") {
     // Body visibility (design doc §4.5) on example 13, whose `cells` body is

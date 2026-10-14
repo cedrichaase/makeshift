@@ -394,8 +394,10 @@ line of text with its anchor at `p`:
   descender. So the text doesn't move when the string changes.
 - `font:` names a font **bundled with makeshift**. System fonts are never
   used, so the same text gives the same geometry everywhere (§1.7). The
-  bundled fonts are `"Inter"` (the default) and `"Inter Bold"`, Inter 4.1
-  under the SIL Open Font License. Names ignore case, and `"Inter Regular"`
+  bundled fonts are `"Inter"` (the default) and `"Inter Bold"`, Inter 4.1;
+  and, added 2026-10-14, `"IBM Plex Mono"`, `"Zilla Slab"`, `"Varela
+  Round"`, `"Bebas Neue"`, `"Allerta Stencil"` and `"Pacifico"`, all under
+  the SIL Open Font License. Names ignore case, and `"Inter Regular"`
   means `"Inter"`.
 - Kerning and ligatures are applied. A line break is `unsupported`.
 - Each glyph contour joins the containment classification as a separate
@@ -931,6 +933,9 @@ work.
 | Draw a shape on a face | Add an anonymous or named `sketch on: <ref>` inside that face's body, using the most stable reference (§8) |
 | File → Import SVG… | An `svg "<file>"` entity, relative to the document when the file is beside it: added to the sketch on the face in sketch mode, otherwise as a new top-level `sketch sketchN on: <plane>`. A drawing whose longer side is under 5 mm or over 200 mm gets `w:` / `h:` of 50 mm (added 2026-10-14) |
 | Drag a sketch region out of nothing | Wrap it in a new `body bodyN` with `extrude <profile> by: <d>` |
+| Place a text with the Text tool (click, or drag its height) | Add `text "Text" at: (x, y) size: <cap height>` as for a shape (`font:` when the last font picked isn't the default), then select the string so typing replaces it (added 2026-10-14) |
+| Edit a text's string, font or size in its bar | Rewrite that literal: the string (escaped, braces doubled), `font:` (inserted when missing), `size:`. A computed one is read-only (added 2026-10-14) |
+| Scale a text by a corner of its ink box | Rewrite `size:` and `at:` together, scaling about the opposite corner (about the anchor when `at:` is computed); insert a missing `at:` (added 2026-10-14) |
 | Drag a region **out of** a face | `extrude` (join) in the face's body |
 | Drag a region **into** a solid | `cut … depth: <d>`; passing all material snaps to `depth: through` |
 | Drag an `extrude` cap (`.end` / `.start`) | Edit that feature's `by:` |
@@ -1038,7 +1043,8 @@ Classes of error:
    `thread` feature that is cosmetic by default.
 7. ~~Default font~~ **Decided 2026-10-11:** Inter (OFL), bundled as
    `"Inter"` and `"Inter Bold"`. Fonts are referenced by name from the
-   bundled set only (§6.3). Loading font files from the project is still
+   bundled set only (§6.3); six more OFL fonts joined it on 2026-10-14 for
+   the app's font picker. Loading font files from the project is still
    open.
 8. **Assemblies / multi-part placement** for display (`place lid at: …`)
    versus export-only orientation.

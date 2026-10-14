@@ -155,6 +155,64 @@ fn point_ctls(args: &Args) -> Vec<PointCtl> {
         .collect()
 }
 
+/// A string written as one literal without interpolation: its range,
+/// quotes included.
+fn plain_string(e: &Expr) -> Option<makeshift_syntax::TextRange> {
+    let Expr::Literal(l) = e else { return None };
+    let t = l.token()?;
+    let s = t.text();
+    if t.kind() != SyntaxKind::STRING || s.len() < 2 || !s.ends_with('"') {
+        return None;
+    }
+    (!s.replace("{{", "").contains('{')).then(|| t.text_range())
+}
+
+/// What editing a `text` from the viewport rewrites (design doc §5.8).
+fn text_lits(args: &Args) -> sketch::TextLits {
+    let label = |name: &str| args.labels.iter().find(|l| l.name == name);
+    let string = args
+        .subject_expr
+        .as_ref()
+        .and_then(plain_string)
+        .ok_or_else(|| "the string is computed: change it in code".to_string());
+    let font = match label("font") {
+        None => Ok(None),
+        Some(l) => plain_string(&l.expr)
+            .map(Some)
+            .ok_or_else(|| "`font:` is computed: change it in code".to_string()),
+    };
+    let size = label("size")
+        .and_then(|l| plain(&l.lit))
+        .ok_or_else(|| "`size:` is computed: change it in code".to_string());
+    let at = match label("at") {
+        None => Ok(None),
+        Some(l) => match &l.lit {
+            Some(Lit::Tuple(v)) if v.len() == 2 => plain(&v[0]).zip(plain(&v[1])).map(Some),
+            _ => None,
+        }
+        .ok_or_else(|| "`at:` is computed: move it in code".to_string()),
+    };
+    let insert_at = args
+        .labels
+        .iter()
+        .filter(|l| l.name != "construction")
+        .map(|l| l.range.end())
+        .max()
+        .unwrap_or_else(|| {
+            args.subject
+                .as_ref()
+                .map_or(args.head_range, |(_, r)| *r)
+                .end()
+        });
+    sketch::TextLits {
+        string,
+        font,
+        size,
+        at,
+        insert_at,
+    }
+}
+
 /// What rotating a rectangle rewrites (design doc §5.5).
 fn rotation(args: &Args, pivot: Vec2) -> Result<RotLit, String> {
     let insert_at = args
@@ -318,6 +376,13 @@ impl Evaluator<'_> {
             e.size = size.clone();
             if !broadcast {
                 e.points = points.clone();
+            }
+            if args.head == "text" {
+                e.text = Some(if broadcast {
+                    Err("its `at:` is a list: change it in code".into())
+                } else {
+                    Ok(text_lits(&args))
+                });
             }
             if args.head == "rect" {
                 e.rot = Some(if broadcast {
@@ -733,7 +798,15 @@ impl Evaluator<'_> {
                     };
                     Box::new(Diagnostic::error(m, r))
                 })?;
-                sketch::text(id, frame, l.glyphs, l.bounds)
+                let font = text::canonical_font(&font).expect("laid out with it");
+                let props = sketch::Props::Text {
+                    bounds: l.bounds,
+                    string: string.to_string(),
+                    at,
+                    size,
+                    font,
+                };
+                sketch::text(id, frame, l.glyphs, props)
             }
             "svg" => self.svg_entity(args, id, frame, at_pt.unwrap_or([0.0, 0.0]))?,
             other => return err(format!("unknown entity `{other}`"), args.head_range),

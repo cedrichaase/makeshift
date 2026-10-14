@@ -394,6 +394,27 @@ async fn param_list(source: String) -> Vec<edit::ParamRow> {
     edit::params(&source)
 }
 
+/// The bundled fonts a `text` can use (spec §6.3), for the font picker.
+#[tauri::command]
+fn fonts() -> Vec<String> {
+    #[cfg(not(target_os = "ios"))]
+    return makeshift_eval::text::font_names().map(String::from).collect();
+    #[cfg(target_os = "ios")]
+    Vec::new()
+}
+
+/// A bundled font file, so the font picker can show each font in its own face.
+#[tauri::command]
+fn font_file(name: String) -> Response {
+    #[cfg(not(target_os = "ios"))]
+    return Response::new(makeshift_eval::text::font_data(&name).map(<[u8]>::to_vec).unwrap_or_default());
+    #[cfg(target_os = "ios")]
+    {
+        let _ = name;
+        Response::new(Vec::new())
+    }
+}
+
 #[tauri::command]
 async fn freehand(points: Vec<[f64; 2]>, grid: f64, source: String) -> Vec<edit::FreehandRow> {
     edit::freehand(&points, grid, &source)
@@ -492,6 +513,8 @@ pub fn run() {
             format_touched,
             param_list,
             freehand,
+            fonts,
+            font_file,
             easter_eggs::easter_eggs,
             bench_mesh,
             bench_mesh_json,

@@ -314,6 +314,18 @@ export class SketchTool implements PointerTool {
     return this.locked !== null;
   }
 
+  /** The sketch picked with Select, for Delete; null while a shape or chain is being drawn. */
+  get selectedSketch(): SketchRow | null {
+    return this.drawing || this.chain || this.moving?.started ? null : this.activeRow();
+  }
+
+  /** Forget the picked sketch (it was deleted). */
+  deselect(): void {
+    this.active = null;
+    this.picked = null;
+    this.redraw();
+  }
+
   /**
    * Enter sketch mode on a flat face (design doc §5.1). False for a curved
    * face; a flat face that can't be named yet says so and stays selected.

@@ -205,7 +205,7 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   drags its handle, checks the appended `fillet`, toggles to `chamfer`,
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), `selftest-move` (drags a sketch onto a face's
-  centre and another onto its centre line), `selftest-lines` (draws and
+  centre and another onto its centre line, then deletes one with Backspace), `selftest-lines` (draws and
   closes a triangle with the line tool, locks, drags and rotates, unlocks,
   draws on xz), `selftest-push` (pushes a chamfer face and re-pushes it,
   then moves and rotates the body with the gizmo, and undoes),

@@ -1,7 +1,7 @@
 // CodeMirror 6 editor for `.shift` source, plus the plumbing that lets the
 // viewport rewrite the text (spec §13: every gesture is a text edit).
 
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { bracketMatching, indentUnit } from "@codemirror/language";
 import { ChangeSet, EditorState, RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
@@ -518,6 +518,8 @@ export function createEditor(
       view.dispatch({
         changes,
         userEvent,
+        // a command of its own: never joined with an adjacent edit made just before or after
+        annotations: isolateHistory.of("full"),
         effects: EditorView.scrollIntoView(Math.min(changes.mapPos(plan[0].from), changes.newLength), { y: "nearest" }),
       });
     },

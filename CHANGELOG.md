@@ -7,6 +7,10 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Delete a selected sketch** (design doc §4.4). With a sketch picked in
+  the viewport (Select tool), Delete or Backspace removes its whole block
+  as one undoable edit, like Delete on a face's feature or a body. Uses of
+  its name are marked in the text with "delete dependants".
 - **All edges chip for faces** (design doc §3.3). With faces selected, the
   context bar offers **All edges** next to Whole feature / Edges between:
   it selects every edge around the selected faces, like Loop does from an
@@ -544,6 +548,9 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Delete and rename are their own undo step.** A delete or rename made
+  within half a second of a viewport edit next to it was undone together
+  with that edit; it is now always a separate step.
 - **Sketch drawing tools showed a hand cursor** over faces that can be
   pushed or pulled, because hovering reset the cursor to the push/pull
   `grab`. With Line, Rect or Circle armed the cursor is now a point (a dot

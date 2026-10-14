@@ -76,31 +76,30 @@ impl Evaluator<'_> {
                     ),
                 })
             }
-            "cut" | "hole" | "subtract" | "fillet" | "chamfer" | "intersect" | "push" => {
-                match &meta.name {
-                    Some(n) => {
-                        let refs = named(n);
-                        (!refs.is_empty()).then(|| {
-                            format!(
-                                "refer to the faces the `{op}` made instead: {}",
-                                refs.join(", ")
-                            )
-                        })
-                    }
-                    None => {
-                        let refs = named("");
-                        let list = if refs.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" ({})", refs.join(", "))
-                        };
-                        Some(format!(
-                            "bind the `{op}` at line {} (`{op}1 = {op} …`) to refer to the faces it made{list}",
-                            meta.line
-                        ))
-                    }
+            "cut" | "hole" | "subtract" | "fillet" | "chamfer" | "intersect" | "push"
+            | "pocket" | "dogbone" | "gusset" => match &meta.name {
+                Some(n) => {
+                    let refs = named(n);
+                    (!refs.is_empty()).then(|| {
+                        format!(
+                            "refer to the faces the `{op}` made instead: {}",
+                            refs.join(", ")
+                        )
+                    })
                 }
-            }
+                None => {
+                    let refs = named("");
+                    let list = if refs.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", refs.join(", "))
+                    };
+                    Some(format!(
+                        "bind the `{op}` at line {} (`{op}1 = {op} …`) to refer to the faces it made{list}",
+                        meta.line
+                    ))
+                }
+            },
             _ => None,
         }
     }
@@ -655,6 +654,9 @@ impl Evaluator<'_> {
             (Props::Arc { c, .. }, "center") | (Props::Circle { c, .. }, "center") => p2(*c),
             (Props::Arc { r, .. }, "r") | (Props::Circle { r, .. }, "r") => Value::len(*r),
             (Props::Circle { r, .. }, "d") => Value::len(2.0 * r),
+            (Props::Teardrop { c, .. }, "center") => p2(*c),
+            (Props::Teardrop { r, .. }, "r") => Value::len(*r),
+            (Props::Teardrop { r, .. }, "d") => Value::len(2.0 * r),
             (Props::Rect { .. }, "left" | "right" | "top" | "bottom") => edge(name),
             (Props::Rect { corners, .. }, "corners") => {
                 Value::list(corners.iter().map(|c| p2(*c)).collect())
@@ -1587,7 +1589,7 @@ fn entity_members(e: &Entity) -> &'static [&'static str] {
         Props::Point { .. } => &["x", "y", "bounds"],
         Props::Line { .. } => &["start", "end", "mid", "length", "angle", "bounds"],
         Props::Arc { .. } => &["start", "end", "center", "r", "bounds"],
-        Props::Circle { .. } => &["center", "d", "r", "bounds"],
+        Props::Circle { .. } | Props::Teardrop { .. } => &["center", "d", "r", "bounds"],
         Props::Rect { .. } => &[
             "left", "right", "top", "bottom", "corners", "center", "w", "h", "bounds",
         ],

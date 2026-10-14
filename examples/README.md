@@ -1,9 +1,9 @@
 # Example corpus
 
 Real maker parts written against [spec v0.1](../docs/language/spec.md).
-Nothing here can be rendered yet. They exist to stress-test the language
-design, and later they become the golden tests for the parser, formatter and
-evaluator.
+They stress-test the language design, they are the golden tests for the
+parser, formatter and evaluator, and they all render
+(`makeshift render examples/01_spacer.shift -o spacer.3mf`).
 
 All files parse, check and are fmt-clean:
 
@@ -33,6 +33,10 @@ makeshift fmt --check examples
 | `15_bearing_block` | 608 bearing block | manufacturing intent (§16): requirements, `require`, `for:` links before and after their requirement, an `fdm` target's values in geometry, `make` with a print orientation from `makeshift remedies` |
 | `16_tool_rack` | laser-cut screwdriver rack | a `laser` target (§16.3): stock, the plate thickness from `cutter.thickness`, `for:` on a value binding, a kerf-aware press fit; `make` writes SVG and DXF |
 | `17_bag_hook` | bag hook for a table edge | a machine profile (`fdm via: "creality/k1"`, bundled, §16.7): the materials, bed and `printer.hole_fit` / `printer.min_wall` come from the profile; a closed `polyline` side profile printed lying flat; `make` writes a 3MF with the slicer settings |
+| `18_keycap` | 1u MX keycap in resin | a `resin` target with a bundled profile (`resin via: "elegoo/saturn-4-ultra-16k"`, §16.8), `finish smooth` for a finer layer, a shelled cap with `min: printer.min_wall`, a cross socket widened by `printer.hole_fit`; `make` writes an STL |
+| `19_tool_tray` | chisel tray milled from plywood | a `cnc_router` target (§16.8) with stock, the plate thickness from `router.thickness`, pockets at a depth with corners rounded to `router.tool_r`, a through hole; `make` writes SVG, DXF with depth layers, and STEP |
+| `20_strap_clip` | strap keeper ordered in SLS nylon | a service profile (`service via: "generic/sls-pa12"`, §16.8): the wall's `min:` and the clearance come from the service, `quantity`, `make … finish: dyed_black`; `make` writes the service's uploads and an order sheet |
+| `21_motor_mount` | NEMA 17 motor bracket | the features remedies write (§6.3, §7.1): `gusset` in the inner corner, a `teardrop` boss hole that prints on its side, hex `pocket`s lightening the base, each linked with `for:` |
 
 ## What writing the corpus changed in the spec
 

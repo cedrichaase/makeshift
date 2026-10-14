@@ -266,9 +266,9 @@ fn service_info(raw: Option<RawService>, process: &str) -> Result<ServiceInfo, S
             return Err(format!("service.finishes: `{f}` is listed twice"));
         }
     }
-    if r.kerf_compensated && !matches!(process, "laser" | "cnc_router") {
+    if r.kerf_compensated && process != "laser" {
         return Err(format!(
-            "service.kerf_compensated is for laser and cnc_router services; this one is {process}"
+            "service.kerf_compensated is for laser services (a router has no kerf); this one is {process}"
         ));
     }
     Ok(ServiceInfo {

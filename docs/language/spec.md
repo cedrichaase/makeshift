@@ -365,6 +365,7 @@ and `d:` / `r:` / `w:` for single dimensions.
 | `line` | `from:` `to:` | `.start` `.end` `.mid` `.length` `.angle` |
 | `arc` | `from:` `to:` and one of `through:` / `r:`; or `at:` `r:` `start:` `end:` (angles) | `.start` `.end` `.center` `.r` |
 | `circle` | `at:` and `d:` or `r:` | `.center` `.d` `.r` |
+| `teardrop` | `at:` and `d:` or `r:`; `tip:` (default 90deg) `angle:` (default 45deg) `cap:` | `.center` `.d` `.r` |
 | `rect` | `at:` `size:` `anchor:` (default `center`) `round:` `angle:` | `.left` `.right` `.top` `.bottom` (edges, each with `.start` `.end` `.mid` `.length` `.angle`), `.corners` (bl, br, tr, tl), `.center` `.w` `.h`, `.inset(d)` |
 | `slot` | `from:` `to:` `w:` | `.start` `.end` |
 | `polygon` | `sides:` `at:` `d:` `across:` (`corners` default, or `flats`) `angle:` | `.corners` `.edges` |
@@ -451,6 +452,18 @@ w: 30mm` adds the filled shapes of an SVG file to the sketch:
   as islands). As a region-arithmetic operand it is its area.
   `.bounds` is the box around the placed shapes. `offset` of an `svg` is
   `unsupported`.
+
+**Teardrop** (decided 2026-10-14, phase 5 of ADR 0006). `teardrop at: p
+d: 8` is a circle drawn out to a point, the shape a printer makes a
+horizontal hole in without support: its two sides are tangent to the
+circle and meet at `angle:` from the point's axis (45deg, a printer's
+overhang limit), `r / sin(angle)` from the centre. `tip:` is the
+direction of the point in sketch coordinates (90deg is +v, which on a
+face of a body printed upright is up). `cap:`, a distance from the
+centre of at least `r`, cuts the point off flat there (a flat bridges a
+short way instead of coming to a point). `.d` and `.r` are the
+circle's, so the hole keeps its size; its swept faces are `.side(t)`
+like a circle's, `.side(t.left)` / `.right` / `.cap` for the point.
 
 **Rounded polylines** (decided 2026-10-12). `round: r` fillets every
 corner with radius `r`: every point of a closed polyline, the interior
@@ -582,6 +595,9 @@ body tray
 | `shell` | — | `thickness:` `open:` (faces to remove) | `.inner` |
 | `hole` | fastener or diameter | `at:` (point or list) `on:` (planar face) `depth:` (default `through`) `style:` `fit:` | `.walls` `.floors` |
 | `push` | planar face(s) | `by:` | `.end` (the moved faces) |
+| `pocket` | planar face(s) | `pattern:` (`hex` default, `grid`, `tri`) `cell:` `rib:` `depth:` (length or `through`) `margin:` (default `rib:`) `round:` `angle:` | `.walls` `.floors` |
+| `dogbone` | edges | `d:` | `.walls` |
+| `gusset` | edges | `size:` (length or `(a, b)`) `thickness:` `count:` (default 1) | `.slope` `.sides` |
 | `mirror` | — | `plane:` `keep:` (default `true`, union with the original) | — (earlier references cover both halves, §8) |
 | `join` / `subtract` / `intersect` | body | — | — |
 | `move` | — | `by:` (vec3) | — |
@@ -665,6 +681,35 @@ body tray
   flattened sphere is no longer `type: sphere`. Earlier references follow the
   scaled faces; the normal and surface-type check of the history guard
   does not apply across a `scale`.
+- *(2026-10-14, phase 5 of ADR 0006)* **`pocket`** lightens a plate. It
+  lays a pattern of cells over the face, centred on its outline's
+  bounds and turned by `angle:`: `hex` cells are hexagons `cell` across
+  their flats with points at top and bottom, `grid` cells squares of side
+  `cell`, `tri` cells triangles of side `cell`; neighbours are `rib`
+  apart everywhere. Only whole cells are cut: each keeps at least
+  `margin` from every edge of the face, its holes included, so a cell is
+  never clipped into a sliver. `round:` rounds the cells' corners (a
+  router's `tool_r`). The cells are cut `depth` into the material along
+  the face's inward normal, or `through`. A face where no cell fits is an
+  error that gives the face's size; more than 5000 cells is an error (a
+  size in the wrong unit).
+- *(2026-10-14)* **`dogbone`** relieves inner corners for a router: at
+  each straight edge where two flat faces meet in an inner corner, a
+  cylinder of diameter `d:` (usually `target.tool`) along the edge, its
+  centre `d / 2` from the corner on the bisector, so its rim passes
+  through the corner and a square part fits the pocket. An outer edge, a
+  curved edge or a curved face beside it is an error.
+- *(2026-10-14)* **`gusset`** fills an inner corner with a triangular
+  rib: at each straight edge between two flat faces that meet in an
+  inner corner, legs of `size:` along both faces (`(a, b)`: `a` along the
+  first face of the edge reference, `b` along the second), `thickness:`
+  across, centred on the edge; `count:` spreads several evenly along it
+  (the `i`th centred at `(i + 0.5) / count` of the edge). The rib is
+  joined. Outer edges, and gussets that don't fit along the edge, are
+  errors. `.slope` is the hypotenuse, `.sides` the triangular faces.
+- These three and `teardrop` were proposed as standard-library `def`s
+  once `use` exists (§15.5); they are built in instead, so remedies can
+  write them without deciding `use`. Their names stay if a library comes.
 - `loft` and `sweep` come later (v0.2).
 
 ---
@@ -1063,11 +1108,13 @@ Classes of error:
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
 14. **Manufacturing intent.** **Direction decided 2026-10-14** (ADR 0006,
-    `docs/research/manufacturing-intent.md`). Phases 1–3 are specified
+    `docs/research/manufacturing-intent.md`). Phases 1–4 are specified
     in §16 and implemented (2026-10-14): requirements, `for:`, `fdm` and
     `laser` targets, design rules, remedies, machine profiles, slicer
-    settings in the 3MF, order sheets, `make --pin`. Service profiles and
-    further processes follow. Requirements (`load`, `environment`, `cost`, …) are values.
+    settings in the 3MF, order sheets, `make --pin`, and (phase 4) the
+    `resin`, `cnc_router`, `sls` and `mjf` targets and service profiles
+    (§16.8). The features remedies want (phase 5) follow. Requirements
+    (`load`, `environment`, `cost`, …) are values.
     `for:` links any statement to the requirement it serves. Process
     targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
     derive materials and settings, but never change geometry implicitly.
@@ -1077,7 +1124,7 @@ Classes of error:
 
 ---
 
-## 16. Manufacturing intent (2026-10-14, phases 1–3)
+## 16. Manufacturing intent (2026-10-14, phases 1–4)
 
 What a part has to do and how it is made, written next to its geometry
 (ADR 0006, `docs/research/manufacturing-intent.md`). Phase 1 covers
@@ -1086,6 +1133,8 @@ material table, and `make`'s derivation. Phase 2 adds the processes'
 design rules (§16.5), remedies (§16.6), the `laser` process, and the
 files `make` writes. Phase 3 adds machine profiles (`via:`), slicer
 settings in the 3MF, order sheets and `makeshift make --pin` (§16.7).
+Phase 4 adds the `resin`, `cnc_router`, `sls` and `mjf` processes and
+service profiles (§16.8).
 
 **Everything here is optional.** A file without requirements, targets,
 `make` or `for:` is a plain geometry file: it evaluates, renders and
@@ -1157,8 +1206,9 @@ to a `def`, and it doesn't change what the statement does.
 ### 16.3 Targets and `make`
 
 A process command makes a `target`, a top-level value bound before the
-bodies that use it. There are two processes, `fdm` and `laser`
-(2026-10-14, phase 2). **`fdm`**:
+bodies that use it. The processes are `fdm` and `laser` (2026-10-14,
+phase 2), and `resin`, `cnc_router`, `sls` and `mjf` (phase 4, §16.8);
+`service` makes a target from a service profile (§16.8). **`fdm`**:
 
 ```
 printer = fdm nozzle: 0.4 enclosure: false materials: [pla, petg]
@@ -1203,7 +1253,7 @@ Its values: `.thickness`, `.kerf` and `.min_web` (the narrowest web
 between cuts the stock keeps sound) of its stock, which need a target
 with one stock (else an error says so); `.xy_tolerance`; `.process`.
 
-For both: In an
+For every process: in an
 expression a process name is that symbol, so `if target.process == fdm`
 works. Targets compare by identity, so they can be `param` options:
 
@@ -1220,8 +1270,9 @@ process's files, at top level, after the body. One `make` per body. Its
 overrides win over derivation. For `fdm`: `material:` (a material id the
 target has), `perimeters:` (1–50), `infill:` (percent), `layer:` (length)
 and `rotate:` (the print orientation, angles about x, then y, then z, as
-`export … rotate:`; it changes no geometry). For `laser`: `stock:`. A
-label of the other process is an error.
+`export … rotate:`; it changes no geometry). For `laser`: `stock:`. The
+phase 4 processes' labels are in §16.8, and a service's `make` also takes
+`finish:`. A `make` label the target's process doesn't take is an error.
 
 `makeshift render` writes, next to the source or into `--out-dir`, for
 an `fdm` make `<body>.3mf`, turned by `rotate:` and resting on the bed,
@@ -1229,8 +1280,12 @@ with the made settings per object (§16.7);
 for a `laser` make `<body>.svg` and `<body>.dxf` (R12, mm), the outline of
 the plate seen from its normal, inner contours first, with a comment
 naming the stock (and the profile with its hash) and that the kerf is not
-compensated. A target whose profile asks for one also gets
-`<body>.order.md` (§16.7). Without any
+compensated; for a `resin` make `<body>.stl`; for a `cnc_router` make
+`<body>.svg`, `<body>.dxf` and `<body>.step`; for an `sls` or `mjf`
+make `<body>.3mf`, without slicer settings; for a service the formats of
+its `upload` (§16.8). Meshes and STEP are turned by `rotate:` and rest on
+the bed. A target whose profile asks for one (a service's by default)
+also gets `<body>.order.md` (§16.7). Without any
 `export`, a body that has a `make` isn't also exported by default; an
 `export` and a `make` that write the same file are an error. With `-o`,
 `render` writes the exports as before and ignores `make`. `export` is
@@ -1300,11 +1355,28 @@ first face it is about, naming faces by their generator references
 | `laser/plate` | the body is a flat plate of constant thickness: every face parallel or perpendicular to its largest flat face, and the parallel ones at its top or bottom |
 | `laser/thickness` | the plate is as thick as the stock |
 | `laser/min_web` | the material between cuts is at least the stock's `min_web`, measured in the plate's plane |
+| `laser/min_hole` | only for stock with a `min_hole` (sheet metal, §16.8): every inner contour of the outline is at least that wide, its width the smallest of its extents in 8 directions 22.5deg apart (less 0.02mm) |
 | `laser/bed` | with `bed:`, the outline fits |
+| `resin/min_wall` | every wall at least `min_wall`, ray-cast as `fdm/min_wall` |
+| `resin/drain` | no closed voids: a connected part of the surface that encloses a negative volume (its normals point into a cavity) traps resin; the finding names its faces, its volume and its lowest point as printed |
+| `resin/bed` | with `bed:`, the turned body fits (it may turn about z) |
+| `cnc_router/2.5d` | it can be milled from the top with a flat end mill: every face horizontal or vertical (else they "slant"), no down-facing face above the bottom, and nothing above an up-facing or vertical face (a ray straight up meets no material: else an undercut) |
+| `cnc_router/thickness` | the plate (the body's height) is as thick as the stock, within 0.05mm |
+| `cnc_router/depth` | every pocket depth (from the top to its floor) and the through cut at most the tool's `flute` |
+| `cnc_router/corner` | on a horizontal slice through the middle of each band between the bottom, the floors and the top, every inner corner of the material has radius at least `tool_r` (with 3 % slack): a reflex turn above 0.9 rad is sharp (r 0), and a run of smaller turns is an arc of radius length ÷ angle. Every corner is a finding, without a cap |
+| `cnc_router/slot` | no gap across air narrower than the tool (horizontal rays from points on each wall, the narrowest per pair of faces, at most 5 findings), and no round hole smaller across than the tool |
+| `cnc_router/min_web` | as `laser/min_web`, in the xy plane, against the stock's `min_web` |
+| `cnc_router/bed` | with `bed:`, the plate fits the work area (it may turn about z) and is no thicker than the z clearance |
+| `sls/min_wall`, `mjf/min_wall` | every wall at least `min_wall`, ray-cast as `fdm/min_wall` |
+| `sls/escape`, `mjf/escape` | no closed cavities, found as for `resin/drain`: their unsintered powder stays trapped |
+| `sls/bed`, `mjf/bed` | with `bed:`, the body fits whichever way it is turned (its sorted sides fit the build volume's) |
 
-These are checks of what the process can make, not of strength (P4): a
-`load` stays unverified. With a `dir:`, its notes say how it runs to the
-layers as printed (across them, along them, or at an angle).
+The `resin`, `cnc_router`, `sls` and `mjf` rules are phase 4's (§16.8).
+A rule lists at most 3 thin walls, webs, small holes or cavities;
+`resin/drain` lists every void. These are checks of what the process can
+make, not of strength (P4): a `load` stays unverified. With a `dir:`,
+its notes say how it runs to the layers as printed (across them, along
+them, or at an angle).
 
 ### 16.6 Remedies (2026-10-14, phase 2)
 
@@ -1319,10 +1391,19 @@ changed to the target with `for:` (added to an existing `for:`).
 |---|---|
 | a thin wall or web | raise a length literal that measures the wall, or a `param` that drives it, by what is missing (rounded up to 0.1mm), and add `for: <target>` |
 | an overhang, or too big for the bed | `make … rotate:` with a quarter or half turn; first the turns that keep each `load`'s relation to the layers, then the lower ones. No geometry change |
-| the plate isn't as thick as the stock | each length literal equal to the plate's thickness becomes `<target>.thickness` (the stock's literal value in a `param` default, or when the target has several stocks), with `for: <target>` |
+| the plate isn't as thick as the stock (`laser`, `cnc_router`) | each length literal equal to the plate's thickness becomes `<target>.thickness` (the stock's literal value in a `param` default, or when the target has several stocks), with `for: <target>` |
+| an inner corner tighter than the router's tool (`cnc_router/corner`, phase 4) | one remedy for all the body's corners: a `fillet` literal smaller than `tool_r` that matches a measured corner radius (within 15 % + 0.05mm) is raised to `<target>.tool_r`, with `for: <target>`; and sharp corners get one `fillet <edges> r: <target>.tool_r for: <target>` after the body's last statement, on a verified edge reference (names it needs are added as for the GUI, §13). The raised literal ranks first; *(2026-10-14, phase 5)* last, `dogbone <edges> d: <target>.tool for: <target>` for corners a square part must fit |
+| an overhang of a hole printed on its side (`fdm/overhang`, phase 5) | every `circle` statement whose swept face overhangs becomes a `teardrop` (one rewrite for all), with `tip:` pointing up as made (after `make … rotate:`; left out when it is the default 90deg) and `for: <target>`. Circles in a horizontal plane are left alone. It ranks before the turns, which change the layers' relation to the loads |
 
-A body that isn't a plate gets no remedy: a laser-cut part is a
-different design (plates joined with slots), written as such.
+Remedies don't write `pocket` or `gusset` yet: no rule fails for a heavy
+plate or a weak corner (strength is unverified, P4).
+
+Thin walls (`resin`, `sls`, `mjf`) and router webs are thickened; a
+body too big for a resin printer, or a router body that some other
+quarter turn makes millable, is turned. A body that isn't a plate gets
+no remedy: a laser-cut part is a different design (plates joined with
+slots), written as such. Closed voids, slots, depths and powder-bed
+sizes have no remedy yet.
 Ids are `kind@line` (`orient@42`); a second remedy of the same kind on
 the same line gets `-2`.
 
@@ -1349,9 +1430,10 @@ cutter = laser via: "makerspace/epilog" stock: plywood_6mm
 A profile that isn't found is an error at the `via:` value, naming where
 it looked and the bundled ids. So are a profile for another process
 (``profile `creality/k1` is for fdm, not laser``), a TOML or schema error,
-and `kind = "service"` (`unsupported: service profiles`). A profile from
-the user directory gets a note in the report: a copy in `profiles/` next
-to the file would make it reproducible.
+and a service profile on a process command or a machine profile on
+`service` (§16.8; until phase 4, `kind = "service"` was unsupported). A
+profile from the user directory gets a note in the report: a copy in
+`profiles/` next to the file would make it reproducible.
 
 **Precedence:** the target's labels win over the profile
 (`fdm via: "creality/k1" nozzle: 0.6`). `materials:` and `stock:` narrow
@@ -1364,12 +1446,13 @@ in `[values]`.
 
 | Section | Keys |
 |---|---|
-| `[profile]` | `name`, `kind = "machine"`, `process = "fdm"` or `"laser"` (all required); `contact`; `order_sheet` (default false) |
-| `[machine]` | fdm: `bed = [x, y, z]`, `nozzle`, `enclosure`, `hardened_nozzle`, `xy_tolerance`, `max_bridge`. laser: `bed = [w, h]`, `xy_tolerance`, `kerf` |
+| `[profile]` | `name`, `kind = "machine"` or `"service"`, `process` (`"fdm"`, `"laser"`, and in phase 4 `"resin"`, `"cnc_router"`, `"sls"`, `"mjf"`) (all required); `contact`; `order_sheet` (default false for a machine, true for a service) |
+| `[machine]` | fdm: `bed = [x, y, z]`, `nozzle`, `enclosure`, `hardened_nozzle`, `xy_tolerance`, `max_bridge`. laser: `bed = [w, h]`, `xy_tolerance`, `kerf`. The phase 4 processes: §16.8 |
 | `[values]` | fdm: `min_wall` (default: three nozzle widths, so it follows `nozzle:`), `hole_fit`, `press_fit`, `max_overhang`. Any other lowercase name is a value of the target's own (`snap_clearance = 0.3` → `printer.snap_clearance`): a length, an angle (`"…deg"`) or a bool. A built-in value name can't be reused |
 | `[slicer]` | fdm: `printer`, `print`: the slicer's preset names |
-| `[[material]]` | fdm: `id`; `base` (the bundled id a new id starts from); `spool`; `price` (`"25EUR/kg"`, per `kg` `g` `cm3`); `slicer` (filament preset); `override = { … }` (the table's columns; `chemicals` is merged) |
-| `[[stock]]` | laser: `id` (a bundled stock, whose values are the defaults, or a new one, which then needs `material`, `thickness`, `kerf`, `min_web`); `thickness` (as measured); `kerf`; `min_web`; `sheet = [w, h]`; `price` (`"4EUR/sheet"`); `settings = { power, speed, passes }` |
+| `[[material]]` | fdm: `id`; `base` (the bundled id a new id starts from); `spool`; `price` (`"25EUR/kg"`, per `kg` `g` `cm3`); `slicer` (filament preset); `override = { … }` (the table's columns; `chemicals` is merged). Also resin, sls, mjf (§16.8): `base` and the id are bundled materials of the profile's process |
+| `[[stock]]` | laser: `id` (a bundled stock, whose values are the defaults, or a new one, which then needs `material`, `thickness`, `kerf`, `min_web`); `thickness` (as measured); `kerf`; `min_web`; `min_hole` (phase 4: turns on `laser/min_hole`); `sheet = [w, h]`; `price` (`"4EUR/sheet"`); `settings = { power, speed, passes }` (any keys: numbers, words or bools). Also cnc_router (§16.8), where a new id needs no `kerf` |
+| `[service]` | service profiles only (§16.8) |
 
 Listing materials (or stock) makes them the machine's set, and their
 order is the last tie-break. A bundled id with `base`, or an unknown id
@@ -1385,7 +1468,8 @@ Creality presets.
 its bytes (versions, not security), shown as 8 hex digits. The report's
 target line names it: `clip → fdm (profile creality/k1: Creality K1,
 bundled, a3f825a9)`, or with the file's path for a project or user
-profile.
+profile; a service's says `service <id>: …` (`keeper → sls (service
+generic/sls-pa12: Generic SLS service (PA12), bundled, …)`).
 
 **3MF settings.** An fdm `make`'s 3MF carries the made settings per
 object, for the slicers to apply on top of the user's own presets:
@@ -1412,5 +1496,233 @@ the files of the `make` statements only. `--pin` writes each `make`'s
 derived choices into it as labels it doesn't set yet (fdm `material:`
 `perimeters:` `infill:` `layer:`, laser `stock:`), formats and
 re-evaluates, and writes nothing unless the pinned source derives the same
-material and settings. Pinning fixes the choices, not the machine values:
-`printer.min_wall` still follows the profile.
+material and settings. Phase 4 pins resin `material:` `layer:`,
+cnc_router `stock:`, sls and mjf `material:`, and a service's `finish:`.
+Pinning fixes the choices, not the machine values: `printer.min_wall`
+still follows the profile.
+
+### 16.8 Resin, routers, powder-bed printing and services (2026-10-14, phase 4)
+
+Four more processes, and services. Their targets are built alike: from
+the profile's values (`via:`) or generic ones, then each label written
+on the target over them. `materials:` and `stock:` narrow, material and
+stock words, `.process`, a profile's own `[values]` and `param` options
+work as for `fdm` and `laser` (§16.3, §16.7). Each process has its own
+catalogue of the bundled table, and a `make` label it doesn't take is
+an error.
+
+**`resin`** prints photopolymer resin (MSLA, SLA):
+
+```
+printer = resin via: "elegoo/saturn-4-ultra-16k"
+```
+
+| Label | Default | |
+|---|---|---|
+| `materials:` | every bundled resin | what the machine has |
+| `layer:` | 0.05mm | the machine's layer height |
+| `hole_fit:` | 0.2mm | diametral hole allowance |
+| `press_fit:` | 0.05mm | press-fit allowance |
+| `clearance:` | 0.5mm | between moving parts, per side |
+| `xy_tolerance:` | 0.1mm | what it holds, ± |
+| `bed:` | not checked | build volume, `(211.68, 118.37, 220)` |
+| `via:` | | a machine profile; the other labels win over it |
+
+Its values: `.layer`, `.min_wall` (0.6mm, a wall standing on its own on
+a consumer MSLA printer), `.min_hole` (0.8mm), `.drain_d` (3.5mm, a drain
+hole), `.hole_fit`, `.press_fit`, `.clearance`, `.xy_tolerance`,
+`.process`. `min_wall`, `min_hole` and `drain_d` are set only by a
+profile.
+
+`make` takes `material:`, `layer:` and `rotate:`. The resin is filtered
+and ranked as in §16.4. The layer is the machine's, at most 0.03mm with
+`finish smooth`. The `exposure` setting says it comes from the resin's
+own slicer profile: it depends on the resin, its colour and the printer,
+so makeshift never derives it. A resin print is solid, so `weight` is
+met or violated; `finish` is unverified (supports leave marks: turn
+cosmetic faces away from them); a price estimate is without supports. It
+writes `<body>.stl`, which every resin slicer reads; no resin slicer
+reads settings embedded in a file, so they are in the report and on the
+order sheet.
+
+**`cnc_router`** mills a plate from the top (2.5D) with a flat end mill,
+from stock of the plate's full height: through cuts, and pockets at
+depths.
+
+```
+router = cnc_router via: "carbide3d/shapeoko-5-pro-4x4" stock: plywood_18mm
+```
+
+| Label | Default | |
+|---|---|---|
+| `stock:` | every bundled router stock | one id, or a list |
+| `tool:` | 6.35mm | the end mill's diameter |
+| `flute:` | 19mm | its cutting length: the deepest it cuts beside a wall |
+| `xy_tolerance:` | 0.2mm | what it holds, ± |
+| `bed:` | not checked | the work area and the z clearance, `(1237, 1237, 100)` |
+| `via:` | | a machine profile; the other labels win over it |
+
+Its values: `.thickness` and `.min_web` of its stock (one stock, else an
+error, as for `laser`), `.tool`, `.tool_r` (half the tool), `.flute`,
+`.xy_tolerance`, `.process`.
+
+`make` takes `stock:` and `rotate:` (which way up it is milled). The
+stock is chosen as for `laser`: as thick as the body (within 0.05mm),
+then by the requirements. Settings: `tool` (`6.35mm end mill, 19mm
+flute`), `depths` (`through 18mm; pocket 10mm`, deepest first) and
+`cut`, the profile stock's `settings`. With a profile the report shows
+the sheet and price, and aluminium gets a note (a single-flute bit,
+shallow passes, lubricant). `weight` is met or violated. Toolpaths, tabs
+and feeds stay in CAM, and no geometry changes for the tool: a corner
+that needs its radius says `target.tool_r` (§16.6).
+
+It writes `<body>.svg`, `<body>.dxf` and `<body>.step`. The SVG and DXF
+have one layer per operation and depth: `POCKET_<d>mm` for each pocket
+depth from the top, shallowest first (the boundary of its floor, seen
+from above), then `PROFILE_THROUGH_<t>mm` (the outline and the through
+holes, sliced just above the bottom). In the SVG each layer is a `<g
+id="…">`: a pocket layer is one path filled grey by depth, as Easel reads
+it (`255 × (1 − depth / thickness)`: white no cut, black through),
+`fill-rule="nonzero"` with the floor's holes wound the other way; the
+through layer strokes the outline and fills its holes black. The DXF is
+R12 in mm, as the laser's. A comment names the body, the stock, its
+thickness, the tool and the profile with its hash, and says that depths
+are from the top and that toolpaths and tabs are set in CAM. The STEP is
+the B-rep as made, for CAM that reads the floors from the solid
+(Fusion).
+
+**`sls`** and **`mjf`** print nylon in a powder bed, mostly at a
+service. The loose powder holds the part, so nothing needs support. The
+two share labels, values, rules and derivation, and differ in their
+names, catalogues and profiles.
+
+| Label | Default | |
+|---|---|---|
+| `materials:` | every bundled material of the process | what the machine or service has |
+| `xy_tolerance:` | 0.3mm | what it holds, ± |
+| `bed:` | not checked | build volume, `(340, 340, 600)` |
+| `via:` | | a machine profile; the other labels win over it |
+
+Its values: `.min_wall` (0.8mm), `.min_hole` (1.5mm), `.escape_d` (4mm,
+an escape hole for the powder), `.clearance` (0.5mm, between parts
+printed assembled), `.hole_fit` (0.3mm), `.xy_tolerance`, `.process`. All
+but `xy_tolerance` are set only by a profile.
+
+`make` takes `material:` and `rotate:`. The material is filtered and
+ranked as in §16.4. There are no settings: the layer and the orientation
+are the service's or the operator's, and a reason line says so. `weight`
+is met or violated (the part is solid); `finish` is unverified (the
+parts are matte and slightly grainy) unless a service's finish meets
+it. It writes `<body>.3mf`, without slicer settings.
+
+**Services.** `service via: "<id>"` makes a target from a service
+profile: someone else makes the part, from the files you upload.
+
+```
+shop = service via: "generic/sls-pa12"
+make keeper with: shop finish: dyed_black
+```
+
+A service profile has `kind = "service"` and the sections of a machine
+profile of its process, plus `[service]`. Its `process` is
+`target.process`. The service wraps a target of that process built from
+the same profile, so values, materials or stock, rules, derivation,
+remedies and `make` labels are that process's; one profile is one
+process. `service` takes `via:` (required) and `materials:` (printing
+processes) or `stock:` (laser, cnc_router), which narrow what the
+profile has; the other one is an error. Also errors: a service profile
+on a process command (``profile `generic/sls-pa12` is a service: someone
+else makes the part, so write `service via: "generic/sls-pa12"` ``), and
+a machine profile on `service` (``profile `creality/k1` is a machine,
+not a service: write `fdm via: "creality/k1"` ``).
+
+| `[service]` key | |
+|---|---|
+| `url` | for the order sheet; never fetched |
+| `upload` | what `make` writes for it, from `3mf` `stl` `step` `svg` `dxf`, each once; `svg` and `dxf` only from a process that writes them (laser, cnc_router), else an error naming what it can write. Default: the process's own outputs |
+| `finishes` | the finishes it offers, as names the language can write (`dyed_black`), each once; the first is the default |
+| `kerf_compensated` | laser services only (default false): the service offsets the cut itself |
+| `notes` | free text for the order sheet |
+
+Unknown keys are errors, and so is `[service]` in a machine profile.
+
+`make … finish: <id>` picks one of the service's `finishes`; an unknown
+one is an error that names them, or says the profile lists none.
+Without it the finish is derived: for `finish smooth` the first finish
+whose id contains `smooth`, else the first one. It is a setting, and it
+is pinned. `finish smooth` is met when the chosen finish smooths, else
+its note names the one that would. A `quantity` is met: the order sheet
+asks the service for it. With `kerf_compensated`, a laser service's
+`target.kerf` is 0, its `kerf` setting says the service compensates it,
+and the SVG/DXF comment says the files are at nominal size.
+
+A service writes an order sheet unless its profile sets `order_sheet =
+false`. Besides §16.7's rows it has `service` (for `machine`), `url`,
+`finish` (with the `finish` requirements it is for), `upload` (for
+`files`), with `kerf_compensated` a `size` row (the part at its nominal
+size; no `kerf` setting row), and `notes`.
+
+**Profiles** of the phase 4 processes, besides §16.7's sections:
+
+| Process | `[machine]` | built-in `[values]` | Materials, stock |
+|---|---|---|---|
+| resin | `bed = [x, y, z]`, `layer`, `xy_tolerance` | `min_wall` `min_hole` `drain_d` `hole_fit` `press_fit` `clearance` | `[[material]]`, whose `slicer` names the resin's slicer profile; `[slicer]` is an error |
+| cnc_router | `bed = [x, y, z]` (z: the clearance), `tool`, `flute`, `xy_tolerance` | none | `[[stock]]`; `settings` as `{ rpm, feed, pass }` |
+| sls, mjf | `bed = [x, y, z]`, `xy_tolerance` | `min_wall` `min_hole` `escape_d` `clearance` `hole_fit` | `[[material]]` |
+
+Other `[values]` keys are the target's own values, as in §16.7.
+
+**Bundled profiles**, from the makers' pages and the services' design
+guides (checked 2026-10-14, named in each file):
+
+- `elegoo/saturn-4-ultra-16k` (resin): build volume 211.68 × 118.37 ×
+  220, layer 0.05mm, `xy_tolerance` 0.1mm; any resin.
+- `anycubic/photon-mono-m7-pro` (resin): 223 × 126 × 230, layer 0.05mm,
+  `xy_tolerance` 0.1mm; any resin.
+- `carbide3d/shapeoko-5-pro-4x4` (cnc_router): work area 1237 × 1237,
+  100mm clearance, 6.35mm tool, 19mm flute, `xy_tolerance` 0.2mm; stock
+  `plywood_12mm` `plywood_18mm` `mdf_12mm` `hdpe_12mm` `aluminium_6mm`
+  with starting feeds (`rpm`, `feed`, `pass`).
+- `sienci/longmill-mk2-48x30` (cnc_router): 1280 × 872, 114mm clearance,
+  the same tool; `plywood_12mm` `plywood_18mm` `mdf_12mm` `hdpe_12mm`.
+- `generic/sls-pa12` (service, sls): upload `3mf` `step`; finishes `raw`
+  `dyed_black` `vapor_smoothed`; build volume 340 × 340 × 600,
+  `xy_tolerance` 0.3mm, `min_wall` 0.8, `min_hole` 1.5, `escape_d` 4,
+  `clearance` 0.5, `hole_fit` 0.3; `pa12` `pa11` `tpu_88a`.
+- `generic/mjf-pa12` (service, mjf): as `generic/sls-pa12`, with build
+  volume 370 × 274 × 370 and finishes `raw_grey` `dyed_black`
+  `vapor_smoothed`.
+- `generic/sheet-metal` (service, laser): upload `dxf`; finishes `raw`
+  `deburred` `powder_coat`; `kerf_compensated`; bed 1100 × 750,
+  `xy_tolerance` 0.13mm; stock `al5052_1_6mm` `al5052_3_2mm`
+  `steel_1_5mm` `steel_3mm` `ss304_1_5mm` with `min_web` and `min_hole`
+  equal to the thickness, and `acrylic_3mm` with both 3mm.
+
+The generic services are what the guides agree on, not one company, and
+carry no prices (they change): a project copy adds its service's values
+and quote.
+
+**Bundled materials and stock** (the `makeshift 0.1` table):
+
+- Resins: `resin_standard`, `resin_tough` (ABS-like), `resin_washable`
+  (water-washable; absorbs water even when cured), `resin_flexible`
+  (80A), `resin_high_temp`. All UV poor and without `contact` (only
+  certified products are food or skin safe); `temp_max` is a continuous
+  service temperature, well below the heat deflection temperature.
+- Routed: `hdpe` (UV-stabilised sheet, food and skin), `hardwood`
+  (beech), `aluminium_6061` (routable with care: low ease); birch
+  plywood, MDF and acrylic are routed too. Stock `plywood_6mm`
+  `plywood_12mm` `plywood_18mm` `mdf_6mm` `mdf_12mm` `mdf_18mm`
+  `hdpe_6mm` `hdpe_12mm` `acrylic_6mm` `hardwood_18mm` `aluminium_6mm`,
+  without kerf; `min_web` max(3mm, t / 2) for wood and MDF, 3mm for HDPE
+  and acrylic, 2mm for aluminium.
+- Powder bed: `pa12` (nylon 12), `pa11` (tougher), `tpu_88a`; skin
+  contact, food contact only by a service's `override` (it depends on
+  the service's certificate).
+- Sheet metal for laser services: `aluminium_5052`, `steel_mild`
+  (moisture poor: it rusts unless coated), `stainless_304` (food and
+  skin). There is no bundled stock of them, so a plain `laser` target
+  never offers them.
+
+Stock rows list the processes they are for, so `laser` and `cnc_router`
+each offer their own; `plywood_6mm` and `mdf_6mm` are both.

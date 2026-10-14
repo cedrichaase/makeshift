@@ -61,6 +61,7 @@ fn check_prints_the_intent_report_only_for_intent_files() {
                 "18_keycap.shift",
                 "19_tool_tray.shift",
                 "20_strap_clip.shift",
+                "21_motor_mount.shift",
             ]
             .iter()
             .any(|e| p.ends_with(e))

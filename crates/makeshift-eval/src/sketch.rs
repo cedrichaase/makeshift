@@ -254,6 +254,12 @@ pub enum Props {
         b: Vec2,
         w: f64,
     },
+    /// A circle with a point (§6.3): `tip` is the point's direction, radians.
+    Teardrop {
+        c: Vec2,
+        r: f64,
+        tip: f64,
+    },
     Polygon {
         corners: Vec<Vec2>,
     },
@@ -979,6 +985,102 @@ pub fn circle(id: u32, frame: Frame, c: Vec2, r: f64) -> Result<Entity, String> 
         Some(l),
         vec![],
         Props::Circle { c, r },
+    ))
+}
+
+/// `teardrop` (§6.3, 2026-10-14): a circle of radius `r` at `c` drawn out
+/// to a point in direction `tip` (radians), its two sides tangent to the
+/// circle at `angle` (radians) from the tip's axis, so a printer bridges
+/// nothing at the top of a horizontal hole. `cap`, a distance from the
+/// centre of at least `r`, cuts the point off flat.
+pub fn teardrop(
+    id: u32,
+    frame: Frame,
+    c: Vec2,
+    r: f64,
+    tip: f64,
+    angle: f64,
+    cap: Option<f64>,
+) -> Result<Entity, String> {
+    if r <= 0.0 {
+        return Err("teardrop diameter must be positive".into());
+    }
+    if !(angle > 1e-6 && angle < std::f64::consts::FRAC_PI_2 - 1e-6) {
+        return Err("teardrop angle: between 0 and 90deg".into());
+    }
+    let reach = r / angle.sin();
+    let dir = |a: f64| [a.cos(), a.sin()];
+    let at = |a: f64, d: f64| add2(c, mul2(dir(a), d));
+    // the sides touch the circle where their normal points at the centre
+    let side = std::f64::consts::FRAC_PI_2 - angle;
+    let (t1, t2) = (at(tip + side, r), at(tip - side, r));
+    let t = |p: &str| Entity::tag(id, p);
+    let mut segs = vec![PSeg::Arc {
+        a: t1,
+        m: at(tip + std::f64::consts::PI, r),
+        b: t2,
+        tag: t("arc"),
+    }];
+    let point = at(tip, reach);
+    match cap {
+        Some(k) if k < r - 1e-9 => {
+            return Err(format!(
+                "teardrop cap: {} is inside the circle; it must be at least r ({})",
+                crate::value::fmt_num(k),
+                crate::value::fmt_num(r)
+            ));
+        }
+        Some(k) if k < reach - 1e-9 => {
+            // where the sides cross the cap line, `k` from the centre
+            let along = |p: Vec2| {
+                let d = sub2(p, c);
+                d[0] * tip.cos() + d[1] * tip.sin()
+            };
+            let cut = |a: Vec2| {
+                let s = (k - along(a)) / (reach - along(a));
+                add2(a, mul2(sub2(point, a), s))
+            };
+            let (c2, c1) = (cut(t2), cut(t1));
+            if len2(sub2(c2, t2)) > 1e-9 {
+                segs.push(PSeg::Line {
+                    a: t2,
+                    b: c2,
+                    tag: t("right"),
+                });
+            }
+            segs.push(PSeg::Line {
+                a: c2,
+                b: c1,
+                tag: t("cap"),
+            });
+            if len2(sub2(t1, c1)) > 1e-9 {
+                segs.push(PSeg::Line {
+                    a: c1,
+                    b: t1,
+                    tag: t("left"),
+                });
+            }
+        }
+        _ => {
+            segs.push(PSeg::Line {
+                a: t2,
+                b: point,
+                tag: t("right"),
+            });
+            segs.push(PSeg::Line {
+                a: point,
+                b: t1,
+                tag: t("left"),
+            });
+        }
+    }
+    Ok(entity(
+        id,
+        "teardrop",
+        frame,
+        Some(Loop::Path(segs)),
+        vec![],
+        Props::Teardrop { c, r, tip },
     ))
 }
 

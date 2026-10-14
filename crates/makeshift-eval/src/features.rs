@@ -6,14 +6,15 @@ use std::rc::Rc;
 
 use makeshift_kernel::naming::compose;
 use makeshift_kernel::{
-    BoolOp, Fate, KernelError, OpResult, OperandHistory, Plane, Region, RegionLoop, RegionOp, Seg,
-    ShapeId, SurfaceKind, Transform, Vec2, Vec3,
+    BoolOp, CurveKind, Fate, KernelError, OpResult, OperandHistory, Plane, Region, RegionLoop,
+    RegionOp, Seg, ShapeId, SurfaceKind, Transform, Vec2, Vec3,
 };
 use makeshift_syntax::TextRange;
 
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, LabelSource, StepMeta};
 use crate::geom::{self, Frame, cross};
+use crate::pocket;
 use crate::sketch::{self, Item, Props};
 use crate::value::{FaceSet, FeatureRef, Value};
 
@@ -391,6 +392,9 @@ impl Evaluator<'_> {
             "scale" => self.scale(body, args),
             "join" | "subtract" | "intersect" => self.body_bool(body, args),
             "push" => self.push(body, args),
+            "pocket" => self.pocket(body, args),
+            "dogbone" => self.dogbone(body, args),
+            "gusset" => self.gusset(body, args),
             other => err(format!("unknown feature `{other}`"), args.head_range),
         }
     }
@@ -1246,6 +1250,390 @@ impl Evaluator<'_> {
         ends.dedup();
         c.named = vec![("end".into(), ends)];
         self.commit(body, c, "push", args, vec![])
+    }
+
+    /// `pocket <face> pattern: hex cell: rib: depth: margin:` (§7.1,
+    /// 2026-10-14): lightening pockets, every whole cell of the pattern
+    /// that keeps `margin` from the face's edges, cut `depth` into the
+    /// material along the face's inward normal.
+    fn pocket(&mut self, body: usize, args: &Args) -> EResult<Value> {
+        let Some(shape) = self.bodies[body].timeline.current() else {
+            return err("`pocket` before any material", args.head_range);
+        };
+        let (sv, sr) = self.subject(args)?;
+        let Value::Faces(fs) = sv else {
+            return err(
+                format!("`pocket` takes a planar face, found {}", sv.type_name()),
+                sr,
+            );
+        };
+        let fs = self.faces_now(fs, sr)?;
+        if fs.body != body {
+            return err("this face belongs to another body", sr);
+        }
+        let (frame, _) = self.plane_of(sv, sr, "pocket")?;
+        let pattern = match args.get("pattern") {
+            Some((v, r)) => self.to_symbol(v, r, &["hex", "grid", "tri"])?.to_string(),
+            None => "hex".into(),
+        };
+        let len = |ev: &Self, name: &str| -> EResult<Option<(f64, TextRange)>> {
+            match args.get(name) {
+                Some((v, r)) => Ok(Some((ev.to_length(v, r)?, r))),
+                None => Ok(None),
+            }
+        };
+        let (cell, cr) = len(self, "cell")?.ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                "`pocket` needs `cell:`, the size of one pocket",
+                args.head_range,
+            ))
+        })?;
+        let (rib, rr) = len(self, "rib")?.ok_or_else(|| {
+            Box::new(Diagnostic::error(
+                "`pocket` needs `rib:`, the wall between pockets",
+                args.head_range,
+            ))
+        })?;
+        let margin = len(self, "margin")?.map_or(rib, |m| m.0);
+        let round = len(self, "round")?.map_or(0.0, |m| m.0);
+        let angle = self.opt_angle(args, "angle")?.unwrap_or(0.0);
+        if cell <= 0.0 {
+            return err("`pocket cell:` must be positive", cr);
+        }
+        if rib <= 0.0 {
+            return err("`pocket rib:` must be positive", rr);
+        }
+        if margin < 0.0 || round < 0.0 {
+            return err("`margin:` and `round:` can't be negative", args.range);
+        }
+        // the face's outline in its frame
+        let polys = self
+            .k
+            .edge_polylines(shape, 0.02, 0.05)
+            .map_err(|e| self.kfail(args, &[], e))?;
+        let mut bound: Vec<(Vec2, Vec2)> = Vec::new();
+        for &f in &fs.faces {
+            for e in self
+                .k
+                .face_edges(shape, f)
+                .map_err(|e| self.kfail(args, &[], e))?
+            {
+                if let Some(pl) = polys.get(e as usize) {
+                    for w in pl.windows(2) {
+                        bound.push((frame.project(w[0]), frame.project(w[1])));
+                    }
+                }
+            }
+        }
+        if bound.is_empty() {
+            return err("`pocket`: the face has no outline", sr);
+        }
+        let cells = pocket::cells(&pattern, cell, rib, round, angle, margin, &bound)
+            .map_err(|m| Diagnostic::error(m, args.range))?;
+        if cells.is_empty() {
+            let (lo, hi) = pocket::bounds(&bound);
+            return Err(Box::new(
+                Diagnostic::error(
+                    format!(
+                        "no whole {pattern} cell of {} fits {} from the face's edges",
+                        crate::value::fmt_num(cell),
+                        crate::value::fmt_num(margin)
+                    ),
+                    args.range,
+                )
+                .with_help(format!(
+                    "the face is {} × {}mm; make `cell:` or `margin:` smaller",
+                    crate::value::fmt_num((hi[0] - lo[0]).round()),
+                    crate::value::fmt_num((hi[1] - lo[1]).round())
+                )),
+            ));
+        }
+        let depth = match args.get("depth") {
+            Some((Value::Through, _)) => None,
+            Some((v, r)) => {
+                let d = self.to_length(v, r)?;
+                if d <= 0.0 {
+                    return err("`pocket depth:` must be positive", r);
+                }
+                Some(d)
+            }
+            None => {
+                return err(
+                    "`pocket` needs `depth:`, a length or `through`",
+                    args.head_range,
+                );
+            }
+        };
+        let l = depth.unwrap_or_else(|| self.through_len(body, frame.origin));
+        let mut loops = Vec::new();
+        let mut program = Vec::new();
+        for (i, c) in cells.into_iter().enumerate() {
+            loops.push(RegionLoop::Path(c));
+            program.push(RegionOp::Loop(i as u32));
+            if i > 0 {
+                program.push(RegionOp::Disjoint);
+            }
+        }
+        let region = Region { loops, program };
+        let main = ["cell", "depth"];
+        let mut tool = self
+            .k
+            .extrude_region(&frame.plane(), &region, -l, 0.0)
+            .map_err(|e| self.kfail(args, &main, e))?;
+        let mut named: Named = Vec::new();
+        for (k, f) in tool.named.drain(..) {
+            let role = match k.as_str() {
+                "end" if depth.is_some() => "floors",
+                "start" | "end" => continue,
+                _ => "walls",
+            };
+            merge_named(&mut named, vec![(role.into(), f)]);
+        }
+        for role in ["walls", "floors"] {
+            if !named.iter().any(|(k, _)| k == role) {
+                named.push((role.into(), vec![]));
+            }
+        }
+        tool.named = named;
+        let mut c = self.composite(body);
+        c.tool(self, BoolOp::Cut, tool)
+            .map_err(|e| self.kfail(args, &main, e))?;
+        self.commit(body, c, "pocket", args, vec![])
+    }
+
+    /// The two faces either side of each edge, with their outward normals.
+    fn edge_sides(&self, shape: ShapeId, edges: &[u32]) -> Result<Vec<[u32; 2]>, KernelError> {
+        let n = self.k.faces(shape)?.len();
+        let mut sides: Vec<Vec<u32>> = vec![Vec::new(); edges.len()];
+        for f in 0..n as u32 {
+            for e in self.k.face_edges(shape, f)? {
+                if let Some(i) = edges.iter().position(|&x| x == e)
+                    && !sides[i].contains(&f)
+                {
+                    sides[i].push(f);
+                }
+            }
+        }
+        Ok(sides
+            .into_iter()
+            .map(|s| {
+                [
+                    s.first().copied().unwrap_or(u32::MAX),
+                    s.get(1).copied().unwrap_or(u32::MAX),
+                ]
+            })
+            .collect())
+    }
+
+    /// A straight edge between two planar faces that meet in an inner
+    /// corner: its ends, its direction and the faces' outward normals.
+    fn inner_corner(
+        &self,
+        shape: ShapeId,
+        e: u32,
+        sides: [u32; 2],
+        what: &str,
+        r: TextRange,
+    ) -> EResult<(Vec3, Vec3, [Vec3; 2], [Vec3; 2])> {
+        let fail = |m: String| Box::new(Diagnostic::error(m, r));
+        let edges = self.k.edges(shape).map_err(|e| fail(e.message))?;
+        let faces = self.k.faces(shape).map_err(|e| fail(e.message))?;
+        let ei = &edges[e as usize];
+        if ei.curve != CurveKind::Line {
+            return Err(fail(format!(
+                "`{what}` works on straight edges; this one is curved"
+            )));
+        }
+        let [fa, fb] = sides;
+        let (Some(a), Some(b)) = (faces.get(fa as usize), faces.get(fb as usize)) else {
+            return Err(fail(format!("`{what}`: an edge without two faces")));
+        };
+        if a.surface != SurfaceKind::Plane || b.surface != SurfaceKind::Plane {
+            return Err(fail(format!(
+                "`{what}` needs flat faces on both sides of the edge"
+            )));
+        }
+        let dir = geom::normalize(geom::sub(ei.p1, ei.p0)).unwrap_or([0.0, 0.0, 1.0]);
+        // in each face, the way away from the edge
+        let away = |f: &makeshift_kernel::FaceInfo| {
+            let d = geom::normalize(cross(dir, f.normal)).unwrap_or([1.0, 0.0, 0.0]);
+            if geom::dot(geom::sub(f.centroid, ei.mid), d) < 0.0 {
+                geom::scale(d, -1.0)
+            } else {
+                d
+            }
+        };
+        let (da, db) = (away(a), away(b));
+        // an inner corner: each face rises from the other on the air side
+        if geom::dot(db, a.normal) <= 1e-6 || geom::dot(da, b.normal) <= 1e-6 {
+            return Err(Box::new(
+                Diagnostic::error(
+                    format!("`{what}` works on inner corners; this edge is an outer one"),
+                    r,
+                )
+                .with_help("an outer edge is rounded with `fillet` or `chamfer`"),
+            ));
+        }
+        Ok((ei.p0, ei.p1, [da, db], [a.normal, b.normal]))
+    }
+
+    /// `dogbone <edges> d:` (§7.1, 2026-10-14): at each inner corner, a
+    /// round relief of diameter `d` (the router's tool) whose rim passes
+    /// through the corner, so a square part fits into a milled pocket.
+    fn dogbone(&mut self, body: usize, args: &Args) -> EResult<Value> {
+        let edges = self.subject_edges(body, args)?;
+        let (dv, dr) = self.need(args, "d")?;
+        let d = self.to_length(dv, dr)?;
+        if d <= 0.0 {
+            return err("`dogbone d:` must be positive", dr);
+        }
+        let shape = self.bodies[body].timeline.current().expect("non-empty");
+        let sr = self.subject(args)?.1;
+        let sides = self
+            .edge_sides(shape, &edges)
+            .map_err(|e| self.kfail(args, &[], e))?;
+        let main = ["d"];
+        let r = d / 2.0;
+        let mut tools = Vec::new();
+        for (&e, s) in edges.iter().zip(&sides) {
+            let (p0, p1, _, [na, nb]) = self.inner_corner(shape, e, *s, "dogbone", sr)?;
+            let bis = geom::normalize(geom::add(na, nb)).unwrap_or(na);
+            let axis = geom::sub(p1, p0);
+            let h = geom::norm(axis);
+            let base = geom::add(p0, geom::scale(bis, r));
+            let t = self
+                .k
+                .cylinder(base, geom::scale(axis, 1.0 / h), r, h)
+                .map_err(|e| self.kfail(args, &main, e))?;
+            tools.push(t);
+        }
+        let mut c = self.composite(body);
+        for mut t in tools {
+            let side = t.named("side").unwrap_or(&[]).to_vec();
+            t.named = vec![("walls".into(), side)];
+            c.tool(self, BoolOp::Cut, t)
+                .map_err(|e| self.kfail(args, &main, e))?;
+        }
+        self.commit(body, c, "dogbone", args, vec![])
+    }
+
+    /// `gusset <edges> size: thickness:` (§7.1, 2026-10-14): a triangular
+    /// rib in each inner corner, `size` along both faces (or `(a, b)`),
+    /// `thickness` across, centred on the edge; `count:` spreads several
+    /// evenly along it.
+    fn gusset(&mut self, body: usize, args: &Args) -> EResult<Value> {
+        let edges = self.subject_edges(body, args)?;
+        let (zv, zr) = self.need(args, "size")?;
+        let (a, b) = match zv {
+            Value::Num(_) => {
+                let s = self.to_length(zv, zr)?;
+                (s, s)
+            }
+            _ => {
+                let t = self.tuple_n(zv, 2, zr, "size:")?;
+                (self.to_length(&t[0], zr)?, self.to_length(&t[1], zr)?)
+            }
+        };
+        if a <= 0.0 || b <= 0.0 {
+            return err("`gusset size:` must be positive", zr);
+        }
+        let (tv, tr) = self.need(args, "thickness")?;
+        let t = self.to_length(tv, tr)?;
+        if t <= 0.0 {
+            return err("`gusset thickness:` must be positive", tr);
+        }
+        let count = match args.get("count") {
+            Some((v, r)) => {
+                let n = self.to_count(v, r)?;
+                if n == 0 {
+                    return err("`gusset count:` must be at least 1", r);
+                }
+                n
+            }
+            None => 1,
+        };
+        let shape = self.bodies[body].timeline.current().expect("non-empty");
+        let sr = self.subject(args)?.1;
+        let sides = self
+            .edge_sides(shape, &edges)
+            .map_err(|e| self.kfail(args, &[], e))?;
+        let main = ["size", "thickness"];
+        let mut tools = Vec::new();
+        for (&e, s) in edges.iter().zip(&sides) {
+            let (p0, p1, [da, db], _) = self.inner_corner(shape, e, *s, "gusset", sr)?;
+            let axis = geom::sub(p1, p0);
+            let len = geom::norm(axis);
+            if t > len / count as f64 + 1e-9 {
+                return err(
+                    format!(
+                        "{count} gusset(s) of {} don't fit along this {}mm edge",
+                        crate::value::fmt_num(t),
+                        crate::value::fmt_num((len * 100.0).round() / 100.0)
+                    ),
+                    tr,
+                );
+            }
+            let dir = geom::scale(axis, 1.0 / len);
+            for i in 0..count {
+                let at = geom::add(p0, geom::scale(dir, len * (i as f64 + 0.5) / count as f64));
+                let plane = Plane {
+                    origin: geom::sub(at, geom::scale(dir, t / 2.0)),
+                    normal: dir,
+                    u_axis: da,
+                };
+                let v = cross(dir, da);
+                let q = [geom::dot(db, da) * b, geom::dot(db, v) * b];
+                // the two legs overlap the faces a little, so the rib fuses
+                let tag = |s: &str| s.to_string();
+                let segs = vec![
+                    Seg::Line {
+                        a: [0.0, 0.0],
+                        b: [a, 0.0],
+                        tag: tag("foot"),
+                    },
+                    Seg::Line {
+                        a: [a, 0.0],
+                        b: q,
+                        tag: tag("slope"),
+                    },
+                    Seg::Line {
+                        a: q,
+                        b: [0.0, 0.0],
+                        tag: tag("back"),
+                    },
+                ];
+                let region = Region {
+                    loops: vec![RegionLoop::Path(segs)],
+                    program: vec![RegionOp::Loop(0)],
+                };
+                let tool = self
+                    .k
+                    .extrude_region(&plane, &region, t, 0.0)
+                    .map_err(|e| self.kfail(args, &main, e))?;
+                tools.push(tool);
+            }
+        }
+        let mut c = self.composite(body);
+        for mut tool in tools {
+            let mut named: Named = Vec::new();
+            for (k, f) in tool.named.drain(..) {
+                let role = match k.as_str() {
+                    "slope" => "slope",
+                    "start" | "end" => "sides",
+                    _ => continue,
+                };
+                merge_named(&mut named, vec![(role.into(), f)]);
+            }
+            tool.named = named;
+            c.tool(self, BoolOp::Fuse, tool)
+                .map_err(|e| self.kfail(args, &main, e))?;
+        }
+        let merged = self
+            .k
+            .unify(c.shape.expect("shape"))
+            .map_err(|e| self.kfail(args, &main, e))?;
+        c.unary(merged);
+        self.commit(body, c, "gusset", args, vec![])
     }
 
     fn mirror(&mut self, body: usize, args: &Args) -> EResult<Value> {

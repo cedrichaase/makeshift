@@ -38,7 +38,7 @@ pub fn sheet(p: &dyn Process, job: &Job, d: &Derivation, files: &[String]) -> St
         _ => None,
     });
     rows.push(("quantity", quantity.unwrap_or(1).to_string()));
-    let noun = if d.process == "laser" {
+    let noun = if matches!(d.process, "laser" | "cnc_router") {
         "stock"
     } else {
         "material"
@@ -76,7 +76,12 @@ pub fn sheet(p: &dyn Process, job: &Job, d: &Derivation, files: &[String]) -> St
             presets.push(format!("print \"{x}\""));
         }
         if let Some(x) = d.slicer_filament.as_ref() {
-            presets.push(format!("filament \"{x}\""));
+            let what = if d.process == "resin" {
+                "resin"
+            } else {
+                "filament"
+            };
+            presets.push(format!("{what} \"{x}\""));
         }
         if !presets.is_empty() {
             rows.push(("slicer", presets.join(", ")));

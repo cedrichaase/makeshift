@@ -80,6 +80,18 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                 Fix::Thicken { measured, needed } => {
                     thicken(src, tree, *measured, *needed, m.target.as_deref())
                 }
+                Fix::Orient if f.rule == "fdm/overhang" => {
+                    // a hole printed on its side: a teardrop first, it
+                    // keeps the orientation the loads were written for
+                    let faces: Vec<u32> = d
+                        .findings()
+                        .filter(|g| g.rule == "fdm/overhang")
+                        .flat_map(|g| g.faces.iter().copied())
+                        .collect();
+                    let mut c = teardrop(k, src, tree, &outcome, mi, &faces);
+                    c.extend(orient(tree, &outcome, mi));
+                    c
+                }
                 Fix::Orient => orient(tree, &outcome, mi),
                 Fix::Thickness {
                     measured,
@@ -612,7 +624,133 @@ fn radius(
         rank: 1.0,
         rotate: None,
     });
+    // where a square part must fit: dogbones instead of rounded corners
+    if let Some(t) = target {
+        let stmt = format!("dogbone {} d: {t}.tool for: {t}", written.reference);
+        let mut edits: Vec<Edit> = written
+            .bindings
+            .iter()
+            .map(|b| Edit {
+                range: TextRange::empty(b.at),
+                insert: b.text.clone(),
+            })
+            .collect();
+        edits.push(Edit {
+            range: TextRange::empty(at.end()),
+            insert: format!("\n{indent}{stmt}"),
+        });
+        out.push(Candidate {
+            kind: "dogbone",
+            edits,
+            covers: at,
+            title: format!(
+                "relieve {} inner corner{} with dogbones",
+                sharp.len(),
+                if sharp.len() == 1 { "" } else { "s" }
+            ),
+            detail: format!(
+                "adds `{stmt}`: the tool cuts past each corner, so a square part fits in it"
+            ),
+            geometry: true,
+            rank: 2.0,
+            rotate: None,
+        });
+    }
     out
+}
+
+/// Holes printed on their side whose tops overhang (§16.6, phase 5): each
+/// `circle` that swept one of `faces` becomes a `teardrop` pointing up as
+/// made, all in one rewrite.
+fn teardrop(
+    k: &dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    mi: usize,
+    faces: &[u32],
+) -> Vec<Candidate> {
+    let m = &o.makes[mi];
+    let up = crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3]));
+    let Ok(origins) = o.bodies[m.body].timeline.face_origins(k) else {
+        return Vec::new();
+    };
+    let mut stmts: Vec<(TextRange, f64)> = Vec::new();
+    for &f in faces {
+        for origin in origins.get(f as usize).into_iter().flatten() {
+            let Some((id, "circle")) = origin
+                .key
+                .split_once('.')
+                .and_then(|(id, part)| Some((id.parse::<u32>().ok()?, part)))
+            else {
+                continue;
+            };
+            let Some(dims) = o.entity_dims.get(&id).filter(|d| d.kind == "circle") else {
+                continue;
+            };
+            // up, seen in the sketch: where the point goes
+            let (u, v) = (
+                crate::geom::dot(up, dims.frame.u),
+                crate::geom::dot(up, dims.frame.v),
+            );
+            if (u * u + v * v).sqrt() < 0.5 || stmts.iter().any(|(s, _)| *s == dims.stmt) {
+                continue;
+            }
+            stmts.push((dims.stmt, v.atan2(u).to_degrees()));
+        }
+    }
+    if stmts.is_empty() {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for (stmt, tip) in &stmts {
+        let Some(node) = tree.descendants().find(|n| trim(n) == *stmt) else {
+            return Vec::new();
+        };
+        let Some(head) = node
+            .descendants()
+            .filter_map(ast::Command::cast)
+            .next()
+            .and_then(|c| c.head())
+            .filter(|h| h.text() == "circle")
+        else {
+            return Vec::new();
+        };
+        edits.push(Edit {
+            range: head.text_range(),
+            insert: "teardrop".into(),
+        });
+        let tip = (tip * 1e6).round() / 1e6;
+        if (tip - 90.0).abs() > 1e-9 {
+            edits.push(Edit {
+                range: TextRange::empty(stmt.end()),
+                insert: format!(" tip: {}deg", makeshift_make::num(tip)),
+            });
+        }
+        if let Some(t) = m.target.as_deref()
+            && let Some(l) = link(src, &node, t)
+        {
+            edits.push(l);
+        }
+    }
+    let first = stmts[0].0;
+    vec![Candidate {
+        kind: "teardrop",
+        edits,
+        covers: first,
+        title: format!(
+            "make {} a teardrop pointing up as printed",
+            if stmts.len() == 1 {
+                "the hole".to_string()
+            } else {
+                format!("{} holes", stmts.len())
+            }
+        ),
+        detail: "its top rises at 45deg instead of bridging, so it prints without support; the circle's size stays".into(),
+        geometry: true,
+        rank: 0.0,
+        rotate: None,
+    }]
 }
 
 fn orient(tree: &SyntaxNode, o: &Outcome, mi: usize) -> Vec<Candidate> {

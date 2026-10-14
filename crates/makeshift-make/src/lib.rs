@@ -410,7 +410,9 @@ pub struct Finding {
 pub enum Fix {
     /// A wall is `measured` thick and must be `needed`.
     Thicken { measured: f64, needed: f64 },
-    /// Turning the body for making could fix it (`make … rotate:`).
+    /// Turning the body for making could fix it (`make … rotate:`); for
+    /// `fdm/overhang` a hole drawn as a `circle` can also become a
+    /// `teardrop`.
     Orient,
     /// An inner corner has radius `measured` (0: sharp) and needs `needed`
     /// (a router's tool radius): a fillet of `value` (a target value,

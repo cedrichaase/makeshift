@@ -1,10 +1,13 @@
 # 0006 — Manufacturing intent: requirements, process targets, `for:` links
 
 - Status: accepted. Phase 1 (language core and `fdm` derivation),
-  phase 2 (design rules, remedies, the `laser` process, `make` outputs)
-  and phase 3 (machine profiles, 3MF slicer settings, order sheets,
-  `make --pin`) are implemented and specified in spec §16 (2026-10-14);
-  later phases are still a strawman.
+  phase 2 (design rules, remedies, the `laser` process, `make` outputs),
+  phase 3 (machine profiles, 3MF slicer settings, order sheets,
+  `make --pin`) and phase 4 (the `resin`, `cnc_router`, `sls` and `mjf`
+  processes, service profiles) are implemented and specified in spec §16
+  (2026-10-14), and phase 5 (`teardrop`, `pocket`, `dogbone`, `gusset`
+  as built-in features, spec §6.3, §7.1, and the remedies that write
+  them) too (2026-10-14).
 - Date: 2026-10-14
 
 ## Context

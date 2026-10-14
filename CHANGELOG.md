@@ -153,6 +153,89 @@ yet, so changes are grouped by date until 0.1.0.
   - Not yet: service profiles (phase 4), a printer preset in the 3MF,
     `cost low` ranked by profile prices, the profile hash in the 3MF, the
     app searching the user's profile directory, the app's Fix panel.
+- **Manufacturing intent, phase 4** (spec §16.8): resin, CNC routing,
+  powder-bed printing and services. Still optional: plain files are
+  unchanged.
+  - **`resin` targets** (`printer = resin via:
+    "elegoo/saturn-4-ultra-16k"`): five bundled resins (standard, tough,
+    water-washable, flexible, high-temp), values `printer.min_wall`,
+    `.min_hole`, `.drain_d`, `.hole_fit`, `.clearance`, a layer that
+    `finish smooth` makes finer, and exposure left to the resin's slicer
+    profile. Rules `resin/min_wall`, `resin/drain` (closed voids that
+    trap resin, with where to drain them) and `resin/bed`. `make` writes
+    `<body>.stl`.
+  - **`cnc_router` targets** (`router = cnc_router via:
+    "carbide3d/shapeoko-5-pro-4x4" stock: plywood_18mm`): 2.5D plates
+    milled from the top, stock chosen by the plate's thickness, values
+    `router.thickness`, `.tool`, `.tool_r`, `.flute`. Rules
+    `cnc_router/2.5d` (slanted faces, undercuts), `/thickness`,
+    `/depth` (against the flute), `/corner` (inner corners against the
+    tool's radius), `/slot`, `/min_web`, `/bed`. `make` writes
+    `<body>.svg` (Easel-style grey fills by depth), `<body>.dxf` (layers
+    `POCKET_<d>mm`, `PROFILE_THROUGH_<t>mm`) and `<body>.step`;
+    toolpaths and tabs stay in CAM. New router stock (plywood, MDF and
+    hardwood 12–18mm, HDPE, acrylic, aluminium 6061).
+  - **`sls` and `mjf` targets**: PA12, PA11 and TPU 88A; values
+    `.min_wall`, `.min_hole`, `.escape_d`, `.clearance`, `.hole_fit`;
+    rules `<process>/min_wall`, `/escape` (closed cavities keep their
+    powder), `/bed` (in any orientation). `make` writes `<body>.3mf`.
+  - **Service profiles** (`kind = "service"`, `shop = service via:
+    "generic/sls-pa12"`): a profile of one process plus `[service]`
+    (`url`, `upload`, `finishes`, `kerf_compensated`, `notes`). The
+    service wraps that process's target; `materials:` / `stock:`
+    narrow it, and `make … finish: dyed_black` picks a finish (derived
+    for `finish smooth`, and pinned). Services write an order sheet by
+    default, with the url, finish, upload files and notes. A service
+    profile on a process command, or a machine profile on `service`, is
+    an error that says which to write.
+  - **`laser/min_hole`** for stock with a `min_hole` (sheet metal), and
+    `kerf_compensated` laser services, for which `target.kerf` is 0 and
+    the files are at nominal size.
+  - **Corner remedy:** `makeshift remedies` fixes a router's tight
+    inner corners in one step: a fillet of `router.tool_r` after the
+    body's last statement on a verified edge reference, or a fillet
+    radius that is too small raised to it, with `for:`. Thicken, orient
+    and thickness remedies apply to the new rules too.
+  - **Bundled profiles:** `elegoo/saturn-4-ultra-16k`,
+    `anycubic/photon-mono-m7-pro` (resin), `carbide3d/shapeoko-5-pro-4x4`,
+    `sienci/longmill-mk2-48x30` (cnc_router), and the generic services
+    `generic/sls-pa12`, `generic/mjf-pa12` and `generic/sheet-metal`
+    (aluminium 5052, mild and stainless steel, acrylic), without prices.
+  - **`makeshift-make` API:** `Process::outputs()` returns a `Vec`, with
+    a new `Output::Step`; the `Configure` trait (`labels`, `generic`,
+    `from_profile`, `set`, with `LabelKind` / `LabelValue`) builds the
+    new targets; `Process::check_finish`, `Overrides::finish`,
+    `Fix::Radius`; stock rows have `processes` and `min_hole`;
+    `geometry::closed_voids`; `Profile::kind` and `Profile::service`.
+  - New `examples/18_keycap.shift` (resin, `finish smooth`),
+    `19_tool_tray.shift` (cnc_router pockets rounded to `router.tool_r`)
+    and `20_strap_clip.shift` (an SLS service with `finish:`). No
+    existing example's geometry changed.
+  - Not yet: resin cupping and suction, remedies for drain and escape
+    holes and for slots, floor webs under router pockets, tabs, several
+    processes in one service profile, prices in the bundled service
+    profiles, the app's Fix panel.
+- **Manufacturing intent, phase 5: the features remedies want** (spec
+  §6.3, §7.1, §16.6). Built in, since `use` (§15.5) is still open:
+  - **`teardrop`**, a sketch entity: a circle drawn out to a point
+    (`tip:` its direction, default up the sketch; `angle:` 45deg; `cap:`
+    cuts the point flat), so a hole printed on its side needs no support.
+    `.d` and `.r` are the circle's.
+  - **`pocket <face> pattern: hex|grid|tri cell: rib: depth: margin:
+    round: angle:`** lightens a plate with whole cells only, each
+    `margin` from the face's edges and holes; `.walls`, `.floors`.
+  - **`dogbone <edges> d:`** relieves a router's inner corners so a
+    square part fits; **`gusset <edges> size: thickness: count:`** fills
+    inner corners with triangular ribs (`.slope`, `.sides`).
+  - **Remedies:** an `fdm/overhang` of a sideways hole drawn as a
+    `circle` becomes a `teardrop` pointing up as printed (ranked before
+    turning the part); a router's sharp corners get `dogbone … d:
+    <target>.tool` as an alternative to the fillet.
+  - New `examples/21_motor_mount.shift`: a NEMA 17 bracket with gussets,
+    a teardrop boss hole and hex pockets. No existing example changed.
+  - Not yet: remedies that write `pocket` or `gusset` (no rule fails for
+    a heavy plate or a weak corner), T-bones, `hole … style: teardrop`,
+    teardrops in the app's sketch tools.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

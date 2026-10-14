@@ -24,8 +24,7 @@ use crate::eval::{Args, Evaluator, erange};
 use crate::value::{Dim, Num, Value};
 
 /// Applies a service's `materials:` or `stock:` ids through a setter.
-type Narrow<'a> =
-    dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()> + 'a;
+type Narrow<'a> = dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()> + 'a;
 
 /// A requirement made by a requirement command.
 #[derive(Clone, Debug)]

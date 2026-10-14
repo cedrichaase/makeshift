@@ -720,7 +720,8 @@ with anything that actually computes with them.
    - Remedies: thicken (literal or param, rounded up to 0.1mm),
      orient (`make … rotate:`, which phase 1 didn't have), thickness
      (`cutter.thickness`). Teardrops and chamfers wait for phase 5's
-     features; the note's §7.1 remedy 1 is not offered yet.
+     features; the note's §7.1 remedy 1 is not offered yet (teardrops
+     came with phase 5; chamfers still wait).
    - Value bindings needed `for:` for the thickness remedy
      (`t = cutter.thickness for: cutter`): a grammar fix.
    - Not yet: the app's Fix panel (the CLI and `--json` are there), arcs
@@ -766,8 +767,79 @@ with anything that actually computes with them.
      profile hash in the 3MF (the order sheet and SVG/DXF record it), the
      app searching the user's profile directory, the app's Fix panel.
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).
+   **Done 2026-10-14** (spec §16.8). Settled on the way:
+   - The new processes share one **generic configure path**
+     (`Configure`): the target starts from its profile or generic
+     values, and each label is converted by its kind and set over them.
+     `fdm` and `laser` keep their own label code.
+   - **Services wrap a process:** a service profile is a machine profile
+     of one process plus `[service]`, and `service via:` builds that
+     process's target from it and wraps it, adding the upload formats,
+     `finish:` and the order sheet's rows. One profile is one process;
+     its `process` is `target.process`. A service profile on a process
+     command, and a machine profile on `service`, are errors.
+   - **Kerf is compensated by services** that say so
+     (`kerf_compensated`, laser only: a router has no kerf): the files are the
+     part at its nominal size and `target.kerf` is 0. A makerspace laser
+     still never compensates (P1).
+   - **Resin writes STL**, and its settings go in the report and the
+     order sheet: no resin slicer (Chitubox, Lychee, PrusaSlicer SLA,
+     UVtools) reads settings embedded in a file. **Exposure is never
+     derived**: it depends on the resin, its colour and the printer, so
+     it comes from the resin's own slicer profile.
+   - **Router outputs:** the SVG and DXF have one layer per operation
+     and depth, `POCKET_<d>mm` and `PROFILE_THROUGH_<t>mm`; the SVG fills
+     pockets grey by depth as Easel reads them (no evenodd, so a floor's
+     holes are wound the other way), and the STEP is for CAM that reads
+     floors from the solid (Fusion). There is no universal depth
+     convention: Carbide Create, VCarve and Fusion keep the layers, and
+     depths are set per toolpath by hand.
+   - **Corners are measured on slices** through the middle of each band
+     between the bottom, the floors and the top, so a fillet's or a
+     floor's edges don't count as corners. Corner findings are
+     **uncapped**, so one remedy (a fillet of `tool_r` on all sharp
+     corners, or a raised fillet radius) fixes them all.
+   - **Generic service profiles** (`generic/sls-pa12`,
+     `generic/mjf-pa12`, `generic/sheet-metal`) carry what the design
+     guides of JLC3DP, Xometry, Protolabs, Shapeways, SendCutSend,
+     Ponoko and OSH Cut agree on, and **no prices**: they change, and a
+     project copy adds its quote. Sheet metal has no bundled stock, so a
+     plain `laser` target never offers it.
+   - **Voids** (resin drain, powder escape) are the connected parts of
+     the surface that enclose a negative volume: their normals point
+     into the cavity.
+   - Not yet: resin cupping and peel suction (a hollow open toward the
+     vat), remedies for drain or escape holes and for slots, floor webs
+     under router pockets, tabs (CAM's job), dogbones (phase 5), several
+     processes in one service profile, prices in the bundled service
+     profiles, the app's Fix panel. Laser, router and powder profiles
+     ignore a `[slicer]` table, which resin's reject.
 5. **New features remedies want:** `pocket … pattern:`, library
    `gusset` / `dogbone` / `teardrop` (after `use`).
+   **Done 2026-10-14** (spec §6.3, §7.1, §16.6). Settled on the way:
+   - **Built in, not library `def`s:** `use` is still open (spec §15.5,
+     the user's to decide), and remedies need the features now. The names
+     stay if a library comes.
+   - `teardrop` is a sketch entity (a circle with a point, `tip:`
+     `angle:` `cap:`), not a `hole` style: holes printed on their side are
+     mostly drawn in sketches, and the remedy rewrites the `circle`
+     statement in place, keeping its size and its name.
+   - `pocket` cuts **whole cells only**, each `margin` from every edge of
+     the face: no slivers to print or mill, at the cost of an uneven border.
+     The pattern is centred on the face's bounds, so it doesn't jump when
+     the face grows on one side only.
+   - `dogbone` puts the relief on the corner's bisector (the classic
+     dogbone); T-bones (relief along one face) wait.
+   - `gusset` legs follow the two faces, so it works on corners that
+     aren't square.
+   - Remedies: the overhang of a sideways hole → `teardrop` (ranked
+     before turning the part, which changes the loads' relation to the
+     layers); a router's sharp corners → `dogbone` as the last
+     alternative to filleting.
+   - Not yet: remedies that write `pocket` (for `weight`/`cost`) or
+     `gusset` (for a `load`): no rule fails for them, strength is
+     unverified (P4); T-bones; `hole … style: teardrop` for fastener
+     holes; teardrops in the app's sketch tools.
 
 ## 11. Decisions (user, 2026-10-14)
 

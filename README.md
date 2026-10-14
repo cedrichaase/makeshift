@@ -10,7 +10,7 @@ Targets macOS, Linux and iPadOS (pen-first), and maybe other tablets and the
 web. The text format is meant to be easy for LLMs to read and write.
 
 Status: **early prototype**.
-- `makeshift render` turns all 13 corpus examples into watertight
+- `makeshift render` turns all 21 corpus examples into watertight
   3MF/STL files, or STEP from the B-rep.
 - The macOS app evaluates as you type. In the viewport you can push/pull
   faces, fillet and chamfer edges, sketch rectangles, circles and line

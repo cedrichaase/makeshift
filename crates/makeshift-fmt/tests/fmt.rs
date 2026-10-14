@@ -23,6 +23,29 @@ fn check(input: &str, want: &str) {
     assert_eq!(out, format!("{H}{want}"), "\ninput:\n{input}\ngot:\n{out}");
 }
 
+// ------------------------------------------------------------ intent §16 --
+
+#[test]
+fn for_links_go_last() {
+    check(
+        "body b\n  fillet e for: shelf r: 2\n  shelf = load 80N duty: cyclic dir: -z on: f\n",
+        "body b\n  fillet e r: 2 for: shelf\n  shelf = load 80N on: f dir: -z duty: cyclic\n",
+    );
+    // after unknown labels too, and on keyword statements and macro calls
+    check(
+        "param w = 5 for: b.shelf max: 8 min: 2\nexport b for: printer file: \"b.3mf\"\nstandoff for: x h: 3\n",
+        "param w = 5 min: 2 max: 8 for: b.shelf\nexport b file: \"b.3mf\" for: printer\nstandoff h: 3 for: x\n",
+    );
+    check(
+        "make b material: petg with: printer for: [shelf, printer]\n",
+        "make b with: printer material: petg for: [shelf, printer]\n",
+    );
+    check(
+        "temperature max: 60degC min: -20degC\n",
+        "temperature min: -20degC max: 60degC\n",
+    );
+}
+
 // ---------------------------------------------------------------- spacing --
 
 #[test]

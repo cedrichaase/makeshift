@@ -14,9 +14,11 @@ pub struct NumLit {
     pub value: f64,
     /// The unit suffix as written (`""` for a bare number).
     pub unit: String,
-    /// One unit in the base unit of its dimension (mm or degrees).
+    /// One unit in the base unit of its dimension (mm, degrees, N, N·mm, g
+    /// or degC).
     pub base: f64,
-    /// `length`, `angle` or `number`.
+    /// `length`, `angle`, `number`, `force`, `torque`, `mass` or
+    /// `temperature`.
     pub dim: &'static str,
 }
 
@@ -56,6 +58,12 @@ pub fn unit(suffix: &str) -> Option<(f64, &'static str)> {
         "deg" => (1.0, "angle"),
         "rad" => (180.0 / std::f64::consts::PI, "angle"),
         "turn" => (360.0, "angle"),
+        "N" => (1.0, "force"),
+        "kN" => (1000.0, "force"),
+        "Nm" => (1000.0, "torque"),
+        "g" => (1.0, "mass"),
+        "kg" => (1000.0, "mass"),
+        "degC" => (1.0, "temperature"),
         _ => return None,
     })
 }

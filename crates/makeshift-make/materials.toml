@@ -1,0 +1,140 @@
+# The bundled material table (ADR 0006, research note §3.4), versioned
+# with the language: a file's `makeshift 0.1` header pins this table.
+#
+# Values are conservative, generic figures for ranking and filtering, not
+# datasheets. A machine profile (phase 3) can override them with its own.
+# Quantities follow the language: a bare number is mm, any other unit is a
+# string with its suffix.
+#
+# - temp_max / temp_min: continuous service temperature (not print
+#   temperature). Below temp_min the material gets brittle.
+# - uv, moisture, chemicals: none | poor | fair | good. A hard requirement
+#   needs at least `fair`; `fair` is reported.
+# - contact: what the material itself permits. makeshift can't certify a
+#   printed part (layer lines, nozzle, colourants).
+# - stiffness, toughness, ease, cost: relative 1–5 scores (cost: 1 is
+#   cheapest), for ranking only, never shown as engineering values.
+# - needs: what the machine must have: `enclosure`, `hardened_nozzle`.
+#
+# The order of the entries is the final tie-break.
+
+version = "0.1"
+
+[[material]]
+id = "pla"
+name = "PLA"
+processes = ["fdm"]
+density = "1.24g/cm3"
+temp_max = "50degC"
+temp_min = "-10degC"
+uv = "poor"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "fair", water = "fair", cleaner = "fair" }
+contact = ["food", "skin"]
+stiffness = 4
+toughness = 2
+ease = 5
+cost = 1
+needs = []
+
+[[material]]
+id = "petg"
+name = "PETG"
+processes = ["fdm"]
+density = "1.27g/cm3"
+temp_max = "70degC"
+temp_min = "-20degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "good", acetone = "poor", water = "good", cleaner = "good" }
+contact = ["food", "skin"]
+stiffness = 3
+toughness = 4
+ease = 4
+cost = 2
+needs = []
+
+[[material]]
+id = "asa"
+name = "ASA"
+processes = ["fdm"]
+density = "1.07g/cm3"
+temp_max = "90degC"
+temp_min = "-30degC"
+uv = "good"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+toughness = 3
+ease = 2
+cost = 3
+needs = ["enclosure"]
+
+[[material]]
+id = "abs"
+name = "ABS"
+processes = ["fdm"]
+density = "1.04g/cm3"
+temp_max = "85degC"
+temp_min = "-20degC"
+uv = "poor"
+moisture = "good"
+chemicals = { oil = "good", fuel = "poor", ipa = "fair", acetone = "poor", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 3
+toughness = 3
+ease = 2
+cost = 2
+needs = ["enclosure"]
+
+[[material]]
+id = "tpu"
+name = "TPU 95A"
+processes = ["fdm"]
+density = "1.21g/cm3"
+temp_max = "60degC"
+temp_min = "-30degC"
+uv = "fair"
+moisture = "good"
+chemicals = { oil = "good", fuel = "fair", ipa = "fair", acetone = "poor", water = "good", cleaner = "good" }
+contact = ["skin"]
+stiffness = 1
+toughness = 5
+ease = 2
+cost = 3
+needs = []
+
+[[material]]
+id = "pa"
+name = "PA (nylon)"
+processes = ["fdm"]
+density = "1.14g/cm3"
+temp_max = "90degC"
+temp_min = "-30degC"
+uv = "fair"
+moisture = "poor"
+chemicals = { oil = "good", fuel = "good", ipa = "good", acetone = "good", water = "fair", cleaner = "good" }
+contact = ["skin"]
+stiffness = 3
+toughness = 5
+ease = 1
+cost = 4
+needs = ["enclosure"]
+
+[[material]]
+id = "pc"
+name = "PC"
+processes = ["fdm"]
+density = "1.20g/cm3"
+temp_max = "110degC"
+temp_min = "-30degC"
+uv = "fair"
+moisture = "fair"
+chemicals = { oil = "good", fuel = "poor", ipa = "fair", acetone = "poor", water = "good", cleaner = "fair" }
+contact = ["skin"]
+stiffness = 4
+toughness = 4
+ease = 1
+cost = 4
+needs = ["enclosure"]

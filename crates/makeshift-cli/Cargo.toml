@@ -13,6 +13,7 @@ path = "src/main.rs"
 makeshift-syntax = { path = "../makeshift-syntax" }
 makeshift-fmt = { path = "../makeshift-fmt" }
 makeshift-eval = { path = "../makeshift-eval" }
+makeshift-make = { path = "../makeshift-make" }
 makeshift-kernel = { path = "../makeshift-kernel" }
 makeshift-freehand = { path = "../makeshift-freehand" }
 codespan-reporting = "0.13"

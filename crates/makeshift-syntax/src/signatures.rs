@@ -23,6 +23,10 @@ pub enum SignatureKind {
     Feature,
     /// A standard-library function (§10.1).
     Function,
+    /// A requirement command (§16.1).
+    Requirement,
+    /// A process target command (§16.3).
+    Process,
 }
 
 use SignatureKind::*;
@@ -71,6 +75,24 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "move": ["by"],
     Feature "rotate": ["by", "axis", "angle"],
     Feature "scale": ["by"],
+    // manufacturing intent (§16)
+    Statement "require": [],
+    Statement "make": ["with", "material", "perimeters", "infill", "layer"],
+    Requirement "environment": [],
+    Requirement "temperature": ["min", "max"],
+    Requirement "chemical": [],
+    Requirement "contact": [],
+    Requirement "load": ["on", "dir", "duty"],
+    Requirement "flex": ["on", "kind"],
+    Requirement "accuracy": ["on", "tol"],
+    Requirement "finish": ["on"],
+    Requirement "weight": ["max"],
+    Requirement "cost": [],
+    Requirement "quantity": [],
+    Process "fdm": [
+        "via", "nozzle", "enclosure", "hardened_nozzle", "materials", "hole_fit", "press_fit",
+        "xy_tolerance",
+    ],
     // standard library (§6.5, §9, §10.1)
     Function "grid": ["count", "pitch", "at"],
     Function "polar": ["count", "r", "start"],
@@ -86,17 +108,56 @@ pub fn signature(name: &str) -> Option<&'static Signature> {
 
 /// Returns the indices of `labels` in canonical order: labels found in
 /// `order` first (in that order), then unknown labels in their original
-/// relative order (spec §12.5).
+/// relative order, then `for:`, which every statement accepts (spec §12.5,
+/// §16.2).
 pub fn canonical_order<S: AsRef<str>>(labels: &[S], order: &[&str]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..labels.len()).collect();
     idx.sort_by_key(|&i| {
-        order
-            .iter()
-            .position(|o| *o == labels[i].as_ref())
-            .unwrap_or(usize::MAX)
+        let l = labels[i].as_ref();
+        if l == FOR_LABEL {
+            return (2, 0);
+        }
+        match order.iter().position(|o| *o == l) {
+            Some(p) => (0, p),
+            None => (1, 0),
+        }
     });
     idx
 }
+
+/// The label that links a statement to the requirements or targets it is
+/// for (spec §16.2). Every statement accepts it.
+pub const FOR_LABEL: &str = "for";
+
+/// Which bare words a label (or the subject, `None`) of a command takes as
+/// values, besides bound names (spec §16.1). Elsewhere these words are
+/// ordinary, unbound names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    Fixed(&'static [&'static str]),
+    /// A material id of the bundled table (`pla`, `petg`, ...).
+    Materials,
+}
+
+/// The words `cmd` takes in `label` (`None`: its subject).
+pub fn words(cmd: &str, label: Option<&str>) -> Option<Words> {
+    use Words::*;
+    Some(match (cmd, label) {
+        ("environment", None) => Fixed(&["indoor", "outdoor", "wet", "submerged"]),
+        ("chemical", None) => Fixed(&["oil", "fuel", "ipa", "acetone", "water", "cleaner"]),
+        ("contact", None) => Fixed(&["food", "skin", "potable_water"]),
+        ("load", Some("duty")) => Fixed(&["static", "cyclic", "impact"]),
+        ("flex", Some("kind")) => Fixed(&["snap", "hinge", "spring"]),
+        ("finish", None) => Fixed(&["visible", "smooth"]),
+        ("cost", None) => Fixed(&["low", "any"]),
+        ("fdm", Some("materials")) | ("make", Some("material")) => Materials,
+        _ => return None,
+    })
+}
+
+/// Process names: a target command, and in an expression the process's
+/// name as a symbol (`if target.process == fdm`, spec §16.3).
+pub const PROCESSES: &[&str] = &["fdm"];
 
 #[cfg(test)]
 mod tests {

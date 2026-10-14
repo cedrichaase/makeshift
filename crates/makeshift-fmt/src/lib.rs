@@ -626,7 +626,7 @@ impl Formatter<'_> {
                 let order: Vec<&str> = order.iter().map(String::as_str).collect();
                 canonical_order(&names, &order)
             }
-            None => (0..names.len()).collect(),
+            None => canonical_order(&names, &[]),
         };
         let n = idx.len();
         let mut parts = Vec::new();

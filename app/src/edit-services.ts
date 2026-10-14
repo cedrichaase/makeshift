@@ -68,7 +68,7 @@ export interface NumLit {
   unit: string;
   /** One unit in mm (length) or degrees (angle); 1 for plain numbers. */
   base: number;
-  dim: "length" | "angle" | "number";
+  dim: "length" | "angle" | "number" | "force" | "torque" | "mass" | "temperature";
 }
 
 export interface ParamValue {

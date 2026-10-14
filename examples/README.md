@@ -5,11 +5,14 @@ Nothing here can be rendered yet. They exist to stress-test the language
 design, and later they become the golden tests for the parser, formatter and
 evaluator.
 
-All files parse and pass the layout checks:
+All files parse, check and are fmt-clean:
 
 ```
-python3 -I tools/shiftcheck.py examples/*.shift
+makeshift check examples
+makeshift fmt --check examples
 ```
+
+(`tools/shiftcheck.py` is superseded and doesn't know the §16 units.)
 
 | File | Part | Language features exercised |
 |---|---|---|
@@ -27,6 +30,7 @@ python3 -I tools/shiftcheck.py examples/*.shift
 | `12_wall_hook` | single or double hook | `if … then … else`, `mirror`, placing primitives at a face centre |
 | `13_gridfinity_baseplate` | gridfinity baseplate | a helper body subtracted from another, a macro with `if`/`else` and a nested `for`, drafted extrusions that overshoot on purpose, region arithmetic on list elements, filleting edges between two generator-named face sets |
 | `14_coaster` | coaster and plaque with an emblem | `svg` import (`emblem.svg`) in sketches on faces, scaled with `w:`, engraved with `cut` and raised with `extrude` |
+| `15_bearing_block` | 608 bearing block | manufacturing intent (§16): requirements, `require`, `for:` links before and after their requirement, an `fdm` target's values in geometry, `make` |
 
 ## What writing the corpus changed in the spec
 

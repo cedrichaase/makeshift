@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { MAC_NOTCH_PX, WheelClassifier, type WheelSample } from "./wheel";
+
+const ev = (t: number, deltaY: number, more: Partial<WheelSample> = {}): WheelSample => ({
+  deltaX: 0,
+  deltaY,
+  deltaMode: 0,
+  wheelDeltaY: -3 * deltaY,
+  timeStamp: t,
+  ...more,
+});
+
+describe("WheelClassifier", () => {
+  it("reads a macOS WebKit mouse notch as one notch, signed like deltaY", () => {
+    const w = new WheelClassifier();
+    expect(w.classify(ev(0, MAC_NOTCH_PX))).toEqual({ kind: "mouse", notches: 1 });
+    expect(w.classify(ev(1000, -3 * MAC_NOTCH_PX))).toEqual({ kind: "mouse", notches: -3 });
+  });
+
+  it("keeps an accelerated mouse spin a mouse for the rest of its stream", () => {
+    const w = new WheelClassifier();
+    w.classify(ev(0, MAC_NOTCH_PX));
+    expect(w.classify(ev(30, 17.3)).kind).toBe("mouse");
+  });
+
+  it("reads trackpad pixel deltas as a trackpad, momentum tail included", () => {
+    const w = new WheelClassifier();
+    expect(w.classify(ev(0, 4)).kind).toBe("trackpad"); // whole pixels are not mac notches
+    expect(w.classify(ev(16, MAC_NOTCH_PX)).kind).toBe("trackpad"); // same stream
+    expect(w.classify(ev(1000, 1.5, { deltaX: -0.5 })).kind).toBe("trackpad");
+    expect(w.classify(ev(2000, 2.5)).kind).toBe("trackpad");
+  });
+
+  it("recognises 120-per-notch wheels and line deltas", () => {
+    const w = new WheelClassifier();
+    expect(w.classify(ev(0, 53, { wheelDeltaY: -120 }))).toEqual({ kind: "mouse", notches: 1 });
+    expect(w.classify(ev(1000, -3, { deltaMode: 1, wheelDeltaY: 0 }))).toEqual({ kind: "mouse", notches: -1 });
+  });
+
+  it("treats a sideways scroll as a trackpad", () => {
+    const w = new WheelClassifier();
+    expect(w.classify(ev(0, 0, { deltaX: MAC_NOTCH_PX })).kind).toBe("trackpad");
+  });
+});

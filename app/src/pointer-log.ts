@@ -1,7 +1,8 @@
 // Logs pen and touch Pointer Events (and WebKit gesture events) to the
 // backend log, so their real-device behaviour can be read from the device
 // log: pressure, tilt, altitude/azimuth, hover (pen moves with buttons = 0),
-// coalesced/predicted event counts. Mouse events are not logged.
+// coalesced/predicted event counts. Mouse events are not logged, except the
+// first wheel event of each stream (mouse wheel vs trackpad, see wheel.ts).
 // Moves are throttled to one line per 250 ms per pointer type and state.
 
 type Log = (msg: string) => void;
@@ -39,4 +40,16 @@ export function attachPointerLog(el: HTMLElement, log: Log): void {
     el.addEventListener(t, ((e: Event & { scale?: number; rotation?: number }) =>
       log(`GESTURE ${e.type} scale=${fmt(e.scale)} rotation=${fmt(e.rotation, 1)}`)) as EventListener);
   }
+  let lastWheel = -1e9;
+  el.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.timeStamp - lastWheel > 250) {
+        const legacy = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY;
+        log(`WHEEL dx=${e.deltaX} dy=${e.deltaY} mode=${e.deltaMode} wheelDeltaY=${legacy} ctrl=${e.ctrlKey} shift=${e.shiftKey}`);
+      }
+      lastWheel = e.timeStamp;
+    },
+    { passive: true },
+  );
 }

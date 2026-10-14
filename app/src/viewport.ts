@@ -53,6 +53,7 @@ import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
 import { dragEdit } from "./face-push";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
+import { WheelClassifier } from "./wheel";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import { facePrism } from "./prism";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
@@ -238,6 +239,7 @@ export class Viewport {
   private mode: Mode = "none";
   private drag: Drag | null = null;
   private pinch: { dist: number; cx: number; cy: number } | null = null;
+  private wheel = new WheelClassifier();
   private downAt: { x: number; y: number } | null = null;
   /** Where the push/pull HUD goes: the pointer's last position. */
   private hudAt = { x: 0, y: 0 };
@@ -1049,14 +1051,17 @@ export class Viewport {
     const dx = e.deltaX * scale;
     const dy = e.deltaY * scale;
     const ndc = this.ndc(e.clientX, e.clientY);
-    // Classic mouse wheels report legacy wheelDelta in multiples of 120;
-    // trackpads report pixel deltas (wheelDeltaY == -3 * deltaY in WebKit).
-    const legacy = (e as unknown as { wheelDeltaY?: number }).wheelDeltaY ?? 0;
-    const isMouseWheel = dx === 0 && legacy !== 0 && legacy % 120 === 0;
+    const kind = this.wheel.classify({
+      deltaX: e.deltaX,
+      deltaY: e.deltaY,
+      deltaMode: e.deltaMode,
+      wheelDeltaY: (e as unknown as { wheelDeltaY?: number }).wheelDeltaY ?? 0,
+      timeStamp: e.timeStamp,
+    });
     if (e.ctrlKey) {
       this.rig.zoom(Math.exp(dy * 0.01), ndc); // trackpad pinch (Chromium/WebKitGTK)
-    } else if (isMouseWheel) {
-      this.rig.zoom(Math.exp(dy * 0.0015), ndc);
+    } else if (kind.kind === "mouse") {
+      this.rig.zoom(Math.exp(kind.notches * 0.15), ndc); // about 16% per notch
     } else if (e.shiftKey) {
       this.rig.pan(-dx, -dy, this.renderer.domElement.clientHeight);
     } else {

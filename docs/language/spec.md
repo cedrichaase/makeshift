@@ -824,6 +824,10 @@ Fields are reached as `m3.clearance`, `m3.insert_depth` and so on.
 clearance series, nut pocket +0.3 mm) and the extra fields proposed in the
 research note (`washer_d`, `nut_e`, `pitch`, …). Until then `style: nut`
 is exactly `nut_af + fit` across flats (user decision 2026-10-12, §7.1).
+*(2026-10-14)* Print allowances will not be table variants. They will
+come from process profiles and be used explicitly (`fit:
+target.hole_fit`, ADR 0006), so this table stays nominal ISO. The extra
+fields are still open.
 
 ---
 
@@ -1002,7 +1006,9 @@ Classes of error:
 - kernel errors: the feature and its line, plus the kernel's reason, for
   example `fillet r: 3 is too large for edge (max ≈ 2.4mm)`
 - print lints (warnings, not implemented yet): a wall thinner than
-  `min_wall`, overhangs over 45°
+  `min_wall`, overhangs over 45°. *(2026-10-14)* These will be FDM process
+  rules. They run only for a body with an `fdm` target, never for plain
+  geometry files (ADR 0006).
 
 ---
 
@@ -1015,9 +1021,9 @@ Classes of error:
    prism along the face's outward normal, planar faces only; a positive
    `by:` joins the swept outline, a negative one cuts it; several faces
    are each pushed along their own normal (§7.1).
-4. **Printer compensation:** a global `fit` / `xy_compensation` setting,
-   and where it lives (a file-level `settings` statement? a per-user printer
-   profile?).
+4. ~~Printer compensation~~ **Direction decided 2026-10-14:** no global
+   setting. Values come from a process target's TOML profile and are used
+   explicitly where the code asks (`fit: target.hole_fit`, item 14).
 5. **Modules and imports:** `use` syntax, a package story, and a standard
    parts library (gridfinity, threads).
 6. **Threads:** real helical geometry or modelled clearance? Probably a
@@ -1042,9 +1048,12 @@ Classes of error:
     there be an `origin: center` label on `sketch`?
 13. **Faces of a full `revolve`:** a 360° revolve has no `.start` / `.end`,
     only `.side(e)`. Is that enough?
-14. **Manufacturing intent** *(proposed 2026-10-14)*: requirements
-    (`load`, `environment`, `cost`, …) as values, `for:` links from any
-    statement to the requirement it serves, and process targets (`fdm`,
-    `laser`, `cnc_router`, services) that derive materials and settings
-    but never change geometry implicitly. See ADR 0006 and
-    `docs/research/manufacturing-intent.md`. It would also answer item 4.
+14. **Manufacturing intent.** **Direction decided 2026-10-14** (ADR 0006,
+    `docs/research/manufacturing-intent.md`); not specified or implemented
+    yet. Requirements (`load`, `environment`, `cost`, …) are values.
+    `for:` links any statement to the requirement it serves. Process
+    targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
+    derive materials and settings, but never change geometry implicitly.
+    All of it is **optional**: a file without it behaves exactly as
+    before. Temperatures are written `degC`. Targets can be `param`
+    options. The exact syntax is settled phase by phase.

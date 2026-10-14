@@ -478,8 +478,8 @@ impl Process for Laser {
         Ok(())
     }
 
-    fn outputs(&self) -> &'static [Output] {
-        &[Output::File("svg"), Output::File("dxf")]
+    fn outputs(&self) -> Vec<Output> {
+        vec![Output::File("svg"), Output::File("dxf")]
     }
 
     fn write(&self, ext: &str, job: &Job) -> Result<Vec<u8>, String> {

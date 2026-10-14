@@ -112,6 +112,7 @@ struct RawStock {
     thickness: Option<f64>,
     kerf: Option<f64>,
     min_web: Option<f64>,
+    min_hole: Option<f64>,
     sheet: Option<[f64; 2]>,
     price: Option<String>,
     settings: Option<BTreeMap<String, toml::Value>>,
@@ -266,14 +267,23 @@ impl Profile {
                             format!("{what} is not bundled, so it needs `{f}` (`material`, `thickness`, `kerf`, `min_web`)")
                         })
                     };
+                    // a router's stock has no kerf: the tool is a value of
+                    // its own
+                    let kerf = if self.process == "laser" {
+                        need("kerf", r.kerf)?
+                    } else {
+                        r.kerf.unwrap_or(0.0)
+                    };
                     Stock {
                         id: r.id.clone(),
                         material: r.material.clone().ok_or_else(|| {
                             format!("{what} is not bundled, so it needs `material` (`material`, `thickness`, `kerf`, `min_web`)")
                         })?,
                         thickness: need("thickness", r.thickness)?,
-                        kerf: need("kerf", r.kerf)?,
+                        kerf,
                         min_web: need("min_web", r.min_web)?,
+                        min_hole: None,
+                        processes: vec![self.process.clone()],
                         sheet: None,
                         price: None,
                         settings: Vec::new(),
@@ -292,9 +302,16 @@ impl Profile {
                     *slot = v;
                 }
             }
-            if s.thickness <= 0.0 || s.kerf < 0.0 || s.min_web < 0.0 {
+            if let Some(h) = r.min_hole {
+                s.min_hole = Some(h);
+            }
+            if s.thickness <= 0.0
+                || s.kerf < 0.0
+                || s.min_web < 0.0
+                || s.min_hole.is_some_and(|h| h <= 0.0)
+            {
                 return Err(format!(
-                    "{what}: thickness must be positive, kerf and min_web not negative"
+                    "{what}: thickness and min_hole must be positive, kerf and min_web not negative"
                 ));
             }
             if let Some(sh) = r.sheet {
@@ -323,19 +340,23 @@ impl Profile {
                 };
                 s.settings.push((k.clone(), v));
             }
+            let process = self.process.as_str();
             let m = materials::lookup(&s.material)
-                .filter(|m| m.processes.iter().any(|p| p == "laser"))
+                .filter(|m| m.processes.iter().any(|p| p == process))
                 .ok_or_else(|| {
-                    let ids: Vec<&str> = materials::for_process("laser")
+                    let ids: Vec<&str> = materials::for_process(process)
                         .iter()
                         .map(|m| m.id.as_str())
                         .collect();
                     format!(
-                        "{what}: `{}` is not a bundled laser material; there are {}",
+                        "{what}: `{}` is not a bundled {process} material; there are {}",
                         s.material,
                         ids.join(" ")
                     )
                 })?;
+            if !s.processes.iter().any(|p| p == process) {
+                s.processes.push(process.to_string());
+            }
             let sm = materials::stock_as_material(&s, m);
             out.push((s, sm));
         }

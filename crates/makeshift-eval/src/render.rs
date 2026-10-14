@@ -153,7 +153,7 @@ pub fn plan(
     }
     for (i, m) in outcome.makes.iter().enumerate() {
         let body = &outcome.bodies[m.body];
-        let mut outputs = m.process.outputs().to_vec();
+        let mut outputs = m.process.outputs();
         if m.process.profile().is_some_and(|p| p.order_sheet) {
             outputs.push(makeshift_make::Output::File(ORDER_SHEET));
         }
@@ -329,6 +329,15 @@ pub fn write_file(
     if let Some(i) = file.make {
         let m = &outcome.makes[i];
         let body = &outcome.bodies[m.body];
+        if is_step(&file.path) {
+            // `Output::Step`: the B-rep, as made
+            let buf = step(k, outcome, file)?;
+            write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
+            return Ok(Written {
+                bodies: names(),
+                mesh: None,
+            });
+        }
         let objects = meshes(k, outcome, file, q)?;
         let derivation = outcome
             .intent

@@ -82,6 +82,7 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                     stock,
                     value,
                 } => thickness(src, tree, *measured, *stock, *value, m.target.as_deref()),
+                Fix::Radius { .. } => Vec::new(),
             };
             let mut found: Vec<(f64, Remedy)> = Vec::new();
             for c in cands.into_iter().take(MAX_CANDIDATES) {

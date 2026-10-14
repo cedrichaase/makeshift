@@ -192,6 +192,13 @@ light up in the hover colour, and the bar says how many and which
 reference they get (`4 edges · edge(blk.top, pockets.sides)`). On iPad a
 hovering pencil does the same; a tap applies at once.
 
+*(2026-10-14, user)* The context bar groups its buttons by what they do,
+with a divider between groups: entering a mode (Sketch), the operation
+(Fillet | Chamfer and its value), the selection chips, and the statement
+(Code, Delete). Every chip has an icon; selection chips are pills with a
+blue icon (the hover-preview colour), since they change the selection,
+not the model.
+
 ### 3.4 How a selection becomes a reference
 
 Given a set of edges or faces, the reference writer tries, in order:

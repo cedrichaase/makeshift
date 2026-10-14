@@ -7,6 +7,12 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **All edges chip for faces** (design doc §3.3). With faces selected, the
+  context bar offers **All edges** next to Whole feature / Edges between:
+  it selects every edge around the selected faces, like Loop does from an
+  edge, ready to fillet or chamfer. It writes the face's loop selector
+  (`plate.top.edges`), or a union / picks for several faces. Hovering
+  previews it. Backed by `select_faces(…, "edges")`.
 - **`scale` feature** (spec §7.1). `scale by: 2` or `scale by: (1, 1, 0.1)`
   scales the body about the world origin, uniformly or along each axis
   (OCCT `BRepBuilderAPI_GTransform`), which is how OpenSCAD's

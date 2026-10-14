@@ -659,7 +659,8 @@ fn try_select_reference(
 /// The `select_faces` command (design doc §3.3): widen selected faces
 /// (global ids of a render of exactly `source`). `"feature"`: one face → the
 /// faces of its feature (`boss.sides`, `b.faces`); `"shared"`: two faces, or
-/// the faces of two features → the edges between them (`edge(a, b)`).
+/// the faces of two features → the edges between them (`edge(a, b)`);
+/// `"edges"`: any faces → every edge bounding them (`b.top.edges`).
 pub fn select_faces(source: &str, body: &str, faces: &[u32], expand: &str) -> RefResult {
     select_faces_with(&mut new_engine(), source, body, faces, expand)
 }
@@ -719,7 +720,22 @@ fn try_select_faces(k: &mut Engine, source: &str, body: &str, faces: &[u32], exp
                 message: None,
             })
         }
-        o => Err(format!("unknown face expansion `{o}` (expected `feature` or `shared`)")),
+        "edges" => {
+            let edges = w.boundary_edges(&local)?;
+            drop(w);
+            // The loop selector (`b.top.edges`) first, as for Loop on an edge.
+            let r = write_reference(k, source, &outcome, bi, &edges, Some(Expansion::Loop { face: None }))?;
+            Ok(RefResult {
+                ok: true,
+                reference: r.reference,
+                edges: r.edges.iter().filter_map(|&e| ids.global_edge(bi, e)).collect(),
+                faces: Vec::new(),
+                stability: r.stability.as_str().into(),
+                bindings: bindings(&pos, r.bindings),
+                message: None,
+            })
+        }
+        o => Err(format!("unknown face expansion `{o}` (expected `feature`, `shared` or `edges`)")),
     }
 }
 
@@ -1001,6 +1017,17 @@ mod tests {
         assert_eq!(r.edges.len(), 4);
         assert!(!select_faces(src, "t", &[side], "shared").ok);
         assert!(!select_faces(src, "t", &[side], "nope").ok);
+        // Face edges: every edge around the face, as its loop selector
+        let r = select_faces(src, "t", &[side], "edges");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!((r.reference.as_str(), r.stability.as_str()), ("boss.side(r.right).edges", "selector"));
+        assert_eq!(r.edges.len(), 4);
+        assert!(r.edges.iter().all(|&x| meta.edges[x as usize].faces.contains(&side)));
+        // two faces: the edges of both, a shared edge once
+        let end = meta.faces.iter().find(|f| f.name == "boss.end").unwrap().id;
+        let r = select_faces(src, "t", &[side, end], "edges");
+        assert!(r.ok, "{:?}", r.message);
+        assert_eq!(r.edges.len(), 7);
         // Whole feature from an edge: every edge of the feature
         let e = edge_by_ref(&meta, "edge(b.top, boss.side(r.right))").id;
         let r = select_reference(src, "t", &[e], Some("feature"), None);

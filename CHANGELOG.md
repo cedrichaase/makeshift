@@ -646,6 +646,11 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **The context bar no longer covers the face you sketch on.** Sketch on
+  a face from the context bar and the camera centers that face, right
+  where the bar was anchored. The bar now moves to the bottom edge of
+  the viewport for as long as sketch mode lasts; the next selection after
+  it anchors the bar at the pointer again.
 - **Delete and rename are their own undo step.** A delete or rename made
   within half a second of a viewport edit next to it was undone together
   with that edit; it is now always a separate step.

@@ -5,7 +5,9 @@ use makeshift_kernel::Vec2;
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, LabelSource, Lit};
 use crate::provenance::EntityDims;
-use crate::sketch::{self, Entity, NumLit, PointCtl, PointLit, RotLit, SizeLit};
+use crate::sketch::{
+    self, AngleLit, Entity, LenLit, NumLit, PointCtl, PointLit, RotLit, SizeLit, XformLits,
+};
 use crate::svg;
 use crate::text;
 use crate::value::Value;
@@ -176,6 +178,109 @@ fn rotation(args: &Args, pivot: Vec2) -> Result<RotLit, String> {
     })
 }
 
+/// What turning and scaling the whole sketch rewrites in an entity besides
+/// its points (design doc §5.4): its angle labels (rect, polygon, svg, an
+/// arc's `start:` / `end:`) and its lengths (sizes, radii, widths). A
+/// computed value refuses that transform; it is changed in code instead.
+fn xform_lits(args: &Args, broadcast: bool, props: &sketch::Props) -> XformLits {
+    if broadcast {
+        let m = "its `at:` is a list: change it in code".to_string();
+        return XformLits {
+            angles: Err(m.clone()),
+            lengths: Err(m),
+        };
+    }
+    let label = |name: &str| args.labels.iter().find(|l| l.name == name);
+    // a label that is missing goes after the last one written
+    let insert_at = args
+        .labels
+        .iter()
+        .filter(|l| l.name != "construction")
+        .map(|l| l.range.end())
+        .max()
+        .unwrap_or_else(|| {
+            args.subject
+                .as_ref()
+                .map_or(args.head_range, |(_, r)| *r)
+                .end()
+        });
+    let angle = |name: &'static str| -> Result<AngleLit, String> {
+        match label(name) {
+            None => Ok(AngleLit::Missing {
+                label: name,
+                at: insert_at,
+            }),
+            Some(l) => crate::locks::angle_value(&l.expr)
+                .map(AngleLit::Lit)
+                .ok_or_else(|| format!("`{name}:` is computed: turn it in code")),
+        }
+    };
+    let length = |name: &str| -> Result<Option<LenLit>, String> {
+        match label(name) {
+            None => Ok(None),
+            Some(l) => plain(&l.lit)
+                .map(|n| Some(LenLit::Lit(n)))
+                .ok_or_else(|| format!("`{name}:` is computed: scale it in code")),
+        }
+    };
+    let angles = (|| {
+        Ok(match args.head.as_str() {
+            "rect" | "polygon" | "svg" => vec![angle("angle")?],
+            "arc" if label("at").is_some() => vec![angle("start")?, angle("end")?],
+            "text" => return Err("a `text` has no `angle:`: it can't be turned".to_string()),
+            _ => Vec::new(),
+        })
+    })();
+    let lengths = (|| {
+        let mut out = Vec::new();
+        match args.head.as_str() {
+            "rect" => {
+                let computed = || "`size:` is computed: scale it in code".to_string();
+                match label("size").map(|l| &l.lit) {
+                    Some(Some(Lit::Tuple(v))) if v.len() == 2 => {
+                        for n in v {
+                            out.push(LenLit::Lit(plain(n).ok_or_else(computed)?));
+                        }
+                    }
+                    _ => return Err(computed()),
+                }
+                out.extend(length("round")?);
+            }
+            "circle" | "arc" => {
+                let d = length("d")?;
+                out.extend(if d.is_some() { d } else { length("r")? });
+            }
+            "slot" => out.extend(length("w")?),
+            "polygon" => out.extend(length("d")?),
+            "text" => out.extend(length("size")?),
+            "svg" => match (length("w")?, length("h")?) {
+                (Some(n), _) | (None, Some(n)) => out.push(n),
+                (None, None) => {
+                    // its own width is the bounds', unless it is turned
+                    let turned = !matches!(
+                        angle("angle")?,
+                        AngleLit::Missing { .. } | AngleLit::Lit((_, 0.0, _))
+                    );
+                    let sketch::Props::Svg { bounds: (lo, hi) } = props else {
+                        return Err("an `svg` made this way is scaled in code".to_string());
+                    };
+                    if turned {
+                        return Err("a turned `svg` needs `w:` to be scaled".to_string());
+                    }
+                    out.push(LenLit::Missing {
+                        label: "w",
+                        at: insert_at,
+                        mm: hi[0] - lo[0],
+                    });
+                }
+            },
+            _ => {}
+        }
+        Ok(out)
+    })();
+    XformLits { angles, lengths }
+}
+
 impl Evaluator<'_> {
     pub(crate) fn entity(&mut self, args: Args) -> EResult<Value> {
         let frame = self.sketch_frame().expect("sketch context");
@@ -209,6 +314,7 @@ impl Evaluator<'_> {
             let mut e = e;
             e.construction = construction;
             e.place = Some(place.clone());
+            e.xform = Some(xform_lits(&args, broadcast, &e.props));
             e.size = size.clone();
             if !broadcast {
                 e.points = points.clone();
@@ -313,6 +419,15 @@ impl Evaluator<'_> {
             ne.construction = construction;
             // it follows its subject, so a move has nothing of its own to shift
             ne.place = Some(Ok(vec![]));
+            ne.xform = Some(XformLits {
+                angles: Ok(vec![]),
+                lengths: match args.labels.iter().find(|l| l.name == "by") {
+                    Some(l) => plain(&l.lit)
+                        .map(|n| vec![LenLit::Lit(n)])
+                        .ok_or_else(|| "`by:` is computed: scale it in code".to_string()),
+                    None => Ok(vec![]),
+                },
+            });
             Ok(Value::Entity(s.add_entity(ne)))
         };
         match &sv {

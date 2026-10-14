@@ -149,7 +149,8 @@ triangles) to stderr and quits.
 | `src/body-gizmo.ts`, `src/body-ops.ts` | body move/rotate gizmo and its `move` / `rotate` text plans |
 | `src/sketch-tool.ts`, `src/sketch-text.ts` | sketching on faces, the bed and datum planes; extrude/cut from a sketch |
 | `src/sketch-edit.ts`, `src/sketch-lines.ts` | line tool, point drags, rotation knobs, locks, hint settling |
-| `src/sketch-snap.ts`, `src/sketch-dims.ts` | moving a sketch with centre snaps; typing its size |
+| `src/sketch-snap.ts`, `src/sketch-dims.ts` | moving a sketch with centre snaps, the turn/scale text plan; typing its size |
+| `src/sketch-frame.ts` | the selected sketch's frame: corners scale it, the knob turns it |
 | `src/face-dims.ts`, `src/measure.ts`, `src/numbers.ts` | face and edge sizes, value rounding |
 | `src/visibility.ts`, `src/bodies-menu.ts` | showing and hiding bodies |
 | `src/render-progress.ts` | the render progress bar along the bottom of the window |
@@ -206,7 +207,9 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   drags its handle, checks the appended `fillet`, toggles to `chamfer`,
   undoes both), `selftest-sketch` (cuts a rectangle into a face, extrudes a
   circle from the bed), `selftest-move` (drags a sketch onto a face's
-  centre and another onto its centre line, then deletes one with Backspace), `selftest-lines` (draws and
+  centre and another onto its centre line, then deletes one with Backspace),
+  `selftest-frame` (turns a sketch with its frame's knob, scales it by a
+  corner, double-clicks the knob for a quarter turn), `selftest-lines` (draws and
   closes a triangle with the line tool, locks, drags and rotates, unlocks,
   draws on xz), `selftest-push` (pushes a chamfer face and re-pushes it,
   then moves and rotates the body with the gizmo, and undoes),

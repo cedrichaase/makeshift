@@ -220,6 +220,10 @@ pub struct SketchUse {
     /// Every point literal that moving the whole sketch shifts (design doc
     /// §5.4), deduplicated, or why it can't be moved from the viewport.
     pub moves: Result<Vec<sketch::PointLit>, String>,
+    /// The angles and lengths that turning and scaling the whole sketch
+    /// rewrite besides [`SketchUse::moves`] (design doc §5.4), each
+    /// deduplicated, or why it can't be turned or scaled.
+    pub xform: sketch::XformLits,
     /// Every entity of the block, construction and consumed ones included,
     /// for drawing, picking and editing them (design doc §5.4–§5.6).
     pub entities: Vec<SketchEntity>,
@@ -440,6 +444,7 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
             evaluations: 1,
             shapes,
             moves: sketch_moves(r),
+            xform: sketch_xform(r),
             entities: sketch_entities(r),
             constraints: r.constraints.clone(),
             solution: r.solution.clone(),
@@ -482,6 +487,44 @@ fn sketch_entities(r: &eval::SketchRec) -> Vec<SketchEntity> {
             rot: e.rot.clone(),
         })
         .collect()
+}
+
+/// The angles and lengths a turn or scale of the whole sketch rewrites
+/// besides its points. Whatever refuses a move refuses both.
+fn sketch_xform(r: &eval::SketchRec) -> sketch::XformLits {
+    let refuse = |m: String| sketch::XformLits {
+        angles: Err(m.clone()),
+        lengths: Err(m),
+    };
+    if let Err(m) = sketch_moves(r) {
+        return refuse(m);
+    }
+    let mut angles = Ok(Vec::new());
+    let mut lengths = Ok(Vec::new());
+    for i in &r.sketch.items {
+        let sketch::Item::Entity(e) = i else { continue };
+        let Some(x) = &e.xform else {
+            return refuse(format!("a `{}` made this way is changed in code", e.kind));
+        };
+        merge(&mut angles, &x.angles);
+        merge(&mut lengths, &x.lengths);
+    }
+    sketch::XformLits { angles, lengths }
+}
+
+/// Adds `more` to `acc` without duplicates; the first error wins.
+fn merge<T: Clone + PartialEq>(acc: &mut Result<Vec<T>, String>, more: &Result<Vec<T>, String>) {
+    match (acc.as_mut(), more) {
+        (Err(_), _) => {}
+        (Ok(_), Err(m)) => *acc = Err(m.clone()),
+        (Ok(v), Ok(more)) => {
+            for x in more {
+                if !v.contains(x) {
+                    v.push(x.clone());
+                }
+            }
+        }
+    }
 }
 
 /// The point literals a move of the whole sketch shifts: those of every

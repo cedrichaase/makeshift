@@ -204,6 +204,14 @@ pub struct SketchRow {
     /// when it can't be moved, and `move_note` says why.
     pub moves: Vec<PointEdit>,
     pub move_note: Option<String>,
+    /// The angles that turning the whole sketch rewrites besides `moves`
+    /// (design doc §5.4); `turn_note` says why it can't be turned.
+    pub turns: Vec<XformEdit>,
+    pub turn_note: Option<String>,
+    /// The lengths that scaling it rewrites; `scale_note` says why it
+    /// can't be scaled.
+    pub scales: Vec<XformEdit>,
+    pub scale_note: Option<String>,
     /// Every entity, for drawing, picking and editing lines and points
     /// (design doc §5.4–§5.6).
     pub entities: Vec<EntityRow>,
@@ -305,6 +313,15 @@ pub struct PointEdit {
     pub x: NumSpan,
     pub y: NumSpan,
     pub insert: bool,
+}
+
+/// An angle (degrees, `unit_mm` = degrees per unit) or a length literal
+/// that turning or scaling a whole sketch rewrites; with `insert`, the
+/// label to insert at the empty span, `value_mm` being its current value.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct XformEdit {
+    pub lit: NumSpan,
+    pub insert: Option<String>,
 }
 
 /// A numeric literal: span of the digits and sign (not the unit), value in

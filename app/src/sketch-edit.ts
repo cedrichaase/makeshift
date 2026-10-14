@@ -194,7 +194,9 @@ export class SketchEdit {
       const n = !e ? 0 : ["line", "arc", "slot"].includes(e.kind) ? 2 : ["circle", "point"].includes(e.kind) ? 1 : 0;
       h.hidden = k >= n;
     });
-    this.knob.hidden = !e || !(e.kind === "line" || e.kind === "slot" || (e.kind === "rect" && !!e.rot));
+    // a sketch of one rectangle turns with its frame's knob (sketch-frame.ts)
+    const alone = g?.row.entities?.length === 1;
+    this.knob.hidden = !e || !(e.kind === "line" || e.kind === "slot" || (e.kind === "rect" && !!e.rot && !alone));
     for (const [family, l] of Object.entries(this.labels) as [Family, HTMLElement][]) {
       const shown = !!g && e!.kind === "line" && (family !== "corner" || g.prev !== null);
       l.hidden = !shown;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyChanges } from "./edge-ops";
 import type { PlaneFrame, SketchRow } from "./mesh";
-import { classify, coplanar, loops, planMove, sketchCenter, sketchTargets, snapCenter, type P2, type SnapTarget } from "./sketch-snap";
+import { classify, coplanar, loops, planMove, planTransform, sketchCenter, sketchTargets, snapCenter, type P2, type SnapTarget } from "./sketch-snap";
 
 const XY: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
 const rect = (label: string, cx: number, cy: number, w: number, h: number): SnapTarget => ({
@@ -136,5 +136,59 @@ describe("move plan", () => {
     const edit = { x: { from: at, to: at + 1, value_mm: 3, unit_mm: 1 }, y: { from: at + 3, to: at + 4, value_mm: 4, unit_mm: 1 }, insert: false };
     expect(planMove(doc, [edit], [0, 1], id)).toEqual([{ from: at + 3, to: at + 4, insert: "5" }]);
     expect(planMove(doc.replace("(3, 4)", "(w, 4)"), [edit], [1, 0], id)).toBeNull();
+  });
+});
+
+describe("turn and scale plan", () => {
+  const id = (p: number) => p;
+  const span = (doc: string, text: string, value_mm: number, unit_mm = 1, nth = 0) => {
+    let from = -1;
+    for (let i = 0; i <= nth; i++) from = doc.indexOf(text, from + 1);
+    return { from, to: from + text.length, value_mm, unit_mm };
+  };
+  const base = { name: "s", body: null, span: { from: 0, to: 0 }, append_at: 0, indent: "", frame: XY, repeated: false, regions: [] };
+  const doc = "sketch s on: xy\n  rect at: (10, 0) size: (20, 10) angle: 15deg\n  circle d: 4\n";
+  const at = doc.indexOf(" d: 4");
+  const row: SketchRow = {
+    ...base,
+    moves: [
+      { x: span(doc, "10", 10), y: span(doc, "0", 0, 1, 1), insert: false },
+      { x: { from: at, to: at, value_mm: 0, unit_mm: 1 }, y: { from: at, to: at, value_mm: 0, unit_mm: 1 }, insert: true },
+    ],
+    turns: [{ lit: span(doc, "15", 15), insert: null }],
+    scales: [
+      { lit: span(doc, "20", 20), insert: null },
+      { lit: span(doc, "10", 10, 1, 1), insert: null },
+      { lit: span(doc, "4", 4), insert: null },
+    ],
+  };
+
+  it("turns points and angles about the pivot", () => {
+    const plan = planTransform(doc, row, { c: [0, 0], deg: 90, s: 1 }, id);
+    expect(applyChanges(doc, plan as never)).toBe("sketch s on: xy\n  rect at: (0, 10) size: (20, 10) angle: 105deg\n  circle d: 4\n");
+  });
+
+  it("scales points and lengths, and writes a missing at: when the origin moves", () => {
+    const plan = planTransform(doc, row, { c: [10, 0], deg: 0, s: 1.5 }, id);
+    expect(applyChanges(doc, plan as never)).toBe("sketch s on: xy\n  rect at: (10, 0) size: (30, 15) angle: 15deg\n  circle at: (-5, 0) d: 6\n");
+  });
+
+  it("inserts a missing angle or width", () => {
+    const d2 = 'sketch s on: xy\n  svg "a.svg" at: (0, 0)\n';
+    const end = d2.indexOf(")\n") + 1;
+    const r2: SketchRow = {
+      ...base,
+      moves: [{ x: span(d2, "0", 0), y: span(d2, "0", 0, 1, 1), insert: false }],
+      turns: [{ lit: { from: end, to: end, value_mm: 0, unit_mm: 1 }, insert: "angle" }],
+      scales: [{ lit: { from: end, to: end, value_mm: 12.5, unit_mm: 1 }, insert: "w" }],
+    };
+    const plan = planTransform(d2, r2, { c: [0, 0], deg: -30, s: 2 }, id);
+    expect(applyChanges(d2, plan as never)).toBe('sketch s on: xy\n  svg "a.svg" at: (0, 0) w: 25 angle: -30deg\n');
+  });
+
+  it("refuses with the sketch's note, or null when the text changed", () => {
+    expect(planTransform(doc, { ...row, turn_note: "no turning" }, { c: [0, 0], deg: 15, s: 1 }, id)).toEqual({ note: "no turning" });
+    expect(planTransform(doc, { ...row, turn_note: "no turning" }, { c: [0, 0], deg: 0, s: 2 }, id)).not.toHaveProperty("note");
+    expect(planTransform(doc.replace("(10, 0)", "(w, 0)"), row, { c: [0, 0], deg: 15, s: 1 }, id)).toBeNull();
   });
 });

@@ -4,7 +4,7 @@
 // constraints. Pure, so the snap and the text plan are unit-tested.
 
 import type { TextChange } from "./editor";
-import type { MeshData, PlaneFrame, PointEdit, SketchRow } from "./mesh";
+import type { MeshData, NumSpan, PlaneFrame, PointEdit, SketchRow, XformEdit } from "./mesh";
 import { formatLiteral, parseLiteral } from "./numbers";
 
 export type P2 = [number, number];
@@ -284,6 +284,94 @@ export function planMove(
     }
   }
   return out.sort((a, b) => a.from - b.from);
+}
+
+// ---------------------------------------------------------------------------
+// Turning and scaling a whole sketch (design doc §5.4)
+
+/** Turn by `deg` and scale by `s` about `c`, in sketch coordinates. */
+export interface Xform {
+  c: P2;
+  deg: number;
+  s: number;
+}
+
+export function xformPoint(t: Xform, p: P2): P2 {
+  const a = (t.deg * Math.PI) / 180;
+  const [x, y] = [(p[0] - t.c[0]) * t.s, (p[1] - t.c[1]) * t.s];
+  return [t.c[0] + x * Math.cos(a) - y * Math.sin(a), t.c[1] + x * Math.sin(a) + y * Math.cos(a)];
+}
+
+/** The box around everything drawn in a sketch (regions and entities), or null when it is empty. */
+export function sketchBounds(row: SketchRow): [P2, P2] | null {
+  const lo: P2 = [Infinity, Infinity];
+  const hi: P2 = [-Infinity, -Infinity];
+  const add = (p: P2) => {
+    lo[0] = Math.min(lo[0], p[0]);
+    lo[1] = Math.min(lo[1], p[1]);
+    hi[0] = Math.max(hi[0], p[0]);
+    hi[1] = Math.max(hi[1], p[1]);
+  };
+  for (const reg of row.regions) reg.outer.forEach(add);
+  for (const e of row.entities ?? []) e.path.forEach(add);
+  return lo[0] <= hi[0] ? [lo, hi] : null;
+}
+
+/**
+ * The text edits that turn and scale a whole sketch: every point literal
+ * moves (an `at:` is inserted where it defaults to the origin), angles
+ * turn, lengths scale. A refused part gives its note; a literal that no
+ * longer reads as one (the text changed since the render) gives null.
+ */
+export function planTransform(
+  doc: string,
+  row: SketchRow,
+  t: Xform,
+  mapPos: (pos: number, assoc: number) => number,
+): TextChange[] | { note: string } | null {
+  const turning = Math.abs(t.deg) > 1e-9;
+  const scaling = Math.abs(t.s - 1) > 1e-9;
+  if (!row.moves?.length) return { note: row.move_note ?? "it has nothing to move" };
+  if (turning && row.turn_note) return { note: row.turn_note };
+  if (scaling && row.scale_note) return { note: row.scale_note };
+  const out: TextChange[] = [];
+  const put = (n: NumSpan, value: number, text: string): boolean => {
+    const from = mapPos(n.from, 1);
+    const to = mapPos(n.to, -1);
+    if (parseLiteral(doc.slice(from, to)) === null) return false;
+    if (Math.abs(value - n.value_mm) > 1e-9) out.push({ from, to, insert: text });
+    return true;
+  };
+  const mm = (v: number, unit: number) => formatLiteral(r2(v), unit);
+  for (const m of row.moves) {
+    if (m.insert) {
+      const at = mapPos(m.x.from, 1);
+      const p = xformPoint(t, [0, 0]);
+      if (Math.hypot(p[0], p[1]) > 0.005) out.push({ from: at, to: at, insert: ` at: (${mm(p[0], 1)}, ${mm(p[1], 1)})` });
+      continue;
+    }
+    const p = xformPoint(t, [m.x.value_mm, m.y.value_mm]);
+    if (!put(m.x, r2(p[0]), mm(p[0], m.x.unit_mm)) || !put(m.y, r2(p[1]), mm(p[1], m.y.unit_mm))) return null;
+  }
+  const edits: [XformEdit[], (v: number) => number, (v: number, unit: number) => string, string][] = [];
+  if (turning) edits.push([row.turns ?? [], (v) => r1(v + t.deg), (v, unit) => (unit === 1 ? formatLiteral(v, 1) : String(Number((v / unit).toFixed(4)))), "deg"]);
+  if (scaling) edits.push([row.scales ?? [], (v) => r2(v * t.s), mm, ""]);
+  for (const [list, next, text, unit] of edits)
+    for (const x of list) {
+      const v = next(x.lit.value_mm);
+      if (x.insert) {
+        const at = mapPos(x.lit.from, 1);
+        out.push({ from: at, to: at, insert: ` ${x.insert}: ${text(v, 1)}${unit}` });
+      } else if (!put(x.lit, v, text(v, x.lit.unit_mm))) return null;
+    }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+function r1(x: number): number {
+  return Math.round(x * 10) / 10 + 0;
+}
+function r2(x: number): number {
+  return Math.round(x * 100) / 100 + 0;
 }
 
 // ---------------------------------------------------------------------------

@@ -27,6 +27,8 @@
 //   it sits on, a hole in it, or a rectangle or circle of another sketch on
 //   the same plane, or to one of a rectangle's centre lines. Dotted guides
 //   show what it is centred on. Alt turns all snapping off.
+// - Turning and scaling (design doc §5.4): the selected sketch's frame,
+//   `sketch-frame.ts`; its overlays turn and scale live while it is dragged.
 // - Lines (design doc §5.2): the Line tool (L) draws a chain, one click per
 //   point; each segment is written as it is clicked, as a named `line`
 //   chained to the previous one (`l2 = line from: l1.end to: (…)`).
@@ -47,6 +49,7 @@ import {
   Line,
   LineBasicMaterial,
   LineSegments,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Shape as ThreeShape,
@@ -77,7 +80,8 @@ import {
   type Solid,
 } from "./sketch-text";
 import { applyChanges } from "./edge-ops";
-import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget } from "./sketch-snap";
+import { faceTargets, planMove, sketchCenter, sketchTargets, snapCenter, type Guide, type P2, type SnapTarget, type Xform } from "./sketch-snap";
+import { SketchFrame } from "./sketch-frame";
 import { faceExtent } from "./measure";
 import { SketchDims } from "./sketch-dims";
 import { SketchEdit } from "./sketch-edit";
@@ -163,6 +167,8 @@ export class SketchTool implements PointerTool {
   private pickAt: P2 | null = null;
   private readonly dims: SketchDims;
   private readonly edit: SketchEdit;
+  /** Turning and scaling the selected sketch (`sketch-frame.ts`). */
+  private readonly frame: SketchFrame;
   /** The datum plane shapes go on when they start off the model. */
   private plane: DatumPlane = "xy";
   private readonly planeButtons = new Map<DatumPlane, HTMLButtonElement>();
@@ -274,7 +280,31 @@ export class SketchTool implements PointerTool {
       showDraft: (pts, f) => this.showDraftPath(pts, f),
       dragging: (on) => {
         this.dragging = on;
-        if (on) this.dims.show(null, null);
+        if (on) {
+          this.dims.show(null, null);
+          this.frame.show(null);
+        }
+      },
+    });
+    this.frame = new SketchFrame({
+      viewport: d.viewport,
+      container: d.container,
+      doc: d.doc,
+      mapPos: (pos, assoc) => d.rendered()?.tracker.changes.mapPos(pos, assoc) ?? pos,
+      apply: d.apply,
+      preview: d.preview,
+      restore: d.restore,
+      status: d.status,
+      grid: () => this.grid(),
+      toPlane: (x, y, f) => this.toPlane(x, y, f),
+      transform: (row, t) => this.transformSketch(row, t),
+      dragging: (on) => {
+        this.dragging = on;
+        if (on) {
+          this.dims.show(null, null);
+          this.edit.show(null, null);
+          this.handle.hidden = true;
+        }
       },
     });
     this.setPlane("xy");
@@ -310,6 +340,7 @@ export class SketchTool implements PointerTool {
     if (t !== this.tool) this.dropStroke();
     this.tool = t;
     for (const [name, b] of this.buttons) b.classList.toggle("active", name === t);
+    this.frame.show(t === "select" ? this.activeRow() : null);
     this.showDatum();
     this.d.viewport.renderer.domElement.style.cursor = this.cursor() ?? "default";
   }
@@ -922,6 +953,7 @@ export class SketchTool implements PointerTool {
     this.dims.show(picked && picked.kind !== "rect" && picked.kind !== "circle" ? null : active, this.pickAt);
     if (!active || !picked) this.picked = null;
     this.edit.show(active, this.picked && active ? this.picked.entity : null);
+    this.frame.show(this.tool === "select" ? active : null);
     this.dofBadge.hidden = active?.dof == null;
     if (active?.dof != null) {
       this.dofBadge.textContent = active.dof ? `${active.dof} DOF` : "fixed";
@@ -1069,6 +1101,7 @@ export class SketchTool implements PointerTool {
       }
       this.dragging = true;
       this.dims.show(null, null);
+      this.frame.show(null);
       const r = this.d.rendered();
       const f = mv.row.frame;
       mv.c0 = sketchCenter(mv.row);
@@ -1120,6 +1153,29 @@ export class SketchTool implements PointerTool {
     this.active = { name: mv.row.name!, key: "" };
     this.pickAt = [mv.start[0] + dx, mv.start[1] + dy];
     this.d.apply(plan);
+  }
+
+  /**
+   * Show a sketch's overlays turned and scaled (design doc §5.4) while its
+   * frame is dragged; the render of the written sketch redraws them, and
+   * null (a cancelled or refused drag) redraws them as they are.
+   */
+  private transformSketch(row: SketchRow, t: Xform | null): void {
+    if (!t) return this.redraw();
+    const f = row.frame;
+    const p = new Vector3(...f.origin).add(this.planeVector(f, t.c));
+    const m = new Matrix4()
+      .makeTranslation(p.x, p.y, p.z)
+      .multiply(new Matrix4().makeRotationAxis(new Vector3(...f.n), (t.deg * Math.PI) / 180))
+      .multiply(new Matrix4().makeScale(t.s, t.s, t.s))
+      .multiply(new Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+    for (const o of this.d.viewport.overlays.children) {
+      if (o.userData.sketch !== row.name) continue;
+      o.matrixAutoUpdate = false;
+      o.matrix.copy(m);
+      o.matrixWorldNeedsUpdate = true;
+    }
+    this.d.viewport.requestRender();
   }
 
   /** Shift a sketch's overlays (and its handle) while it is dragged; the next render redraws them. */

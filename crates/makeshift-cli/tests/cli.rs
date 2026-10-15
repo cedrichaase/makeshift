@@ -81,7 +81,7 @@ fn check_prints_the_intent_report_only_for_intent_files() {
     assert!(s.contains("block → fdm (generic machine values)\n"), "{s}");
     assert!(s.contains("  material   PLA (derived)\n"), "{s}");
     assert!(
-        s.contains("  radial     unverified: no strength estimate"),
+        s.contains("  radial     estimated: estimate: about "),
         "{s}"
     );
     assert!(

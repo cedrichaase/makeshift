@@ -851,6 +851,17 @@ with anything that actually computes with them.
    becoming met: a remedy can now answer a requirement, not only a rule).
    Not yet: `gusset` remedies, T-bones, venting a resin cup with a hole,
    the Fix panel grouping two findings of one rule on one body apart.
+7. **Strength estimates** (2026-10-16, ADR 0007, spec §16.9). This is the
+   "later" of §7, with numbers that compute:
+   - `load … held:` faces;
+   - cuts in equilibrium with beam theory across them, corner factors,
+     FDM layers and infill, and safety factors by duty;
+   - MPa strengths in the material table;
+   - the `estimated` status and the `strength` rule;
+   - remedies: fillet, gusset, thicker section, turn.
+
+   P4 holds in its spirit: every figure says "about", and the status
+   isn't `met`. The app's Teardrop sketch tool came with it.
 
 ## 11. Decisions (user, 2026-10-14)
 

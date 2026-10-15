@@ -281,10 +281,13 @@ pub enum SketchShape {
         /// What typing its size rewrites, or why it can't (design doc §6.1).
         size: Result<sketch::SizeLit, String>,
     },
+    /// A circle, or a `teardrop` (its circle; `tip` is its point's
+    /// direction, radians from +u, §6.3): sized and moved the same way.
     Circle {
         center: makeshift_kernel::Vec2,
         r: f64,
         size: Result<sketch::SizeLit, String>,
+        tip: Option<f64>,
     },
 }
 
@@ -450,6 +453,13 @@ fn sketch_uses(recs: &[eval::SketchRec]) -> Vec<SketchUse> {
                         center: *c,
                         r: *r,
                         size: size(e),
+                        tip: None,
+                    }),
+                    sketch::Props::Teardrop { c, r, tip } => Some(SketchShape::Circle {
+                        center: *c,
+                        r: *r,
+                        size: size(e),
+                        tip: Some(*tip),
                     }),
                     _ => None,
                 },

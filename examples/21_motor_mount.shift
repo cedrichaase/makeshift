@@ -16,11 +16,12 @@ boss = 22mm + printer.hole_fit for: printer
 pitch = 31mm
 
 body mount
-  motor = load 20N dir: -z duty: cyclic
   cheap = cost low
 
   base = box size: (base_l, width, wall)
   plate = box size: (wall, width, 50) at: (-base_l / 2 + wall / 2, 0, 0)
+  # the motor hangs on the plate; the base is screwed down (spec §16.9)
+  motor = load 20N on: plate.right dir: -z held: base.bottom duty: cyclic
 
   # the boss hole prints on its side: a teardrop needs no support
   sketch face on: plate.right

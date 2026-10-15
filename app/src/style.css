@@ -275,6 +275,16 @@ button, select {
 .tool-strip button.active { background: var(--accent); color: #1b1e24; border-color: var(--accent); }
 .tool-strip button.done { background: #3fb950; color: #1b1e24; border-color: #3fb950; }
 .tool-strip button[hidden] { display: none; }
+/* A tool drawn as an icon (icons.ts) rather than a glyph. */
+.tool-strip button .icon {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
 /* Sketch mode: the strip says so. */
 .tool-strip.sketching { box-shadow: 0 0 0 1px var(--accent), 0 0 12px rgba(255, 159, 60, 0.35); }
 @media (pointer: coarse) {

@@ -7,6 +7,45 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Strength estimates** (spec §16.9, ADR 0007). `load 40N on: shelf.top
+  dir: -z held: plate.back` says where the body is held, and the load is
+  estimated:
+  - the body as made is cut by planes that separate `held:` from the
+    load. Each cut's force and moment come from equilibrium, and beam
+    theory spreads them across it;
+  - inner corners raise the stress by a concentration factor from their
+    radius;
+  - FDM parts are weaker across their layers and in their infill.
+
+  The weakest spot gives a factor against the material's strength. A
+  static load wants 2, a cyclic one 4, an impact 5. A load that reaches
+  it is **estimated** (a new status, apart from met), else violated.
+
+  The new rule `strength` reports the weak spot, for example "about 46
+  MPa at the sharp inner corner between `base.top` and `plate.right`
+  (×2.1 for the corner), where PLA takes about 45 MPa: factor 1, 2
+  wanted". Without `held:` a load stays unverified, as before.
+
+  Every bundled material has `strength` (MPa), and FDM and powder
+  materials `layer_strength`; profiles can override both.
+- **Remedies for a weak load** (spec §16.6), each `for: <load>`,
+  verified, smallest first and one of each kind:
+  - a fillet in the corner;
+  - a gusset on the corner's edge (`gusset edge(base.top, plate.right)
+    size: 16mm thickness: 4mm for: books`);
+  - a thicker section;
+  - for FDM, when the weak cut lies along the layers, turning the part.
+- **A Teardrop tool in the app** (spec §6.3, design doc §5.2). The sketch
+  strip has a Teardrop tool (D), drawn like a circle: drag from the
+  centre outwards, with a live outline of the circle and its point. It
+  writes `teardrop at: (x, y) d: N`, with `tip:` only when it isn't the
+  default 90deg (+v). The point is the quarter turn nearest world up, so
+  a hole drawn on a side face points up; Shift while dragging points it
+  along the drag. A drawn teardrop is sized (its ⌀ label edits `d:` or
+  `r:`), moved by its centre handle and snapped to like a circle:
+  `makeshift_eval::SketchShape::Circle` carries a teardrop's circle with
+  its `tip`, and a teardrop written without `at:` gets one inserted when
+  it is moved, as a circle does.
 - **The app's Fix panel** (spec §16.6, design doc §7.5). Next to Simplify,
   in the same look: the verified remedies for the design-rule findings of
   the file's `make`s, as `makeshift remedies` lists them. One entry per

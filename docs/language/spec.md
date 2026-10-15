@@ -1126,7 +1126,9 @@ Classes of error:
     targets (`fdm`, `laser`, `cnc_router`, services) with TOML profiles
     derive materials and settings, but never change geometry implicitly.
     All of it is **optional**: a file without it behaves exactly as
-    before. Temperatures are written `degC`. Targets can be `param`
+    before. *(2026-10-16)* Strength is estimated for a `load` with
+    `held:` (§16.9, ADR 0007): a beam estimate with a duty's safety
+    factor, never presented as a guarantee. Temperatures are written `degC`. Targets can be `param`
     options. The exact syntax is settled phase by phase.
 
 ---
@@ -1141,7 +1143,8 @@ design rules (§16.5), remedies (§16.6), the `laser` process, and the
 files `make` writes. Phase 3 adds machine profiles (`via:`), slicer
 settings in the 3MF, order sheets and `makeshift make --pin` (§16.7).
 Phase 4 adds the `resin`, `cnc_router`, `sls` and `mjf` processes and
-service profiles (§16.8).
+service profiles (§16.8). *(2026-10-16)* Loads that say where the body
+is held are estimated (§16.9, ADR 0007).
 
 **Everything here is optional.** A file without requirements, targets,
 `make` or `for:` is a plain geometry file: it evaluates, renders and
@@ -1167,7 +1170,7 @@ level is a warning (it applies to nothing).
 | `contact` | `food` `skin` `potable_water` | hard |
 | `accuracy` | `on:` faces, `tol:` length | hard |
 | `weight` | `max:` mass | hard |
-| `load` | force; `on:` faces, `dir:` dir, `duty:` `static` (default) `cyclic` `impact` | soft, unverified |
+| `load` | force; `on:` faces, `dir:` dir, `held:` faces, `duty:` `static` (default) `cyclic` `impact` | soft; estimated with `held:` (§16.9), else unverified |
 | `flex` | `on:` faces, `kind:` `snap` `hinge` `spring` | soft, unverified |
 | `finish` | `visible` `smooth`; `on:` faces | soft |
 | `cost` | `low` `any` | soft |
@@ -1319,8 +1322,10 @@ For each `make`:
 4. Overrides replace the derived values, and the report shows what would
    have been derived.
 
-Each requirement then gets a status: **met**, **violated**, **unverified**
-(nothing can decide it: strength, deflection, the print orientation),
+Each requirement then gets a status: **met**, **violated**, *(2026-10-16)*
+**estimated** (a `load` whose strength estimate holds, §16.9: an
+estimate, not a check), **unverified** (nothing can decide it: strength
+without `held:`, deflection, the print orientation),
 **traded off** (a soft one that a requirement written before it, or an
 override, outranked) or **not checked** (the body has no `make`). A
 violated requirement is a warning at its statement, not an error: the
@@ -1382,9 +1387,11 @@ first face it is about, naming faces by their generator references
 The `resin`, `cnc_router`, `sls` and `mjf` rules are phase 4's (§16.8).
 A rule lists at most 3 thin walls, webs, small holes or cavities;
 `resin/drain` lists every void. These are checks of what the process can
-make, not of strength (P4): a `load` stays unverified. With a `dir:`,
-its notes say how it runs to the layers as printed (across them, along
-them, or at an angle).
+make, not of strength (P4). *(2026-10-16)* A body with a `load` also
+gets the rule `strength` (§16.9): it fails when a load's estimate falls
+short, passes when every load with `held:` holds, and is not checked
+when none has `held:`. With a `dir:`, a load's notes say how it runs to
+the layers as printed (across them, along them, or at an angle).
 
 ### 16.6 Remedies (2026-10-14, phase 2)
 
@@ -1405,8 +1412,17 @@ changed to the target with `for:` (added to an existing `for:`).
 | a closed void (`resin/drain`, `sls/escape`, `mjf/escape`, 2026-10-15) | for each void, `hole <target>.drain_d` (or `.escape_d`) `on:` the outside face that points down as made and lies under the void's centre, nearest first: two holes along the void's longer side when it is at least three diameters long (a drain and a vent), else one at its centre, `depth:` the wall plus up to 1mm into the cavity. One rewrite for all voids, after the body's last statement, with `for: <target>` |
 | a violated `weight` (2026-10-15) | `pocket <face> pattern: hex cell: … rib: <target>.min_wall` (or `.min_web`) in the body's largest face pointing up as made, `depth: through` for `laser` and `cnc_router` (with `round: <target>.tool_r`), else the body's height less a floor of one rib; `for: <requirement>`. Cells from half the face's shorter side down; the first that meets the weight is offered. Verified like the others, except that the requirement must become met instead of a rule passing |
 
-Remedies don't write `gusset`: no rule fails for a weak corner (strength
-is unverified, P4).
+*(2026-10-16)* A load whose estimate falls short (`strength`, §16.9) at a
+sharp inner corner gets `fillet <edges> r: …` (half the weak section's
+thickness, then all of it), then `gusset <edges> size: … thickness: …
+[count: 2]` (legs from 2 to 6 times the section's thickness, as thick as
+it), each `for: <load>` after the body's last statement on a verified
+edge reference; at a rounded corner, a `fillet` radius literal is raised
+(to twice the radius, at least the thickness). Then a length literal
+equal to the section's thickness (or a `param`) is raised towards what
+the estimate needs (the section to √(wanted / factor) times, plus 10 or
+30 %), and for FDM when the weak cut lies along the layers, the turns of
+`make … rotate:`. Of each kind only the smallest that passes is offered.
 
 Thin walls (`resin`, `sls`, `mjf`) and router webs are thickened; a
 body too big for a resin printer, or a router body that some other
@@ -1736,3 +1752,57 @@ and quote.
 
 Stock rows list the processes they are for, so `laser` and `cnc_router`
 each offer their own; `plywood_6mm` and `mdf_6mm` are both.
+
+### 16.9 Strength estimates (2026-10-16, ADR 0007)
+
+`load F on: faces held: faces` says where the body is held (screwed to a
+wall, clamped, resting on a shelf), so its strength can be estimated.
+`held:` takes faces of the body the load is written in and needs `on:`.
+Without `held:` a load stays unverified, as before.
+
+**The estimate.** The body as made is cut by planes that leave every
+`held:` face on one side: planes normal to x, y, z and to the six
+diagonals between them, 40 evenly spaced along each and two through each
+sharp inner corner (just either side of it). The load is spread evenly
+over its `on:` faces; the part on the free side of a cut acts at that
+part's centroid. The free side is then in equilibrium with that part of
+the load alone, so the force and moment the cut carries are exact for
+any shape. How they spread over the cut is beam theory:
+
+- normal stress linear across the cut, from the axial force and the
+  bending moment (unsymmetric bending, centroidal second moments);
+- shear: 1.5 × the mean; torsion: `T · t / J` with Saint-Venant's
+  `J = A⁴ / (4π² I_p)`; combined as von Mises.
+- `t`, the cut's thickness, is the short side of the rectangle with its
+  area and perimeter (2 × area / perimeter when there is none).
+- At a sharp inner corner (within max(0.5mm, t / 5)) the normal stress
+  is multiplied by `1 + 0.25 √(t / r)` (r at least 0.2mm, capped at 3),
+  scaled by how far the surface turns there (a quarter turn or more:
+  fully) and by how far the corner's edge lies across the stress (a
+  gusset's sides along it: not at all). A concave curved face (a fillet,
+  a hole) uses its radius.
+- FDM: the shell of `perimeters × 1.125 × nozzle` is solid, the core
+  filled to `infill`; a cut thicker than two shells keeps
+  `1 - (1 - ρ)(1 - 2s/t)` of its axial and `1 - (1 - ρ)(1 - 2s/t)³` of
+  its bending strength. A cut lying in a layer (normal along the
+  printing up) takes the material's `layer_strength`, one across them
+  its `strength`, in between in proportion to cos² of the angle.
+
+The weakest point of all cuts decides: its **factor** is the material's
+strength there divided by the stress. The duty wants a factor of 2
+(`static`), 4 (`cyclic`, for fatigue) or 5 (`impact`, for an energy the
+estimate doesn't know). A load whose factor reaches it is **estimated**,
+else **violated**, with a `strength` finding at the faces of the weak
+spot. Its notes give the stress (MPa), where, the corner's factor, the
+material's strength there, the factor and the cut's area and thickness.
+
+The bundled materials have `strength` (MPa: tensile or flexural yield,
+or where a brittle material breaks; generic, on the low side) and FDM
+and powder materials `layer_strength` (across the layers); profiles can
+override both (§16.7).
+
+It is an estimate for comparing designs and catching hopeless ones (P4
+of the research note): no FEA, no buckling, deflection, creep or
+fatigue curve, no contact or bolt stresses, loads on one body only. A
+load with no cut between its faces and `held:` (they overlap) stays
+unverified, with the reason.

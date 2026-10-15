@@ -9,14 +9,19 @@ import { formatLiteral } from "./numbers";
 /** A shape drawn in sketch coordinates (mm). */
 export type Shape =
   | { kind: "rect"; center: [number, number]; size: [number, number] }
-  | { kind: "circle"; center: [number, number]; d: number };
+  | { kind: "circle"; center: [number, number]; d: number }
+  /** `tip`: the point's direction in degrees from +u, a quarter turn (spec §6.3). */
+  | { kind: "teardrop"; center: [number, number]; d: number; tip: number };
 
 const n = (v: number) => formatLiteral(v, 1);
 
 /** The entity statement for a shape (spec §6.3). */
 export function shapeLine(s: Shape): string {
   const at = `(${n(s.center[0])}, ${n(s.center[1])})`;
-  return s.kind === "rect" ? `rect at: ${at} size: (${n(s.size[0])}, ${n(s.size[1])})` : `circle at: ${at} d: ${n(s.d)}`;
+  if (s.kind === "rect") return `rect at: ${at} size: (${n(s.size[0])}, ${n(s.size[1])})`;
+  if (s.kind === "circle") return `circle at: ${at} d: ${n(s.d)}`;
+  // `tip:` only when it isn't the default, +v (90deg)
+  return `teardrop at: ${at} d: ${n(s.d)}${s.tip === 90 ? "" : ` tip: ${n(s.tip)}deg`}`;
 }
 
 /** Sizes an imported drawing keeps as they are; outside this it is scaled to {@link SVG_FIT} mm. */
@@ -165,6 +170,49 @@ export function rectFrom(a: [number, number], b: [number, number], min: number):
 export function circleFrom(c: [number, number], rim: [number, number], grid: number, min: number): Shape | null {
   const d = snap(2 * Math.hypot(rim[0] - c[0], rim[1] - c[1]), grid);
   return d < min ? null : { kind: "circle", center: c, d };
+}
+
+/** Teardrop from its centre and a point on the rim, like {@link circleFrom}, its point towards `tip` (degrees). */
+export function teardropFrom(c: [number, number], rim: [number, number], grid: number, min: number, tip: number): Shape | null {
+  const s = circleFrom(c, rim, grid, min);
+  return s?.kind === "circle" ? { kind: "teardrop", center: s.center, d: s.d, tip } : null;
+}
+
+/** The quarter turn (0, 90, 180 or -90 degrees from +u) nearest the direction `dir`; 90 (+v) for none. */
+export function quarterTip(dir: [number, number]): number {
+  if (Math.hypot(dir[0], dir[1]) < 1e-9) return 90;
+  const q = Math.round(Math.atan2(dir[1], dir[0]) / (Math.PI / 2));
+  return q === 2 || q === -2 ? 180 : q * 90 + 0;
+}
+
+/**
+ * The tip a new teardrop gets on a plane (the sketch frame's `u` and `v` in
+ * world coordinates): the quarter turn nearest world up (+z), so a hole
+ * drawn on a side of a part printed as modelled needs no support; +v (the
+ * default, 90deg) on a plane that faces up or down.
+ */
+export function defaultTip(u: [number, number, number], v: [number, number, number]): number {
+  const [du, dv] = [u[2], v[2]];
+  return Math.hypot(du, dv) < 0.1 ? 90 : quarterTip([du, dv]);
+}
+
+/**
+ * A teardrop's outline (spec §6.3), closed: the circle of diameter `d`
+ * round `c`, and two sides tangent to it meeting at the point, `r /
+ * sin(angle)` from the centre towards `tip` (degrees). `n` steps on the arc.
+ */
+export function teardropOutline(c: [number, number], d: number, tip: number, angle = 45, n = 48): [number, number][] {
+  const r = d / 2;
+  const t = (tip * Math.PI) / 180;
+  const a = (angle * Math.PI) / 180;
+  // the sides touch the circle where their normal points at the centre
+  const side = Math.PI / 2 - a;
+  const at = (dir: number, k: number): [number, number] => [c[0] + k * Math.cos(dir), c[1] + k * Math.sin(dir)];
+  const pts: [number, number][] = [];
+  // from one tangent point the long way round to the other, then the point
+  for (let i = 0; i <= n; i++) pts.push(at(t + side + (i / n) * (2 * Math.PI - 2 * side), r));
+  pts.push(at(t, r / Math.sin(a)), pts[0]);
+  return pts;
 }
 
 function r2(x: number): number {

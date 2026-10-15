@@ -571,6 +571,8 @@ impl Process for Resin {
         let chosen = ov.material.as_deref().and_then(|id| self.material(id));
         let sel = rank::select(&available, reqs, reasons, chosen, NOUN);
         let picked = sel.picked;
+        // a resin print is solid and isotropic enough
+        let strength = crate::strength::assess(job, picked, false, None);
 
         // settings: the layer follows `finish`
         let finishes: Vec<(&Requirement, Finish)> = reqs
@@ -618,7 +620,7 @@ impl Process for Resin {
 
         // statuses, in written order
         let mut statuses = Vec::new();
-        for r in reqs {
+        for (i, r) in reqs.iter().enumerate() {
             let mut notes = Vec::new();
             let status = match &r.kind {
                 k if rank::material_filter(k) => {
@@ -646,15 +648,18 @@ impl Process for Resin {
                     }
                 },
                 ReqKind::Load { .. } | ReqKind::Flex(_) => {
-                    notes.push(match r.kind {
-                        ReqKind::Load { .. } => "no strength estimate for this shape".to_string(),
-                        _ => "no deflection estimate for this shape".to_string(),
-                    });
+                    let st = match r.kind {
+                        ReqKind::Load { .. } => strength.status(i, job.shape, &mut notes),
+                        _ => {
+                            notes.push("no deflection estimate for this shape".to_string());
+                            Status::Unverified
+                        }
+                    };
                     notes.extend(sel.ranking(r, reqs));
                     if r.links.is_empty() {
                         notes.push("nothing links to it with `for:`".into());
                     }
-                    Status::Unverified
+                    st
                 }
                 ReqKind::Finish(_) => {
                     notes.push(
@@ -738,7 +743,11 @@ impl Process for Resin {
             settings,
             details,
             statuses,
-            checks: self.checks(job),
+            checks: self
+                .checks(job)
+                .into_iter()
+                .chain(strength.check())
+                .collect(),
             pins,
             slicer: Vec::new(),
             slicer_filament: picked.and_then(|m| m.slicer.clone()),
@@ -867,6 +876,7 @@ id = "resin_standard"
                 duty: Duty::Impact,
                 on: false,
                 dir: None,
+                held: false,
             },
         );
         let d = t.derive(&job(&s, std::slice::from_ref(&hit), &ov));

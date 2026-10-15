@@ -475,9 +475,9 @@ pub fn sketch_rows(
                         let (size, _, size_note) = sizes(size);
                         SketchShape::Rect { center: *center, corners: *corners, size, size_note }
                     }
-                    makeshift_eval::SketchShape::Circle { center, r, size } => {
+                    makeshift_eval::SketchShape::Circle { center, r, size, tip } => {
                         let (size, radius, size_note) = sizes(size);
-                        SketchShape::Circle { center: *center, r: *r, size, radius, size_note }
+                        SketchShape::Circle { center: *center, r: *r, size, radius, size_note, tip: *tip }
                     }
                 })
                 .collect();
@@ -528,7 +528,7 @@ fn entity_row(e: &makeshift_eval::SketchEntity, num: &dyn Fn((TextRange, f64, f6
     let ends = match &e.props {
         Props::Line { a, b } | Props::Arc { a, b, .. } | Props::Slot { a, b, .. } => vec![*a, *b],
         Props::Rect { corners, .. } => corners.to_vec(),
-        Props::Circle { c, .. } => vec![*c],
+        Props::Circle { c, .. } | Props::Teardrop { c, .. } => vec![*c],
         Props::Point { p } => vec![*p],
         _ => Vec::new(),
     };
@@ -1580,6 +1580,26 @@ mod tests {
         let SketchShape::Circle { size, radius, .. } = &s.shapes[1] else { panic!("{:?}", s.shapes) };
         assert!(*radius);
         assert_eq!((size[0].value_mm, size[0].unit_mm), (50.8, 25.4));
+    }
+
+    #[test]
+    fn a_teardrop_is_sized_and_moved_like_its_circle() {
+        let src = "sketch p on: xy\n  rect size: (40, 30)\n  t = teardrop d: 8 tip: 0deg\n";
+        let (_, meta) = render(src);
+        assert!(meta.ok, "{:?}", meta.diagnostics);
+        let s = &meta.sketches[0];
+        let SketchShape::Circle { center, r, ref size, radius, tip, .. } = s.shapes[1] else { panic!("{:?}", s.shapes) };
+        assert_eq!((center, r, radius, tip), ([0.0, 0.0], 4.0, false, Some(0.0)));
+        assert_eq!(&src[size[0].from as usize..size[0].to as usize], "8");
+        // its missing `at:` is inserted after the head, like a circle's
+        let m = &s.moves;
+        assert!(m[1].insert, "{m:?}");
+        assert_eq!(&src[..m[1].x.from as usize], "sketch p on: xy\n  rect size: (40, 30)\n  t = teardrop");
+        let t = &s.entities[1];
+        assert_eq!((t.kind.as_str(), t.ends.clone()), ("teardrop", vec![[0.0, 0.0]]));
+        let json = serde_json::to_value(s).unwrap();
+        assert_eq!((json["shapes"][1]["kind"].as_str(), json["shapes"][1]["tip"].as_f64()), (Some("circle"), Some(0.0)));
+        assert!(json["shapes"][0].get("tip").is_none());
     }
 
     #[test]

@@ -65,6 +65,17 @@ export function planResize(doc: string, s: SketchShape, dims: number[], mapPos: 
   return out;
 }
 
+/**
+ * Where a shape's size labels go before they are pushed out: a rectangle's
+ * bottom and right edge midpoints; a circle's rim at its lower right, a
+ * teardrop's that far round from its point (lower right when it points up).
+ */
+export function labelSpots(s: SketchShape): P2[] {
+  if (s.kind === "rect") return [mid(s.corners[0], s.corners[1]), mid(s.corners[1], s.corners[2])];
+  const a = (s.tip ?? Math.PI / 2) + (5 * Math.PI) / 4;
+  return [[s.center[0] + s.r * Math.cos(a), s.center[1] + s.r * Math.sin(a)]];
+}
+
 export class SketchDims {
   private readonly d: SketchDimsDeps;
   private readonly labels: HTMLElement[];
@@ -225,11 +236,7 @@ export class SketchDims {
     const v = this.d.viewport;
     const box = this.d.container.getBoundingClientRect();
     const centre = v.toClient(world(s.center));
-    const k = Math.SQRT1_2;
-    const spots: P2[] =
-      s.kind === "circle"
-        ? [[s.center[0] + s.r * k, s.center[1] - s.r * k]]
-        : [mid(s.corners[0], s.corners[1]), mid(s.corners[1], s.corners[2])];
+    const spots = labelSpots(s);
     spots.forEach((p, i) => {
       const m = v.toClient(world(p));
       let dx = m.x - centre.x;

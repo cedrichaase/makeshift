@@ -889,6 +889,7 @@ impl Process for Router {
     fn derive(&self, job: &Job) -> Derivation {
         let reqs = job.requirements;
         let p = self.select(job);
+        let strength = crate::strength::assess(job, p.sel.picked, false, None);
         let stock = p.sel.picked.and_then(|m| self.stock_of(&m.id));
         let mut settings = vec![Choice {
             name: "tool",
@@ -951,7 +952,7 @@ impl Process for Router {
             _ => Vec::new(),
         };
         let mut statuses = Vec::new();
-        for r in reqs {
+        for (i, r) in reqs.iter().enumerate() {
             let mut notes = Vec::new();
             let status = match &r.kind {
                 k if rank::material_filter(k) => {
@@ -979,15 +980,18 @@ impl Process for Router {
                     }
                 },
                 ReqKind::Load { .. } | ReqKind::Flex(_) => {
-                    notes.push(match r.kind {
-                        ReqKind::Load { .. } => "no strength estimate for this shape".to_string(),
-                        _ => "no deflection estimate for this shape".to_string(),
-                    });
+                    let st = match r.kind {
+                        ReqKind::Load { .. } => strength.status(i, job.shape, &mut notes),
+                        _ => {
+                            notes.push("no deflection estimate for this shape".to_string());
+                            Status::Unverified
+                        }
+                    };
                     notes.extend(p.sel.ranking(r, reqs));
                     if r.links.is_empty() {
                         notes.push("nothing links to it with `for:`".into());
                     }
-                    Status::Unverified
+                    st
                 }
                 ReqKind::Finish(_) => {
                     notes.push(
@@ -1009,7 +1013,8 @@ impl Process for Router {
             };
             statuses.push(finish(r, status, notes));
         }
-        let checks = self.checks(job, &p);
+        let mut checks = self.checks(job, &p);
+        checks.extend(strength.check());
         Derivation {
             process: NAME,
             source: self.source(),

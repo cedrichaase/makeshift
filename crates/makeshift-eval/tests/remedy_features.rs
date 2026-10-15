@@ -162,3 +162,103 @@ fn gussets_fill_inner_corners() {
         .contains("don't fit")
     );
 }
+
+#[test]
+fn a_shell_without_an_opening_is_a_closed_hollow() {
+    let v = volumes(
+        "makeshift 0.1\n\nbody b\n  box size: (30, 20, 20)\n  s = shell thickness: 2\n  assert s.inner.count == 6\n",
+    )[0];
+    near(v, 30.0 * 20.0 * 20.0 - 26.0 * 16.0 * 16.0, 1e-3);
+}
+
+#[test]
+fn closed_voids_get_drain_holes() {
+    let src = "makeshift 0.1\n\nprinter = resin\n\nbody b\n  blk = box size: (30, 20, 20)\n  shell thickness: 2\n\nmake b with: printer\n";
+    let (_, o) = run(src).unwrap();
+    assert_eq!(rule(&o, "resin/drain"), CheckOutcome::Fail);
+    let mut k = OcctKernel::new();
+    let rs = remedy::remedies(&mut k, src, &Options::default()).unwrap();
+    let r = rs
+        .iter()
+        .find(|r| r.kind == "drain")
+        .unwrap_or_else(|| panic!("{rs:#?}"));
+    assert!(
+        r.code.contains("hole printer.drain_d at: [") && r.code.contains("on: blk.bottom"),
+        "{}",
+        r.code
+    );
+    let (_, o) = run(&remedy::apply(src, r)).unwrap();
+    assert_eq!(rule(&o, "resin/drain"), CheckOutcome::Pass);
+    // the same for powder: escape holes
+    let sls = src.replace("printer = resin", "printer = sls");
+    let rs = remedy::remedies(&mut k, &sls, &Options::default()).unwrap();
+    let r = rs.iter().find(|r| r.kind == "drain").unwrap();
+    assert!(r.code.contains("printer.escape_d"), "{}", r.code);
+}
+
+#[test]
+fn a_violated_weight_gets_pockets() {
+    let src = "makeshift 0.1\n\ncutter = laser stock: plywood_6mm\n\nbody plate\n  light = weight max: 50g\n  p = box size: (200, 120, 6)\n\nmake plate with: cutter\n";
+    let mut k = OcctKernel::new();
+    let rs = remedy::remedies(&mut k, src, &Options::default()).unwrap();
+    let r = rs
+        .iter()
+        .find(|r| r.kind == "lighten")
+        .unwrap_or_else(|| panic!("{rs:#?}"));
+    assert_eq!(r.rule, "weight");
+    assert!(
+        r.code.contains("pocket p.top pattern: hex") && r.code.contains("for: light"),
+        "{}",
+        r.code
+    );
+    let (_, o) = run(&remedy::apply(src, r)).unwrap();
+    let d = o.intent.bodies[0].derivation.as_ref().unwrap();
+    let light = d.statuses.iter().find(|s| s.name == "light").unwrap();
+    assert_eq!(light.status, makeshift_make::Status::Met);
+}
+
+#[test]
+fn holes_with_a_tip_are_teardrops() {
+    let src = "makeshift 0.1\n\nprinter = fdm\n\nbody b\n  blk = box size: (30, 20, 30)\n  hole 20mm at: (0, 15) on: blk.front\n\nmake b with: printer\n";
+    let v0 = volumes(src)[0];
+    let tipped = src.replace("on: blk.front", "on: blk.front tip: 90deg");
+    let v = volumes(&tipped)[0];
+    // the point adds a square's corner minus a quarter circle: r² (1 - pi/4)
+    near(
+        v0 - v,
+        20.0 * 100.0 * (1.0 - std::f64::consts::FRAC_PI_4),
+        0.5,
+    );
+    let (_, o) = run(&tipped).unwrap();
+    assert_eq!(rule(&o, "fdm/overhang"), CheckOutcome::Pass);
+    let mut k = OcctKernel::new();
+    let rs = remedy::remedies(&mut k, src, &Options::default()).unwrap();
+    assert_eq!(rs[0].kind, "teardrop", "{rs:#?}");
+    assert_eq!(rs.iter().filter(|r| r.kind == "teardrop").count(), 1);
+    assert!(
+        rs[0].code.contains("tip: 90deg for: printer"),
+        "{}",
+        rs[0].code
+    );
+    assert!(
+        error(
+            &src.replace("hole 20mm", "hole m3")
+                .replace("on: blk.front", "on: blk.front style: nut tip: 90deg")
+        )
+        .contains("unsupported: `tip:` with `style: nut`")
+    );
+}
+
+#[test]
+fn resin_cups_open_towards_the_film() {
+    let tray = "makeshift 0.1\n\nprinter = resin\n\nbody b\n  t = box size: (40, 30, 10)\n  sketch s on: t.top\n    rect size: (30, 20)\n  cut s depth: 6\n\nmake b with: printer\n";
+    let (_, o) = run(tray).unwrap();
+    assert_eq!(rule(&o, "resin/cup"), CheckOutcome::Fail);
+    // printed upside down, the well opens towards the plate
+    let flipped = tray.replace(
+        "make b with: printer",
+        "make b with: printer rotate: (180deg, 0, 0)",
+    );
+    let (_, o) = run(&flipped).unwrap();
+    assert_eq!(rule(&o, "resin/cup"), CheckOutcome::Pass);
+}

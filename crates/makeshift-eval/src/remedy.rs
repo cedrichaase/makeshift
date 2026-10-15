@@ -269,6 +269,17 @@ fn verify(
         return None;
     }
     let mut detail = c.detail;
+    if let Want::Met(name) = want
+        && let Some(st) = d.statuses.iter().find(|s| s.name == *name)
+    {
+        detail.push_str(&format!(
+            "; verified: `{name}` met{}",
+            st.notes
+                .first()
+                .map(|n| format!(", {n}"))
+                .unwrap_or_default()
+        ));
+    }
     if let Some(ch) = d.checks.iter().find(|ch| ch.rule == rule) {
         detail.push_str(&format!(
             "; verified: {}{}",
@@ -871,7 +882,7 @@ fn teardrop(
                 edits.push(l);
             }
         }
-        if !ok {
+        if !ok || out.iter().any(|c: &Candidate| c.edits == edits) {
             continue;
         }
         out.push(Candidate {
@@ -1184,7 +1195,7 @@ fn lighten(
     };
     let mut out = Vec::new();
     let mut tried = Vec::new();
-    for div in [3.0, 4.0, 6.0, 8.0] {
+    for div in [2.0, 3.0, 4.0, 6.0, 8.0] {
         let cell = ((short - 2.0 * rib) / div - rib).floor().clamp(4.0, 60.0);
         if tried.contains(&cell) || cell * 1.5 > short {
             continue;

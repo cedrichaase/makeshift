@@ -7,7 +7,8 @@
   processes, service profiles) are implemented and specified in spec §16
   (2026-10-14), and phase 5 (`teardrop`, `pocket`, `dogbone`, `gusset`
   as built-in features, spec §6.3, §7.1, and the remedies that write
-  them) too (2026-10-14).
+  them) too (2026-10-14). Item 6 is amended by ADR 0007 (2026-10-16):
+  a load with `held:` gets a strength estimate.
 - Date: 2026-10-14
 
 ## Context
@@ -59,7 +60,9 @@ Details, strawman syntax and a worked example with profiles (§7.1) are in
    found next to the source first. No network access from the
    evaluator.
 6. **Honest statuses:** each requirement is met, violated or unverified.
-   Strength is unverified in v1 unless a rule can decide it.
+   Strength is unverified in v1 unless a rule can decide it. *(ADR 0007,
+   2026-10-16: a load with `held:` is estimated, and the estimate's
+   status is `estimated`, not met.)*
 7. FDM and the laser cutter are built first, together, to prove the
    process interface on two very different processes.
 

@@ -1340,9 +1340,12 @@ impl Evaluator<'_> {
                 if fs.body != b {
                     return Err(format!("its `{what}` faces are of another body"));
                 }
-                self.faces_now(fs, r.range)
-                    .map(|f| f.faces)
-                    .map_err(|_| format!("its `{what}` faces `{}` are gone from the body as made", fs.desc))
+                self.faces_now(fs, r.range).map(|f| f.faces).map_err(|_| {
+                    format!(
+                        "its `{what}` faces `{}` are gone from the body as made",
+                        fs.desc
+                    )
+                })
             };
             let mut lf = makeshift_make::strength::LoadFaces {
                 req: i,

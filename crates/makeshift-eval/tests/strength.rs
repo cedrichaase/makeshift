@@ -42,7 +42,8 @@ fn a_thin_shelf_breaks_at_its_inner_corner() {
     let (s, notes) = status(&o, "books");
     assert_eq!(s, Status::Violated);
     assert!(
-        notes[0].starts_with("estimate: about ") && notes[0].contains("sharp inner corner between `base.top`"),
+        notes[0].starts_with("estimate: about ")
+            && notes[0].contains("sharp inner corner between `base.top`"),
         "{notes:?}"
     );
     // a lighter load holds
@@ -61,7 +62,9 @@ fn a_gusset_or_a_thicker_shelf_fixes_it() {
         .unwrap_or_else(|| panic!("{rs:#?}"));
     assert_eq!(g.rule, "strength");
     assert!(
-        g.code.starts_with("gusset edge(base.top, plate.right) size: ") && g.code.ends_with("for: books"),
+        g.code
+            .starts_with("gusset edge(base.top, plate.right) size: ")
+            && g.code.ends_with("for: books"),
         "{}",
         g.code
     );

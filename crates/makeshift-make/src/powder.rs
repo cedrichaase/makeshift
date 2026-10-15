@@ -647,7 +647,11 @@ impl Process for Powder {
             settings: Vec::new(),
             details,
             statuses,
-            checks: self.checks(job).into_iter().chain(strength.check()).collect(),
+            checks: self
+                .checks(job)
+                .into_iter()
+                .chain(strength.check())
+                .collect(),
             pins,
             slicer: Vec::new(),
             slicer_filament: None,

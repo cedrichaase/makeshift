@@ -161,7 +161,11 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
             let mut found: Vec<(f64, Remedy)> = Vec::new();
             // strength: the gentlest of each kind (they come smallest first)
             let one_each = matches!(fix, Fix::Strength { .. });
-            let cap = if one_each { 2 * MAX_CANDIDATES } else { MAX_CANDIDATES };
+            let cap = if one_each {
+                2 * MAX_CANDIDATES
+            } else {
+                MAX_CANDIDATES
+            };
             for c in cands.into_iter().take(cap) {
                 if one_each && found.iter().any(|(_, r)| r.kind == c.kind) {
                     continue;
@@ -869,9 +873,17 @@ fn strengthen(
         );
     }
     let th = mm(t.max(1.0));
-    for (i, (size, count)) in [(2.0, 1), (3.0, 1), (2.0, 2), (4.0, 1), (3.0, 2), (6.0, 1), (4.0, 2)]
-        .into_iter()
-        .enumerate()
+    for (i, (size, count)) in [
+        (2.0, 1),
+        (3.0, 1),
+        (2.0, 2),
+        (4.0, 1),
+        (3.0, 2),
+        (6.0, 1),
+        (4.0, 2),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let s = mm(size * t);
         let n = if count == 1 {

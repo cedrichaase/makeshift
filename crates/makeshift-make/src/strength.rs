@@ -17,7 +17,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::geometry::{FaceShape, Shape, V2, V3, add, basis, centroid, dot, norm, normalize, scale, sub};
+use crate::geometry::{
+    FaceShape, Shape, V2, V3, add, basis, centroid, dot, norm, normalize, scale, sub,
+};
 use crate::materials::Material;
 use crate::{Check, CheckOutcome, Duty, Finding, Fix, Job, ReqKind, Status, num};
 
@@ -417,7 +419,9 @@ pub fn estimate(s: &Shape, l: &LoadCase, m: &Strength) -> Result<Estimate, Strin
             .positions
             .iter()
             .map(|q| dot(n, *q))
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)));
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+                (a.min(x), b.max(x))
+            });
         if hi <= lo {
             continue;
         }
@@ -476,10 +480,7 @@ pub fn estimate(s: &Shape, l: &LoadCase, m: &Strength) -> Result<Estimate, Strin
         let (ka, kb) = match m.fill {
             Some((shell, rho)) if t > 2.0 * shell => {
                 let core = 1.0 - 2.0 * shell / t;
-                (
-                    1.0 - (1.0 - rho) * core,
-                    1.0 - (1.0 - rho) * core.powi(3),
-                )
+                (1.0 - (1.0 - rho) * core, 1.0 - (1.0 - rho) * core.powi(3))
             }
             _ => (1.0, 1.0),
         };
@@ -590,13 +591,22 @@ fn turn(p: V3, r: [f64; 3]) -> V3 {
 pub fn strength_of(m: &Material, layered: bool, fill: Option<(f64, f64)>) -> Strength {
     Strength {
         along: m.strength,
-        across: if layered { m.layer_strength } else { m.strength },
+        across: if layered {
+            m.layer_strength
+        } else {
+            m.strength
+        },
         fill,
     }
 }
 
 /// Estimates every load of `job` with `held:` faces, in `material`.
-pub fn assess(job: &Job, material: Option<&Material>, layered: bool, fill: Option<(f64, f64)>) -> Assessment {
+pub fn assess(
+    job: &Job,
+    material: Option<&Material>,
+    layered: bool,
+    fill: Option<(f64, f64)>,
+) -> Assessment {
     let mut a = Assessment {
         material: material.map(|m| m.name.clone()).unwrap_or_default(),
         anisotropic: layered && material.is_some_and(|m| m.layer_strength < m.strength),
@@ -616,14 +626,20 @@ pub fn assess(job: &Job, material: Option<&Material>, layered: bool, fill: Optio
     for &i in &loads {
         let r = &job.requirements[i];
         let ReqKind::Load {
-            force, duty, dir, held, ..
+            force,
+            duty,
+            dir,
+            held,
+            ..
         } = &r.kind
         else {
             continue;
         };
         let res = (|| {
             if !held {
-                return Err("no strength estimate: write `held:` with the faces it is held by".to_string());
+                return Err(
+                    "no strength estimate: write `held:` with the faces it is held by".to_string(),
+                );
             }
             let faces = job
                 .loads
@@ -633,7 +649,9 @@ pub fn assess(job: &Job, material: Option<&Material>, layered: bool, fill: Optio
             if let Some(m) = &faces.missing {
                 return Err(m.clone());
             }
-            let shape = job.shape.ok_or("no strength estimate: the body has no mesh")?;
+            let shape = job
+                .shape
+                .ok_or("no strength estimate: the body has no mesh")?;
             let m = material.ok_or("no strength estimate without a material")?;
             estimate(
                 shape,
@@ -905,7 +923,14 @@ mod tests {
     fn an_l_bracket_peaks_in_its_inner_corner() {
         // a wall plate x ∈ [0, 5], z ∈ [0, 50]; a shelf z ∈ [0, 5] out to 40
         let s = prism(
-            &[[5.0, 5.0], [5.0, 50.0], [0.0, 50.0], [0.0, 0.0], [40.0, 0.0], [40.0, 5.0]],
+            &[
+                [5.0, 5.0],
+                [5.0, 50.0],
+                [0.0, 50.0],
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [40.0, 5.0],
+            ],
             20.0,
         );
         let on = [face_at_point(&s, [1.0, 0.0, 0.0], [40.0, 10.0, 2.5])];
@@ -932,7 +957,14 @@ mod tests {
     #[test]
     fn a_load_up_to_the_corner_is_shared_by_the_cuts() {
         let s = prism(
-            &[[5.0, 5.0], [5.0, 50.0], [0.0, 50.0], [0.0, 0.0], [40.0, 0.0], [40.0, 5.0]],
+            &[
+                [5.0, 5.0],
+                [5.0, 50.0],
+                [0.0, 50.0],
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [40.0, 5.0],
+            ],
             20.0,
         );
         // the shelf's top, from the corner out
@@ -1011,7 +1043,10 @@ mod tests {
         // 10mm thick, a 1mm shell, 20 % infill: 1 - 0.8 × 0.8³ = 0.59 of
         // a solid section in bending
         assert!((solid.thickness - 10.0).abs() < 1e-6, "{solid:?}");
-        assert!((solid.stress / filled.stress - 0.5904).abs() < 0.02, "{solid:?} {filled:?}");
+        assert!(
+            (solid.stress / filled.stress - 0.5904).abs() < 0.02,
+            "{solid:?} {filled:?}"
+        );
     }
 
     #[test]

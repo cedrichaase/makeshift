@@ -743,7 +743,11 @@ impl Process for Resin {
             settings,
             details,
             statuses,
-            checks: self.checks(job).into_iter().chain(strength.check()).collect(),
+            checks: self
+                .checks(job)
+                .into_iter()
+                .chain(strength.check())
+                .collect(),
             pins,
             slicer: Vec::new(),
             slicer_filament: picked.and_then(|m| m.slicer.clone()),

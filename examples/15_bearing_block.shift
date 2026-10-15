@@ -35,7 +35,8 @@ body block
   hole 12mm at: b.end.center on: b.end
 
   fit = accuracy on: b.side(seat) tol: 0.1mm
-  radial = load 80N on: b.side(seat) dir: -z duty: cyclic
+  # held by its base, bolted down: the strength is estimated (spec §16.9)
+  radial = load 80N on: b.side(seat) dir: -z held: base.bottom duty: cyclic
 
   hole screw at: [(-21, 0), (21, 0)] on: base.top fit: printer.hole_fit
 

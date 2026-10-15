@@ -796,7 +796,11 @@ impl Process for Fdm {
             settings,
             details,
             statuses,
-            checks: self.checks(job).into_iter().chain(strength.check()).collect(),
+            checks: self
+                .checks(job)
+                .into_iter()
+                .chain(strength.check())
+                .collect(),
             pins,
             slicer,
             slicer_filament: picked.and_then(|m| m.slicer.clone()),

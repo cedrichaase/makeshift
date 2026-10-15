@@ -260,9 +260,16 @@ pub(crate) fn generator_text(feature: &str, key: &str, entities: &HashMap<u32, S
             .get(&id)
             .cloned()
             .unwrap_or_else(|| format!("#{id}"));
+        // a polyline's segments and a polygon's edges are list members
+        let listed = ["segment", "edge"].into_iter().find_map(|m| {
+            let k = part.strip_prefix(m)?;
+            k.parse::<usize>()
+                .ok()
+                .map(|k| format!("{entity}.{m}s[{k}]"))
+        });
         let arg = match part {
             "line" | "arc" | "circle" => entity,
-            _ => format!("{entity}.{part}"),
+            _ => listed.unwrap_or_else(|| format!("{entity}.{part}")),
         };
         return format!("{feature}.side({arg})");
     }

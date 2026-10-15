@@ -159,6 +159,8 @@ pub struct BodyState {
     pub reqs: Vec<usize>,
     /// Requirements and targets bound in its block, for `body.name` links.
     pub req_names: Vec<(String, Value)>,
+    /// `bear` joints (§16.9): faces that bear on other faces under load.
+    pub bears: Vec<(crate::value::FaceSet, crate::value::FaceSet, TextRange)>,
 }
 
 impl BodyState {
@@ -1420,6 +1422,7 @@ impl<'a> Evaluator<'a> {
             unchecked: Vec::new(),
             reqs: Vec::new(),
             req_names: Vec::new(),
+            bears: Vec::new(),
         });
         self.bind(name.text(), Value::Body(idx), name.text_range())?;
         for l in self.split_for(b.labels(), &format!("body {}", name.text()))? {
@@ -1466,7 +1469,9 @@ impl<'a> Evaluator<'a> {
             ),
             Some(s) => {
                 let n = self.k.solid_count(s).unwrap_or(1);
-                if n > 1 {
+                // parts printed in place that `bear` joints hold together
+                // are meant (§16.9)
+                if n > 1 && !self.bears_join_all(idx) {
                     let msg = format!("body `{}` consists of {n} disjoint solids", body.name);
                     let r = body.range;
                     self.warn(Diagnostic::warning(msg, r));
@@ -1777,6 +1782,10 @@ impl<'a> Evaluator<'a> {
         let sig = signature(&name);
         match name.as_str() {
             "require" => return self.require(args),
+            "bear" => {
+                self.check_labels(&args)?;
+                return self.bear(args);
+            }
             "make" => return self.make(args),
             _ => {}
         }

@@ -51,6 +51,18 @@ candidates per finding.
    fix with fillets, gussets (on the corner's edge, verified, smallest
    first), a thicker section, or a turn for FDM. They are verified like
    all remedies: the rule must pass afterwards.
+7. **Connected pieces and joints** (amended 2026-10-16). A cut counts only
+   material that connects the loaded part to an anchored one (a piece on
+   the held side with a `held:` face). Before, every section a plane met
+   counted as one beam, so a part fixed at one end only, such as a
+   carabiner's gate, made the frame look as strong as a closed loop.
+   `bear A on: B` (a body statement) says where a gap closes under load;
+   the estimate joins the pieces there, as if bonded, and skips cuts
+   between a joint's faces. The user asked for a carabiner whose gate
+   carries load, which needs exactly this. Alternatives: a label on
+   `load` (but joints serve every load of the body, and one label can't
+   say which faces pair up); contact mechanics that checks a joint pushes
+   (out of scope for a beam estimate, like bolt stresses).
 
 ## Alternatives
 
@@ -73,5 +85,5 @@ candidates per finding.
   fit to Peterson's charts, and the material strengths are generic. A
   profile's `override` is the place for measured ones.
 - Not covered: buckling, deflection (`flex` stays unverified), creep,
-  contact and bolt stresses, loads shared by several bodies, wall
+  contact and bolt stresses (a `bear` joint is taken as bonded), loads shared by several bodies, wall
   thickness inside the infill pattern.

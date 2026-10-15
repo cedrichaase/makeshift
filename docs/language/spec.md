@@ -576,7 +576,8 @@ body tray
 - Bind a feature (`plate = extrude …`) to refer to its faces and edges
   later. The GUI introduces names only when it needs one (§13).
 - A body may end up as several disjoint solids. That is allowed, with a
-  warning.
+  warning, unless `bear` joints join them all into one (parts printed in
+  place, §16.9; added 2026-10-16).
 - Inside its own block, the body's name means **the current state**:
   `bracket.faces`.
 
@@ -1760,14 +1761,31 @@ wall, clamped, resting on a shelf), so its strength can be estimated.
 `held:` takes faces of the body the load is written in and needs `on:`.
 Without `held:` a load stays unverified, as before.
 
+**Joints** *(added 2026-10-16)*. `bear A on: B`, in a body block, says
+that faces `A` bear on faces `B` once the load is on: a gap that closes,
+such as a carabiner gate's nose in its notch or a hinge's knuckle in its
+socket. Both take faces of the body it is written in. It changes no
+geometry. For every load of the body, the estimate takes the pieces `A`
+and `B` are on as one, as if bonded; and a body whose solids its joints
+join into one (parts printed in place) gets no disjoint-solids warning
+(§7). Write joints at faces that push on each other under the load: the
+estimate doesn't check that a joint pushes rather than pulls, and doesn't
+estimate its own bearing stress.
+
 **The estimate.** The body as made is cut by planes that leave every
 `held:` face on one side: planes normal to x, y, z and to the six
 diagonals between them, 40 evenly spaced along each and two through each
 sharp inner corner (just either side of it). The load is spread evenly
-over its `on:` faces; the part on the free side of a cut acts at that
-part's centroid. The free side is then in equilibrium with that part of
-the load alone, so the force and moment the cut carries are exact for
-any shape. How they spread over the cut is beam theory:
+over its `on:` faces. Only connected material carries it *(2026-10-16)*:
+the material on either side of a cut falls into pieces, joined where
+`bear` says. Pieces on the held side with a `held:` face are anchored;
+the other pieces, and the free side's, form groups across the cut. Each
+group carries the part of the load on it, acting at that part's centroid,
+through its sections into anchored pieces. A part fixed at one end only
+(a gate without joints) carries nothing. Each group is then in
+equilibrium with its part of the load alone, so the force and moment its
+cut carries are exact for any shape. A cut that passes between the faces
+of a joint isn't tried. How they spread over the cut is beam theory:
 
 - normal stress linear across the cut, from the axial force and the
   bending moment (unsymmetric bending, centroidal second moments);

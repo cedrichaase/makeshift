@@ -225,7 +225,12 @@ fn corpus_fillet_subjects_round_trip() {
             let cmd = ["fillet ", "chamfer "].iter().find(|c| t.starts_with(**c));
             if let (Some(cmd), Some(b)) = (cmd, &body) {
                 let rest = &t[cmd.len()..];
-                let subject = rest[..rest.find(" r:").or_else(|| rest.find(" d:")).unwrap()].trim();
+                // a long statement continues its labels on the next lines
+                let subject = match rest.find(" r:").or_else(|| rest.find(" d:")) {
+                    Some(i) => &rest[..i],
+                    None => rest,
+                }
+                .trim();
                 // `for:` links may name requirements after the cut; they
                 // never change geometry (spec §16.2) and are formatted
                 // last, so drop them

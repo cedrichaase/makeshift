@@ -235,12 +235,7 @@ impl Evaluator<'_> {
             Err(KeyError::UnknownName) => {
                 let names = self.feature_names(f);
                 let mut d = Diagnostic::error(
-                    format!(
-                        "`{}` ({}) has no face named `{}`",
-                        f.name,
-                        f.op,
-                        keys.join("`/`")
-                    ),
+                    format!("`{}` ({}) has no face `{desc}`", f.name, f.op),
                     range,
                 );
                 let plain: Vec<&str> = names

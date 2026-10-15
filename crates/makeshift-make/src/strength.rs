@@ -4,7 +4,9 @@
 //! that separate the faces it acts on from the faces it is held by.
 //! Whatever the shape, the material on the load's side of such a cut is in
 //! equilibrium with the load alone, so the force and the moment the cut
-//! carries are exact. How they spread over the cut is beam theory: bending
+//! carries are exact. Only connected material counts: a cut's sections
+//! carry load where they join a loaded piece to a held one, and `bear`
+//! joints join pieces that touch under load (a gate in its notch). How they spread over the cut is beam theory: bending
 //! and axial stress linear across it, peak shear 1.5 × the mean, torsion
 //! with Saint-Venant's approximate constant. Inner corners raise the
 //! stress by a concentration factor from their radius; FDM parts are
@@ -30,6 +32,8 @@ pub struct LoadFaces {
     pub req: usize,
     pub on: Vec<u32>,
     pub held: Vec<u32>,
+    /// The body's `bear` joints: pairs of faces that touch under load.
+    pub bears: Vec<[Vec<u32>; 2]>,
     /// Why there are no faces: `on:` faces a later feature removed.
     pub missing: Option<String>,
 }
@@ -44,6 +48,9 @@ pub struct LoadCase<'a> {
     pub dir: Option<V3>,
     pub on: &'a [u32],
     pub held: &'a [u32],
+    /// Faces that bear on each other under load (`bear`, §16.9): the
+    /// pieces they are on act as one.
+    pub bears: &'a [[Vec<u32>; 2]],
     pub duty: Duty,
 }
 
@@ -245,6 +252,7 @@ struct Seg {
     a3: V3,
     b3: V3,
     face: u32,
+    tri: usize,
 }
 
 /// The cut of the mesh by the plane `n · p = d`, in the plane's (u, v).
@@ -279,6 +287,7 @@ fn cut(s: &Shape, n: V3, d: f64, u: V3, v: V3) -> Vec<Seg> {
             a3,
             b3,
             face: s.face_of_tri[t],
+            tri: t,
         });
     }
     out
@@ -366,6 +375,150 @@ fn props(segs: &[Seg]) -> Option<Props> {
     })
 }
 
+/// Union-find over the pieces of a cut: node `2t` is the part of
+/// triangle `t` on the plane's positive side, `2t + 1` the part on its
+/// negative side.
+struct Pieces(Vec<u32>);
+
+impl Pieces {
+    fn new(n: usize) -> Self {
+        Pieces((0..n as u32).collect())
+    }
+
+    fn find(&mut self, mut x: u32) -> u32 {
+        while self.0[x as usize] != x {
+            let up = self.0[self.0[x as usize] as usize];
+            self.0[x as usize] = up;
+            x = up;
+        }
+        x
+    }
+
+    fn union(&mut self, a: u32, b: u32) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.0[a.max(b) as usize] = a.min(b);
+        }
+    }
+}
+
+fn node(t: usize, positive: bool) -> u32 {
+    (2 * t + usize::from(!positive)) as u32
+}
+
+/// One cut of a group of pieces: the plane `n · p = d`, its sections
+/// into the anchored pieces, and the group's share of the load `f` at `p`.
+struct Cut<'a> {
+    n: V3,
+    d: f64,
+    segs: &'a [Seg],
+    f: V3,
+    p: V3,
+}
+
+/// The weakest point of a cut, kept in `best` when it is weaker.
+fn weakest_point(
+    c: &Cut,
+    m: &Strength,
+    edges: &[Edge],
+    rounds: &BTreeMap<u32, f64>,
+    needed: f64,
+    up: V3,
+    best: &mut Option<Estimate>,
+) {
+    let Cut { n, d, segs, f, p } = *c;
+    let (u, v) = basis(n);
+    let Some(pr) = props(segs) else { return };
+    let c3 = add(add(scale(n, d), scale(u, pr.c[0])), scale(v, pr.c[1]));
+    let mo = crate::geometry::cross(sub(p, c3), f);
+    let axial = dot(f, n);
+    let shear = norm(sub(f, scale(n, axial)));
+    let (mu, mv, tor) = (dot(mo, u), dot(mo, v), dot(mo, n));
+    // σ = N/A + bX + cY with Mu = ∫σY = b Ixy + c Ixx and
+    // -Mv = ∫σX = b Iyy + c Ixy
+    let det = pr.ixy * pr.ixy - pr.ixx * pr.iyy;
+    if det.abs() < 1e-12 {
+        return;
+    }
+    let b = (mu * pr.ixy - pr.ixx * (-mv)) / det;
+    let cc = (pr.ixy * (-mv) - pr.iyy * mu) / det;
+    let t = thickness(pr.area, pr.perimeter);
+    // FDM: the solid shell carries most of it, the infill the rest
+    let (ka, kb) = match m.fill {
+        Some((shell, rho)) if t > 2.0 * shell => {
+            let core = 1.0 - 2.0 * shell / t;
+            (1.0 - (1.0 - rho) * core, 1.0 - (1.0 - rho) * core.powi(3))
+        }
+        _ => (1.0, 1.0),
+    };
+    let ip = pr.ixx + pr.iyy;
+    let j = pr.area.powi(4) / (4.0 * std::f64::consts::PI.powi(2) * ip.max(1e-12));
+    let tau = 1.5 * shear / (pr.area * ka) + tor.abs() * t / (j * kb);
+    let layers = dot(n, up).abs();
+    let c2 = layers * layers;
+    let allowed = m.along * (1.0 - c2) + m.across * c2;
+    let delta = (0.2 * t).max(0.5);
+    for g in segs {
+        for (q, q3) in [(g.a, g.a3), (g.b, g.b3)] {
+            let (x, y) = (q[0] - pr.c[0], q[1] - pr.c[1]);
+            let sigma = axial / (pr.area * ka) + (b * x + cc * y) / kb;
+            let (k, corner) = match rounds.get(&g.face) {
+                Some(&r) => (
+                    kt(t, r),
+                    Some(Corner::Round {
+                        face: g.face,
+                        radius: r,
+                    }),
+                ),
+                // the nearby inner corner that concentrates most: one
+                // that turns less concentrates less (a chamfer), and
+                // one running along the stress hardly at all (a
+                // gusset's sides)
+                None => edges
+                    .iter()
+                    .filter(|e| dist_to_segment(q3, e.a, e.b) <= delta)
+                    .map(|e| {
+                        let along = dot(normalize(sub(e.b, e.a)), n).abs();
+                        let w = (e.turn / std::f64::consts::FRAC_PI_2).min(1.0) * (1.0 - along);
+                        (1.0 + (kt(t, 0.0) - 1.0) * w, e)
+                    })
+                    .filter(|(k, _)| *k > 1.0 + 1e-9)
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map_or((1.0, None), |(k, e)| (k, Some(Corner::Sharp(e.faces)))),
+            };
+            let vm = ((k * sigma).powi(2) + 3.0 * tau * tau).sqrt();
+            if vm < 1e-12 {
+                continue;
+            }
+            let factor = allowed / vm;
+            if best.as_ref().is_some_and(|e| e.factor <= factor) {
+                continue;
+            }
+            let mut faces = match &corner {
+                Some(Corner::Sharp(fs)) => fs.to_vec(),
+                _ => Vec::new(),
+            };
+            if !faces.contains(&g.face) {
+                faces.push(g.face);
+            }
+            *best = Some(Estimate {
+                stress: vm,
+                allowed,
+                factor,
+                needed,
+                at: q3,
+                normal: n,
+                area: pr.area,
+                thickness: t,
+                kt: k,
+                corner,
+                faces,
+                layers,
+            });
+        }
+    }
+}
+
 /// Estimates how well the body takes the load: the weakest of the cuts
 /// that separate the load's faces from the faces it is held by.
 pub fn estimate(s: &Shape, l: &LoadCase, m: &Strength) -> Result<Estimate, String> {
@@ -403,6 +556,19 @@ pub fn estimate(s: &Shape, l: &LoadCase, m: &Strength) -> Result<Estimate, Strin
     let edges = inner_edges(s);
     let rounds = round_faces(s);
     let up = [0.0, 0.0, 1.0];
+    // the mesh's edges and the triangles on them, for the pieces of a cut
+    let mut links: Vec<((u32, u32), Vec<usize>)> =
+        crate::geometry::edge_triangles(s).into_iter().collect();
+    links.sort_unstable();
+    let bear_tris: Vec<Vec<usize>> = l
+        .bears
+        .iter()
+        .map(|[a, b]| {
+            (0..s.triangles.len())
+                .filter(|&t| a.contains(&s.face_of_tri[t]) || b.contains(&s.face_of_tri[t]))
+                .collect()
+        })
+        .collect();
 
     // the cuts: evenly spaced along each normal, and through each inner
     // corner (both sides of it), where the weakest section usually is
@@ -438,117 +604,126 @@ pub fn estimate(s: &Shape, l: &LoadCase, m: &Strength) -> Result<Estimate, Strin
 
     let mut best: Option<Estimate> = None;
     for (n, d) in planes {
-        // the held faces on one side; the free side is the other, and its
-        // share of the load acts at the centroid of its part of the faces
+        // the held faces on one side; the free side is the other
         let side = |q: &V3| dot(n, *q) - d;
-        let sign = if held_pts.iter().all(|q| side(q) < -1e-6) {
-            1.0
-        } else if held_pts.iter().all(|q| side(q) > 1e-6) {
-            -1.0
+        let held_positive = if held_pts.iter().all(|q| side(q) > 1e-6) {
+            true
+        } else if held_pts.iter().all(|q| side(q) < -1e-6) {
+            false
         } else {
             continue;
         };
-        let (mut a_free, mut m_free) = (0.0, [0.0; 3]);
-        for &t in &on {
-            let (a, c) = clipped(s.tri(t), n, d, sign);
-            a_free += a;
-            m_free = add(m_free, scale(c, a));
-        }
-        if a_free < 1e-9 * total.max(1.0) {
-            continue;
-        }
-        let p = scale(m_free, 1.0 / a_free);
-        let f = scale(dir, l.force * (a_free / total).min(1.0));
-        let (u, v) = basis(n);
-        let segs = cut(s, n, d, u, v);
-        let Some(pr) = props(&segs) else { continue };
-        let c3 = add(add(scale(n, d), scale(u, pr.c[0])), scale(v, pr.c[1]));
-        let mo = crate::geometry::cross(sub(p, c3), f);
-        let axial = dot(f, n);
-        let shear = norm(sub(f, scale(n, axial)));
-        let (mu, mv, tor) = (dot(mo, u), dot(mo, v), dot(mo, n));
-        // σ = N/A + bX + cY with Mu = ∫σY = b Ixy + c Ixx and
-        // -Mv = ∫σX = b Iyy + c Ixy
-        let det = pr.ixy * pr.ixy - pr.ixx * pr.iyy;
-        if det.abs() < 1e-12 {
-            continue;
-        }
-        let b = (mu * pr.ixy - pr.ixx * (-mv)) / det;
-        let cc = (pr.ixy * (-mv) - pr.iyy * mu) / det;
-        let t = thickness(pr.area, pr.perimeter);
-        // FDM: the solid shell carries most of it, the infill the rest
-        let (ka, kb) = match m.fill {
-            Some((shell, rho)) if t > 2.0 * shell => {
-                let core = 1.0 - 2.0 * shell / t;
-                (1.0 - (1.0 - rho) * core, 1.0 - (1.0 - rho) * core.powi(3))
-            }
-            _ => (1.0, 1.0),
+        let h: Vec<f64> = s.positions.iter().map(side).collect();
+        let tri_sides = |t: usize| {
+            let p = s.triangles[t].map(|i| h[i as usize] >= 0.0);
+            (p.contains(&true), p.contains(&false))
         };
-        let ip = pr.ixx + pr.iyy;
-        let j = pr.area.powi(4) / (4.0 * std::f64::consts::PI.powi(2) * ip.max(1e-12));
-        let tau = 1.5 * shear / (pr.area * ka) + tor.abs() * t / (j * kb);
-        let layers = dot(n, up).abs();
-        let c2 = layers * layers;
-        let allowed = m.along * (1.0 - c2) + m.across * c2;
-        let delta = (0.2 * t).max(0.5);
-        for g in &segs {
-            for (q, q3) in [(g.a, g.a3), (g.b, g.b3)] {
-                let (x, y) = (q[0] - pr.c[0], q[1] - pr.c[1]);
-                let sigma = axial / (pr.area * ka) + (b * x + cc * y) / kb;
-                let (k, corner) = match rounds.get(&g.face) {
-                    Some(&r) => (
-                        kt(t, r),
-                        Some(Corner::Round {
-                            face: g.face,
-                            radius: r,
-                        }),
-                    ),
-                    // the nearby inner corner that concentrates most: one
-                    // that turns less concentrates less (a chamfer), and
-                    // one running along the stress hardly at all (a
-                    // gusset's sides)
-                    None => edges
-                        .iter()
-                        .filter(|e| dist_to_segment(q3, e.a, e.b) <= delta)
-                        .map(|e| {
-                            let along = dot(normalize(sub(e.b, e.a)), n).abs();
-                            let w = (e.turn / std::f64::consts::FRAC_PI_2).min(1.0) * (1.0 - along);
-                            (1.0 + (kt(t, 0.0) - 1.0) * w, e)
-                        })
-                        .filter(|(k, _)| *k > 1.0 + 1e-9)
-                        .max_by(|a, b| a.0.total_cmp(&b.0))
-                        .map_or((1.0, None), |(k, e)| (k, Some(Corner::Sharp(e.faces)))),
-                };
-                let vm = ((k * sigma).powi(2) + 3.0 * tau * tau).sqrt();
-                if vm < 1e-12 {
-                    continue;
-                }
-                let factor = allowed / vm;
-                if best.as_ref().is_some_and(|e| e.factor <= factor) {
-                    continue;
-                }
-                let mut faces = match &corner {
-                    Some(Corner::Sharp(fs)) => fs.to_vec(),
-                    _ => Vec::new(),
-                };
-                if !faces.contains(&g.face) {
-                    faces.push(g.face);
-                }
-                best = Some(Estimate {
-                    stress: vm,
-                    allowed,
-                    factor,
-                    needed: needed(l.duty),
-                    at: q3,
-                    normal: n,
-                    area: pr.area,
-                    thickness: t,
-                    kt: k,
-                    corner,
-                    faces,
-                    layers,
-                });
+        // a cut between the faces of a joint would need the joint's own
+        // stress, which the estimate doesn't know: not tried
+        if bear_tris.iter().any(|ts| {
+            let (mut pos, mut neg) = (false, false);
+            for &t in ts {
+                let (p, q) = tri_sides(t);
+                pos |= p;
+                neg |= q;
             }
+            pos && neg
+        }) {
+            continue;
+        }
+        // the pieces on either side: parts of triangles joined across the
+        // mesh's edges, and by the joints
+        let mut pieces = Pieces::new(2 * s.triangles.len());
+        for ((a, b), ts) in &links {
+            let (ha, hb) = (h[*a as usize], h[*b as usize]);
+            for positive in [true, false] {
+                let touches = if positive {
+                    ha >= 0.0 || hb >= 0.0
+                } else {
+                    ha < 0.0 || hb < 0.0
+                };
+                if touches {
+                    for &t in &ts[1..] {
+                        pieces.union(node(ts[0], positive), node(t, positive));
+                    }
+                }
+            }
+        }
+        for ts in bear_tris.iter().filter(|ts| !ts.is_empty()) {
+            let positive = tri_sides(ts[0]).0;
+            for &t in &ts[1..] {
+                pieces.union(node(ts[0], positive), node(t, positive));
+            }
+        }
+        let nodes = 2 * s.triangles.len() as u32;
+        let piece: Vec<u32> = (0..nodes).map(|x| pieces.find(x)).collect();
+        // pieces holding a `held:` face carry the load away; the others
+        // on the held side hang off the free side and go with it
+        let anchored: std::collections::BTreeSet<u32> = held
+            .iter()
+            .map(|&t| piece[node(t, held_positive) as usize])
+            .collect();
+        let is_anchored = |t: usize| anchored.contains(&piece[node(t, held_positive) as usize]);
+        let segs = {
+            let (u, v) = basis(n);
+            cut(s, n, d, u, v)
+        };
+        let mut groups = Pieces::new(nodes as usize);
+        for g in &segs {
+            if !is_anchored(g.tri) {
+                groups.union(
+                    piece[node(g.tri, !held_positive) as usize],
+                    piece[node(g.tri, held_positive) as usize],
+                );
+            }
+        }
+        let group: Vec<u32> = piece.iter().map(|&r| groups.find(r)).collect();
+        // each group's share of the load acts at the centroid of its part
+        // of the faces, and only its cuts into anchored pieces carry it
+        let mut share: BTreeMap<u32, (f64, V3)> = BTreeMap::new();
+        for &t in &on {
+            for positive in [!held_positive, held_positive] {
+                if positive == held_positive && is_anchored(t) {
+                    continue;
+                }
+                let (a, c) = clipped(s.tri(t), n, d, if positive { 1.0 } else { -1.0 });
+                if a <= 0.0 {
+                    continue;
+                }
+                let e = share
+                    .entry(group[node(t, positive) as usize])
+                    .or_insert((0.0, [0.0; 3]));
+                e.0 += a;
+                e.1 = add(e.1, scale(c, a));
+            }
+        }
+        let mut by_group: BTreeMap<u32, Vec<Seg>> = BTreeMap::new();
+        for g in segs {
+            if is_anchored(g.tri) {
+                by_group
+                    .entry(group[node(g.tri, !held_positive) as usize])
+                    .or_default()
+                    .push(g);
+            }
+        }
+        for (gr, (a_free, m_free)) in share {
+            if a_free < 1e-9 * total.max(1.0) {
+                continue;
+            }
+            let Some(segs) = by_group.get(&gr) else {
+                continue;
+            };
+            let p = scale(m_free, 1.0 / a_free);
+            let f = scale(dir, l.force * (a_free / total).min(1.0));
+            weakest_point(
+                &Cut { n, d, segs, f, p },
+                m,
+                &edges,
+                &rounds,
+                needed(l.duty),
+                up,
+                &mut best,
+            );
         }
     }
     best.ok_or_else(|| "no cut through the body separates its `on:` faces from `held:`".into())
@@ -660,6 +835,7 @@ pub fn assess(
                     dir: dir.map(|d| turn(d, rotate)),
                     on: &faces.on,
                     held: &faces.held,
+                    bears: &faces.bears,
                     duty: *duty,
                 },
                 &strength_of(m, layered, fill),
@@ -807,8 +983,37 @@ impl Assessment {
 mod tests {
     use super::*;
 
-    /// A prism: the outline (in x, z; counter-clockwise seen from -y, the
-    /// first point one that sees every other) from y = 0 to `w`. Face 0
+    /// The triangles of a simple counter-clockwise polygon, by ear clipping.
+    fn ears(p: &[[f64; 2]]) -> Vec<[u32; 3]> {
+        let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        };
+        let mut idx: Vec<usize> = (0..p.len()).collect();
+        let mut out = Vec::new();
+        while idx.len() > 3 {
+            let k = idx.len();
+            let ear = (0..k)
+                .find(|&i| {
+                    let (a, b, c) = (idx[(i + k - 1) % k], idx[i], idx[(i + 1) % k]);
+                    cross(p[a], p[b], p[c]) > 1e-12
+                        && idx.iter().all(|&j| {
+                            j == a
+                                || j == b
+                                || j == c
+                                || cross(p[a], p[b], p[j]) < 0.0
+                                || cross(p[b], p[c], p[j]) < 0.0
+                                || cross(p[c], p[a], p[j]) < 0.0
+                        })
+                })
+                .expect("an ear");
+            out.push([idx[(ear + k - 1) % k], idx[ear], idx[(ear + 1) % k]].map(|i| i as u32));
+            idx.remove(ear);
+        }
+        out.push([idx[0], idx[1], idx[2]].map(|i| i as u32));
+        out
+    }
+
+    /// A prism: the outline (in x, z, counter-clockwise) from y = 0 to `w`. Face 0
     /// is at y = 0, face 1 at y = w, then one per side.
     fn prism(outline: &[[f64; 2]], w: f64) -> Shape {
         let n = outline.len();
@@ -820,10 +1025,10 @@ mod tests {
         }
         let mut triangles = Vec::new();
         let mut face_of_tri = Vec::new();
-        for i in 1..n - 1 {
-            triangles.push([0, i as u32 + 1, i as u32]);
+        for [a, b, c] in ears(outline) {
+            triangles.push([a, c, b]);
             face_of_tri.push(0);
-            triangles.push([n as u32, (n + i) as u32, (n + i + 1) as u32]);
+            triangles.push([n as u32 + a, n as u32 + b, n as u32 + c]);
             face_of_tri.push(1);
         }
         for i in 0..n {
@@ -883,6 +1088,7 @@ mod tests {
                 dir: Some([0.0, 0.0, -1.0]),
                 on: &on,
                 held: &held,
+                bears: &[],
                 duty: Duty::Static,
             },
             &Strength {
@@ -912,6 +1118,7 @@ mod tests {
             dir: Some([1.0, 0.0, 0.0]),
             on: &on,
             held: &held,
+            bears: &[],
             duty: Duty::Static,
         };
         let e = estimate(&s, &lc, &PLA).unwrap();
@@ -942,6 +1149,7 @@ mod tests {
                 dir: Some([0.0, 0.0, -1.0]),
                 on: &on,
                 held: &held,
+                bears: &[],
                 duty: Duty::Static,
             },
             &PLA,
@@ -977,6 +1185,7 @@ mod tests {
                 dir: None,
                 on: &on,
                 held: &held,
+                bears: &[],
                 duty: Duty::Static,
             },
             &Strength {
@@ -1011,6 +1220,7 @@ mod tests {
                 dir: None,
                 on: &top,
                 held: &top,
+                bears: &[],
                 duty: Duty::Static,
             },
             &PLA,
@@ -1028,6 +1238,7 @@ mod tests {
             dir: Some([0.0, 0.0, -1.0]),
             on: &on,
             held: &held,
+            bears: &[],
             duty: Duty::Static,
         };
         let solid = estimate(&s, &lc, &PLA).unwrap();
@@ -1047,6 +1258,66 @@ mod tests {
             (solid.stress / filled.stress - 0.5904).abs() < 0.02,
             "{solid:?} {filled:?}"
         );
+    }
+
+    /// A beam out from a wall with a tongue above it, fixed to the wall
+    /// only, and a post at the beam's tip 1mm from the tongue's end.
+    /// Faces: 3 the beam's end, 5 the post's side facing the tongue, 9
+    /// the tongue's end, 11 the wall's back.
+    fn fork() -> Shape {
+        prism(
+            &[
+                [0.0, 0.0],
+                [100.0, 0.0],
+                [100.0, 30.0],
+                [97.0, 30.0],
+                [97.0, 10.0],
+                [5.0, 10.0],
+                [5.0, 20.0],
+                [96.0, 20.0],
+                [96.0, 30.0],
+                [0.0, 30.0],
+            ],
+            10.0,
+        )
+    }
+
+    fn fork_load(bears: &[[Vec<u32>; 2]]) -> Estimate {
+        let s = fork();
+        estimate(
+            &s,
+            &LoadCase {
+                force: 100.0,
+                dir: Some([0.0, 0.0, 1.0]),
+                on: &[3],
+                held: &[11],
+                bears,
+                duty: Duty::Static,
+            },
+            &Strength {
+                across: 45.0,
+                ..PLA
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tongue_fixed_at_one_end_carries_nothing() {
+        // the beam alone takes the bending: M ≈ 100N × 95mm at its root,
+        // S = 10 × 10² / 6
+        let e = fork_load(&[]);
+        let sigma = 100.0 * 94.0 / (10.0 * 100.0 / 6.0);
+        assert!(e.stress / e.kt > sigma * 0.95, "{e:?}");
+    }
+
+    #[test]
+    fn a_tongue_bearing_on_the_tip_shares_the_load() {
+        // pushed up, the post bears on the tongue's end: the beam and the
+        // tongue bend as one deep section
+        let alone = fork_load(&[]);
+        let joined = fork_load(&[[vec![9], vec![5]]]);
+        assert!(joined.stress < alone.stress * 0.5, "{alone:?} {joined:?}");
     }
 
     #[test]

@@ -7,6 +7,12 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Example `23_spring_carabiner`**: a smaller carabiner (1 kN, factor
+  2.4 in nylon) whose gate is a printed spring. A 2.4mm leaf grown out
+  of the gate side is both hinge and spring, and its head keylocks on the
+  nose. A `bear` joint there lets the leaf share the pull; without it the
+  frame holds about half as much. Opening it 10mm bends the leaf to about
+  27 MPa by hand estimate (`flex` stays unverified).
 - **`bear A on: B`: joints for strength estimates** (spec §16.9, ADR 0007
   item 7). In a body block, it says that faces bear on each other once the
   load is on, a gap that closes, such as a gate's nose in its notch. The

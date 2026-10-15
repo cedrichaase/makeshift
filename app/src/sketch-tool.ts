@@ -1,7 +1,9 @@
 // Sketching on faces and the bed, and turning a sketch into material
 // (design doc §5, spec §13).
 //
-// - A tool strip (Select, Rectangle, Circle; keys V, R, C). With a shape
+// - A tool strip (Select, Rectangle, Circle, Teardrop; keys V, R, C, D). A
+//   teardrop is drawn like a circle, its point a quarter turn: the one
+//   nearest world up, or with Shift held the way of the drag. With a shape
 //   tool, a drag that starts on a flat face draws on that face's plane; one
 //   that starts on empty space draws on the bed. Fingers only draw while no
 //   Pencil has been seen (design doc §8).
@@ -69,19 +71,24 @@ import type { TextChange } from "./editor";
 import { FreehandChip, HOLD_MS, HOLD_PX, MIN_STROKE_PX, outlinePath, strokeJson } from "./freehand";
 import type { Rendered } from "./edge-tool";
 import type { FaceInfo, PlaneFrame, SketchRow } from "./mesh";
+import { icon } from "./icons";
 import { formatLiteral } from "./numbers";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import {
   circleFrom,
+  defaultTip,
   freshName,
   insidePolygon,
   planAddShape,
   planNewSketch,
   planSolid,
+  quarterTip,
   rectFrom,
   snap,
   solidFor,
   solidLine,
+  teardropFrom,
+  teardropOutline,
   type Shape,
   type SketchTarget,
   type Solid,
@@ -99,7 +106,7 @@ import { TextBox } from "./text-box";
 import { DEFAULT_FONT, DEFAULT_STRING, clickSize, textFromDrag, textStatement } from "./text-edit";
 import type { PointerTool, Viewport } from "./viewport";
 
-type ToolName = "select" | "line" | "rect" | "circle" | "text" | "freehand";
+type ToolName = "select" | "line" | "rect" | "circle" | "teardrop" | "text" | "freehand";
 
 const BED: PlaneFrame = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] };
 /** Datum plane frames (spec §6.2). */
@@ -124,6 +131,8 @@ const POINT_CURSOR = (() => {
 })();
 
 const GRIDS = [0.1, 0.5, 1, 5, 10];
+/** The HUD's arrow for a teardrop's tip (degrees from +u). */
+const TIP_ARROW: Record<number, string> = { 0: "→", 90: "↑", 180: "←", [-90]: "↓" };
 const NO_SCENE: SnapScene = { targets: [], faces: [], partners: [] };
 
 export interface SketchToolDeps {
@@ -200,7 +209,8 @@ export class SketchTool implements PointerTool {
   private linePress: { p: [number, number]; x: number; y: number } | null = null;
   /** Line segments are written one at a time, in order. */
   private lineQueue: Promise<void> = Promise.resolve();
-  private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number } | null = null;
+  /** A shape being dragged out; `along`: Shift is held (a teardrop points the way of the drag). */
+  private drawing: { target: Target; a: [number, number]; b: [number, number]; grid: number; along?: boolean } | null = null;
   /** Freehand: the stroke being drawn. */
   private stroke: Stroke | null = null;
   /** Freehand: a lifted stroke whose shapes the chip offers. */
@@ -232,11 +242,18 @@ export class SketchTool implements PointerTool {
       ["line", "╱", "L", "Line (L): click point after point; click the first point to close, Esc or Enter to end"],
       ["rect", "▭", "R", "Rectangle (R): drag corner to corner on a flat face or the bed"],
       ["circle", "◯", "C", "Circle (C): drag from the centre outwards"],
+      [
+        "teardrop",
+        "",
+        "D",
+        "Teardrop (D): a hole that prints on its side without support; drag from the centre outwards. Its point is up (towards +z, or +v on a flat plane); hold Shift while dragging to point it the way you drag",
+      ],
       ["text", "T", "T", "Text (T): click to place a text, or drag up to set its height; then type it"],
       ["freehand", "✎", "F", "Freehand (F): draw a shape by hand and pick what it becomes; hold still at the end to take the best one"],
     ] as const) {
       const b = document.createElement("button");
-      b.textContent = label;
+      if (name === "teardrop") b.append(icon("teardrop"));
+      else b.textContent = label;
       b.title = title;
       b.dataset.key = key;
       b.addEventListener("click", () => this.setTool(name));
@@ -371,6 +388,7 @@ export class SketchTool implements PointerTool {
       else if (k === "l") this.setTool("line");
       else if (k === "r") this.setTool("rect");
       else if (k === "c") this.setTool("circle");
+      else if (k === "d") this.setTool("teardrop");
       else if (k === "t") this.setTool("text");
       else if (k === "f") this.setTool("freehand");
       else if (this.chain && (e.key === "Escape" || e.key === "Enter")) this.endChain();
@@ -592,6 +610,8 @@ export class SketchTool implements PointerTool {
       this.d.viewport.showHud(e.clientX, e.clientY, `H ${formatLiteral(t.size, 1)} mm`);
       return;
     }
+    // Teardrop: Shift points it the way of the drag (a quarter turn)
+    dr.along = e.shiftKey;
     const shape = this.shape();
     this.showDraft(shape, dr.target.frame);
     this.d.viewport.showHud(
@@ -601,7 +621,9 @@ export class SketchTool implements PointerTool {
         ? ""
         : shape.kind === "rect"
           ? `${formatLiteral(shape.size[0], 1)} × ${formatLiteral(shape.size[1], 1)} mm`
-          : `⌀ ${formatLiteral(shape.d, 1)} mm`,
+          : shape.kind === "teardrop"
+            ? `⌀ ${formatLiteral(shape.d, 1)} mm  tip ${TIP_ARROW[shape.tip] ?? ""} ${shape.tip}°`
+            : `⌀ ${formatLiteral(shape.d, 1)} mm`,
     );
   }
 
@@ -632,6 +654,11 @@ export class SketchTool implements PointerTool {
   private shape(dr = this.drawing): Shape | null {
     if (!dr) return null;
     const min = Math.max(dr.grid / 2, 0.05);
+    if (this.tool === "teardrop") {
+      const f = dr.target.frame;
+      const tip = dr.along ? quarterTip([dr.b[0] - dr.a[0], dr.b[1] - dr.a[1]]) : defaultTip(f.u, f.v);
+      return teardropFrom(dr.a, dr.b, dr.grid, min, tip);
+    }
     return this.tool === "circle" ? circleFrom(dr.a, dr.b, dr.grid, min) : rectFrom(dr.a, dr.b, min);
   }
 
@@ -1081,7 +1108,7 @@ export class SketchTool implements PointerTool {
     this.placeHandle();
     const picked = active && this.picked?.row === active.name ? active.entities?.[this.picked.entity] : null;
     // sizes for rectangles and circles; lines get their own labels (sketch-edit.ts)
-    this.dims.show(picked && picked.kind !== "rect" && picked.kind !== "circle" ? null : active, this.pickAt);
+    this.dims.show(picked && !["rect", "circle", "teardrop"].includes(picked.kind) ? null : active, this.pickAt);
     if (!active || !picked) this.picked = null;
     this.edit.show(active, this.picked && active ? this.picked.entity : null);
     // a picked text has its own box (`text-box.ts`) instead of the sketch's frame
@@ -1101,6 +1128,7 @@ export class SketchTool implements PointerTool {
   /** The outline being drawn. */
   private showDraft(shape: Shape | null, f: PlaneFrame): void {
     if (!shape) return this.showDraftPath(null, f);
+    if (shape.kind === "teardrop") return this.showDraftPath(teardropOutline(shape.center, shape.d, shape.tip), f);
     {
       const pts: [number, number][] = [];
       if (shape.kind === "rect") {

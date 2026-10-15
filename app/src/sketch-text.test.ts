@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import { applyChanges } from "./edge-ops";
 import {
   circleFrom,
+  defaultTip,
   freshName,
   insidePolygon,
   planAddShape,
   planNewSketch,
   planSolid,
+  quarterTip,
   rectFrom,
   shapeLine,
   snap,
   solidFor,
   svgStatement,
+  teardropFrom,
+  teardropOutline,
 } from "./sketch-text";
 
 describe("sketch text", () => {
@@ -68,5 +72,39 @@ describe("sketch text", () => {
     expect(svgStatement('"icon.svg"', [6.35, 6.35])).toBe('svg "icon.svg"');
     expect(svgStatement('"poster.svg"', [264.6, 400])).toBe('svg "poster.svg" h: 50');
     expect(svgStatement('"dot.svg"', [1, 0.5])).toBe('svg "dot.svg" w: 50');
+  });
+  it("writes teardrops, with `tip:` only when it isn't +v", () => {
+    expect(shapeLine({ kind: "teardrop", center: [0, 12.5], d: 8, tip: 90 })).toBe("teardrop at: (0, 12.5) d: 8");
+    expect(shapeLine({ kind: "teardrop", center: [-3, 4], d: 5, tip: 0 })).toBe("teardrop at: (-3, 4) d: 5 tip: 0deg");
+    expect(shapeLine({ kind: "teardrop", center: [0, 0], d: 3, tip: -90 })).toBe("teardrop at: (0, 0) d: 3 tip: -90deg");
+    expect(teardropFrom([0, 0], [3, 4], 1, 0.5, 180)).toEqual({ kind: "teardrop", center: [0, 0], d: 10, tip: 180 });
+    expect(teardropFrom([0, 0], [0.1, 0], 1, 0.5, 90)).toBeNull();
+  });
+  it("points a teardrop by quarter turns: along a drag, or up in the world", () => {
+    expect([quarterTip([5, 1]), quarterTip([-1, 5]), quarterTip([-5, -1]), quarterTip([1, -5]), quarterTip([0, 0])]).toEqual([0, 90, 180, -90, 90]);
+    // the bed and other planes facing up: +v
+    expect(defaultTip([1, 0, 0], [0, 1, 0])).toBe(90);
+    // xz (v is +z), yz, and a side face whose u is up or v down
+    expect(defaultTip([1, 0, 0], [0, 0, 1])).toBe(90);
+    expect(defaultTip([0, 0, 1], [1, 0, 0])).toBe(0);
+    expect(defaultTip([1, 0, 0], [0, 0, -1])).toBe(-90);
+    // a face tilted 30deg from the bed still leans up along v
+    expect(defaultTip([1, 0, 0], [0, Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)])).toBe(90);
+  });
+  it("outlines a teardrop: a circle drawn out to a point r / sin(45deg) away", () => {
+    const pts = teardropOutline([1, 2], 8, 90, 45, 48);
+    expect(pts[pts.length - 1]).toEqual(pts[0]);
+    const tip = pts[pts.length - 2];
+    expect(tip[0]).toBeCloseTo(1);
+    expect(tip[1]).toBeCloseTo(2 + 4 * Math.SQRT2);
+    // the arc's points are on the circle, its ends where the sides touch it (45deg off the tip)
+    for (const p of pts.slice(0, -2)) expect(Math.hypot(p[0] - 1, p[1] - 2)).toBeCloseTo(4);
+    expect(pts[0][0]).toBeCloseTo(1 - 4 * Math.SQRT1_2);
+    expect(pts[48][0]).toBeCloseTo(1 + 4 * Math.SQRT1_2);
+    // the sides are tangent: perpendicular to the radius where they touch
+    const [a, c] = [pts[0], [1, 2]];
+    expect((tip[0] - a[0]) * (a[0] - c[0]) + (tip[1] - a[1]) * (a[1] - c[1])).toBeCloseTo(0);
+    // nothing reaches below the circle
+    expect(Math.min(...pts.map((p) => p[1]))).toBeCloseTo(-2);
   });
 });

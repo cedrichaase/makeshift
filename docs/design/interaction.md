@@ -434,6 +434,7 @@ The sketch ends with **Done**, Esc, or by tapping empty space twice.
 |---|---|---|
 | Rectangle | drag corner to corner | `rect at: <centre> size: …` |
 | Circle | drag from centre outwards | `circle at: … d: …` |
+| Teardrop | drag from centre outwards; Shift points it along the drag | `teardrop at: … d: …` (`tip:` only when not 90deg) |
 | Line chain | tap points, tap the first point to close | one `line` per segment, chained: `l2 = line from: l1.end to: (30, 20)` |
 | Arc | three taps (start, end, through) | `arc from: … to: … through: …` |
 | Slot | drag centre line, then width | `slot from: … to: … w: …` |
@@ -451,6 +452,17 @@ is never written. A right triangle comes with its corner locked
 (`perpendicular`, §5.6), so dragging its corners keeps it right. Every
 input method draws with it while it is being tried out; a Pencil keeps
 fingers from drawing as everywhere else (§8).
+
+**Teardrop** (added 2026-10-15, spec §6.3): the hole a printer makes on
+its side without support, drawn like a circle (key D), previewed with its
+point. The point is a quarter turn: by default the one nearest world up
+(+z), so a hole drawn on a side face of a part printed as modelled points
+up; on a plane facing up or down it is +v, the default `tip:` (90deg),
+and `tip:` is then left out. Holding Shift while dragging points it the
+way of the drag instead (nearest quarter turn). Other directions,
+`angle:` and `cap:` are typed in code. Once drawn it is a circle to the
+viewport: its ⌀ label edits `d:` (or `r:`), its centre handle moves
+`at:`, and moves snap to its centre.
 
 Not in the strip, code only: `polygon`, `offset`, `point`, construction
 geometry, region arithmetic. `text` has a tool of its own since

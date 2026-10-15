@@ -71,6 +71,8 @@ export interface SketchEditDeps {
 }
 
 type Family = "length" | "angle" | "corner";
+/** Entities with one point handle, their `at:` (a teardrop's is its circle's centre). */
+const ONE_POINT = ["circle", "teardrop", "point"];
 
 interface Picked {
   /** The sketch: its name (null for an anonymous one) and index in `meta.sketches`. */
@@ -191,7 +193,7 @@ export class SketchEdit {
     const g = this.geometry();
     const e = g?.e;
     this.ends.forEach((h, k) => {
-      const n = !e ? 0 : ["line", "arc", "slot"].includes(e.kind) ? 2 : ["circle", "point"].includes(e.kind) ? 1 : 0;
+      const n = !e ? 0 : ["line", "arc", "slot"].includes(e.kind) ? 2 : ONE_POINT.includes(e.kind) ? 1 : 0;
       h.hidden = k >= n;
     });
     // a sketch of one rectangle turns with its frame's knob (sketch-frame.ts)
@@ -269,7 +271,7 @@ export class SketchEdit {
     const f = g.row.frame;
     const sc = (p: P2) => v.toClient(world(f, p));
     const e = g.e;
-    const ends = e.kind === "circle" || e.kind === "point" ? [e.ends[0]] : e.ends.slice(0, 2);
+    const ends = ONE_POINT.includes(e.kind) ? [e.ends[0]] : e.ends.slice(0, 2);
     ends.forEach((p, k) => put(this.ends[k], sc(p)));
     const dir = (a: { x: number; y: number }, b: { x: number; y: number }) => {
       const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -326,7 +328,7 @@ export class SketchEdit {
     const { row, e, i } = g;
     const f = row.frame;
     const doc0 = this.d.doc();
-    const end = e.kind === "circle" || e.kind === "point" ? 0 : how.end;
+    const end = ONE_POINT.includes(e.kind) ? 0 : how.end;
     /** What the pointer at `q` writes, the draft to show and the HUD text. */
     const plan = (q: P2, fine: boolean): { changes: TextChange[]; draft: P2[]; hud: string } | { note: string } => {
       const mv = (k: number, p: P2) => planPointMove(doc0, row, i, k, p, this.text, this.mapPos);

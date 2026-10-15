@@ -19,6 +19,9 @@
 //! - `intents(source)` → `IntentsResult`: the Simplify panel's verified
 //!   intent suggestions (ADR 0003, `makeshift_eval::intent`), computed as
 //!   the lowest-priority job on the engine (a render cancels it).
+//! - `remedies(source)` → `RemediesResult`: the Fix panel's verified
+//!   rewrites for the design-rule findings of the file's `make`s (spec
+//!   §16.6, `makeshift_eval::remedy`), scheduled like `intents`.
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
@@ -316,19 +319,48 @@ fn select_faces_now(_source: &str, _body: &str, _faces: &[u32], _expand: &str) -
 /// (`stale` in the result).
 #[tauri::command]
 async fn intents(source: String) -> edit::IntentsResult {
+    lowest_priority(
+        move |cancel| intents_now(&source, cancel),
+        || edit::IntentsResult { stale: true, ..Default::default() },
+        |e| edit::IntentsResult { message: Some(format!("intents worker failed: {e}")), ..Default::default() },
+    )
+    .await
+}
+
+/// The Fix panel's remedies (spec §16.6, ADR 0006): verified rewrites that
+/// fix the design-rule findings of the file's `make`s. Scheduled like
+/// [`intents`]: skipped if a render was requested since, cancelled by one.
+#[tauri::command]
+async fn remedies(source: String) -> edit::RemediesResult {
+    lowest_priority(
+        move |cancel| remedies_now(&source, cancel),
+        || edit::RemediesResult { stale: true, ..Default::default() },
+        |e| edit::RemediesResult { message: Some(format!("remedies worker failed: {e}")), ..Default::default() },
+    )
+    .await
+}
+
+/// Run `job` on a worker thread as the lowest-priority job on the engine:
+/// `stale()` if a render was requested before its turn came. A render
+/// requested while it runs cancels it (the job then reports stale itself).
+async fn lowest_priority<T: Send + 'static>(
+    job: impl FnOnce(&Cancel) -> T + Send + 'static,
+    stale: impl FnOnce() -> T + Send + 'static,
+    failed: impl FnOnce(String) -> T,
+) -> T {
     let generation = renders().latest;
     tauri::async_runtime::spawn_blocking(move || {
         let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
         let cancel = {
             let mut r = renders();
             if r.latest != generation {
-                return edit::IntentsResult { stale: true, ..Default::default() };
+                return stale();
             }
             let c = Cancel::new();
             r.running = Some((generation, c.clone()));
             c
         };
-        let res = intents_now(&source, &cancel);
+        let res = job(&cancel);
         let mut r = renders();
         if r.running.as_ref().is_some_and(|(g, _)| *g == generation) {
             r.running = None;
@@ -336,10 +368,7 @@ async fn intents(source: String) -> edit::IntentsResult {
         res
     })
     .await
-    .unwrap_or_else(|e| edit::IntentsResult {
-        message: Some(format!("intents worker failed: {e}")),
-        ..Default::default()
-    })
+    .unwrap_or_else(|e| failed(e.to_string()))
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -351,11 +380,23 @@ fn intents_now(source: &str, cancel: &Cancel) -> edit::IntentsResult {
 
 #[cfg(target_os = "ios")]
 fn intents_now(_source: &str, _cancel: &Cancel) -> edit::IntentsResult {
-    edit::IntentsResult {
-        message: Some("unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)".into()),
-        ..Default::default()
-    }
+    edit::IntentsResult { message: Some(IOS_NO_EVAL.into()), ..Default::default() }
 }
+
+#[cfg(not(target_os = "ios"))]
+fn remedies_now(source: &str, cancel: &Cancel) -> edit::RemediesResult {
+    let (source, cancel) = (source.to_owned(), cancel.clone());
+    model::on_engine(move |k| model::remedies_with(k, &source, &cancel))
+        .unwrap_or_else(|e| edit::RemediesResult { message: Some(e), ..Default::default() })
+}
+
+#[cfg(target_os = "ios")]
+fn remedies_now(_source: &str, _cancel: &Cancel) -> edit::RemediesResult {
+    edit::RemediesResult { message: Some(IOS_NO_EVAL.into()), ..Default::default() }
+}
+
+#[cfg(target_os = "ios")]
+const IOS_NO_EVAL: &str = "unsupported: evaluation on iPadOS (the OCCT kernel is not built for iOS yet, ADR 0001)";
 
 // --- text-only editor services (spec §13), off the main thread ----------
 
@@ -498,6 +539,7 @@ pub fn run() {
             select_reference,
             select_faces,
             intents,
+            remedies,
             files::new_file,
             files::open_file,
             files::save_file,

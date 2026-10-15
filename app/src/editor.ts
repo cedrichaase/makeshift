@@ -358,6 +358,8 @@ export interface ShiftEditor {
    * Without a tracker the span is already in live-document offsets.
    */
   highlightFeature(span: Span | null, tracker: ChangeTracker | null): void;
+  /** Highlight several spans (live-document offsets) like a feature; none clears it. */
+  highlightSpans(spans: Span[]): void;
   /** Show an eye per body in the gutter; positions are from the rendered revision (`tracker`). */
   setBodyMarks(marks: BodyMark[], tracker: ChangeTracker): void;
   setText(text: string): void;
@@ -543,6 +545,24 @@ export function createEditor(
         effects: [
           featureMark.set.of(Decoration.set([Decoration.mark({ class: "cm-feature" }).range(s.from, s.to)])),
           EditorView.scrollIntoView(s.from, { y: "nearest" }),
+        ],
+      });
+    },
+    highlightSpans(spans) {
+      const len = view.state.doc.length;
+      const marks = spans
+        .map((s) => ({ from: Math.min(s.from, len), to: Math.min(s.to, len) }))
+        .filter((s) => s.to > s.from)
+        .sort((a, b) => a.from - b.from)
+        .map((s) => Decoration.mark({ class: "cm-feature" }).range(s.from, s.to));
+      if (!marks.length) {
+        view.dispatch({ effects: featureMark.set.of(Decoration.none) });
+        return;
+      }
+      view.dispatch({
+        effects: [
+          featureMark.set.of(Decoration.set(marks, true)),
+          EditorView.scrollIntoView(marks[0].from, { y: "nearest" }),
         ],
       });
     },

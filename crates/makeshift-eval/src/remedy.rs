@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use makeshift_kernel::Kernel;
+use makeshift_kernel::{Kernel, Vec2};
 use makeshift_make::{Derivation, Fix, ReqKind};
 use makeshift_syntax::ast::{self, AstNode};
 use makeshift_syntax::signatures::FOR_LABEL;
@@ -98,6 +98,14 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                     stock,
                     value,
                 } => thickness(src, tree, *measured, *stock, *value, m.target.as_deref()),
+                Fix::Drain { d: dia, value } => {
+                    let voids: Vec<Vec<u32>> = d
+                        .findings()
+                        .filter(|g| g.rule == f.rule)
+                        .map(|g| g.faces.clone())
+                        .collect();
+                    drain(k, src, tree, &outcome, mi, &voids, *dia, value)
+                }
                 Fix::Radius { needed, value, .. } => {
                     let corners: Vec<(f64, [u32; 2])> = d
                         .findings()
@@ -123,11 +131,43 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
             };
             let mut found: Vec<(f64, Remedy)> = Vec::new();
             for c in cands.into_iter().take(MAX_CANDIDATES) {
-                if let Some(r) = verify(k, src, opts, d, &body, f.rule, c) {
+                if let Some(r) = verify(k, src, opts, d, &body, &Want::Rule(f.rule), c) {
                     found.push(r);
                 }
             }
             found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, mut r) in found {
+                let id = r.id.clone();
+                let mut n = 1;
+                while out.iter().any(|o| o.id == r.id) {
+                    n += 1;
+                    r.id = format!("{id}-{n}");
+                }
+                out.push(r);
+            }
+        }
+        // a violated `weight`: lighten the body with pockets (phase 6)
+        for st in d
+            .statuses
+            .iter()
+            .filter(|s| s.status == makeshift_make::Status::Violated)
+        {
+            let Some(req) = m
+                .requirements
+                .iter()
+                .find(|r| r.name == st.name && matches!(r.kind, ReqKind::Weight { .. }))
+            else {
+                continue;
+            };
+            let cands = lighten(k, src, tree, &outcome, mi, &req.name);
+            let mut found: Vec<(f64, Remedy)> = Vec::new();
+            for c in cands.into_iter().take(MAX_CANDIDATES) {
+                if let Some(r) = verify(k, src, opts, d, &body, &Want::Met(req.name.clone()), c) {
+                    found.push(r);
+                    // the first that meets it is the gentlest
+                    break;
+                }
+            }
             for (_, mut r) in found {
                 let id = r.id.clone();
                 let mut n = 1;
@@ -155,6 +195,23 @@ fn derivation<'o>(o: &'o Outcome, body: &str) -> Option<&'o Derivation> {
         .and_then(|b| b.derivation.as_ref())
 }
 
+/// What a remedy must achieve: a rule that passes, or a requirement
+/// (`weight`) that is met.
+enum Want {
+    Rule(&'static str),
+    Met(String),
+}
+
+impl Want {
+    /// The `rule` a remedy reports: a requirement's command for `Met`.
+    fn rule(&self) -> &'static str {
+        match self {
+            Want::Rule(r) => r,
+            Want::Met(_) => "weight",
+        }
+    }
+}
+
 /// A rewrite to try.
 struct Candidate {
     kind: &'static str,
@@ -176,9 +233,10 @@ fn verify(
     opts: &Options,
     before: &Derivation,
     body: &str,
-    rule: &'static str,
+    want: &Want,
     c: Candidate,
 ) -> Option<(f64, Remedy)> {
+    let rule = want.rule();
     let mut edits = c.edits;
     edits.sort_by_key(|e| e.range.start());
     let raw = apply_edits(src, &edits);
@@ -186,8 +244,18 @@ fn verify(
     let text = makeshift_fmt::format_ranges_text(&raw, &touched).ok()?;
     let after = crate::evaluate(k, &text, opts).ok()?;
     let d = derivation(&after, body)?;
-    if d.findings().any(|f| f.rule == rule) {
-        return None;
+    match want {
+        Want::Rule(rule) => {
+            if d.findings().any(|f| f.rule == *rule) {
+                return None;
+            }
+        }
+        Want::Met(name) => {
+            let s = d.statuses.iter().find(|s| s.name == *name)?;
+            if s.status != makeshift_make::Status::Met {
+                return None;
+            }
+        }
     }
     // nothing that passed before may fail now
     let failing = |d: &Derivation| -> BTreeSet<&'static str> {
@@ -201,6 +269,17 @@ fn verify(
         return None;
     }
     let mut detail = c.detail;
+    if let Want::Met(name) = want
+        && let Some(st) = d.statuses.iter().find(|s| s.name == *name)
+    {
+        detail.push_str(&format!(
+            "; verified: `{name}` met{}",
+            st.notes
+                .first()
+                .map(|n| format!(", {n}"))
+                .unwrap_or_default()
+        ));
+    }
     if let Some(ch) = d.checks.iter().find(|ch| ch.rule == rule) {
         detail.push_str(&format!(
             "; verified: {}{}",
@@ -661,7 +740,10 @@ fn radius(
 
 /// Holes printed on their side whose tops overhang (§16.6, phase 5): each
 /// `circle` that swept one of `faces` becomes a `teardrop` pointing up as
-/// made, all in one rewrite.
+/// made, and each `hole` that drilled one gets `tip:` (phase 6), all in one
+/// rewrite. A hole's `tip:` is in its `on:` face's frame, whose normal is
+/// the drill axis either way round: both are tried, and verification keeps
+/// the one that works.
 fn teardrop(
     k: &dyn Kernel,
     src: &str,
@@ -670,14 +752,51 @@ fn teardrop(
     mi: usize,
     faces: &[u32],
 ) -> Vec<Candidate> {
+    use crate::geom::{Frame, dot};
     let m = &o.makes[mi];
+    let b = &o.bodies[m.body];
     let up = crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3]));
-    let Ok(origins) = o.bodies[m.body].timeline.face_origins(k) else {
+    let Ok(origins) = b.timeline.face_origins(k) else {
         return Vec::new();
     };
-    let mut stmts: Vec<(TextRange, f64)> = Vec::new();
+    let tip_in = |f: &Frame| -> Option<f64> {
+        let (u, v) = (dot(up, f.u), dot(up, f.v));
+        ((u * u + v * v).sqrt() >= 0.5).then(|| {
+            let t = v.atan2(u).to_degrees();
+            (t * 1e6).round() / 1e6
+        })
+    };
+    let mut circles: Vec<(TextRange, f64)> = Vec::new();
+    let mut holes: Vec<(TextRange, [f64; 3], [f64; 3])> = Vec::new();
+    let polys = b.shape.and_then(|s| k.edge_polylines(s, 0.05, 0.1).ok());
     for &f in faces {
         for origin in origins.get(f as usize).into_iter().flatten() {
+            if b.meta.get(origin.step).is_some_and(|mt| mt.op == "hole") && origin.key == "walls" {
+                let stmt = b.meta[origin.step].range;
+                if holes.iter().any(|(s, _, _)| *s == stmt)
+                    || b.meta[origin.step].labels.iter().any(|l| l.name == "tip")
+                {
+                    continue;
+                }
+                // the drill axis: the normal of a rim of the wall
+                let Some(shape) = b.shape else { continue };
+                let Ok(edges) = k.face_edges(shape, f) else {
+                    continue;
+                };
+                let axis = edges.iter().find_map(|&e| {
+                    let pl = polys.as_ref()?.get(e as usize)?;
+                    if pl.len() < 3 {
+                        return None;
+                    }
+                    let (p, q, r) = (pl[0], pl[pl.len() / 3], pl[2 * pl.len() / 3]);
+                    let n = crate::geom::cross(crate::geom::sub(q, p), crate::geom::sub(r, p));
+                    crate::geom::normalize(n).map(|n| (n, p))
+                });
+                if let Some((n, p)) = axis {
+                    holes.push((stmt, n, p));
+                }
+                continue;
+            }
             let Some((id, "circle")) = origin
                 .key
                 .split_once('.')
@@ -688,22 +807,20 @@ fn teardrop(
             let Some(dims) = o.entity_dims.get(&id).filter(|d| d.kind == "circle") else {
                 continue;
             };
-            // up, seen in the sketch: where the point goes
-            let (u, v) = (
-                crate::geom::dot(up, dims.frame.u),
-                crate::geom::dot(up, dims.frame.v),
-            );
-            if (u * u + v * v).sqrt() < 0.5 || stmts.iter().any(|(s, _)| *s == dims.stmt) {
+            if circles.iter().any(|(s, _)| *s == dims.stmt) {
                 continue;
             }
-            stmts.push((dims.stmt, v.atan2(u).to_degrees()));
+            if let Some(t) = tip_in(&dims.frame) {
+                circles.push((dims.stmt, t));
+            }
         }
     }
-    if stmts.is_empty() {
+    if circles.is_empty() && holes.is_empty() {
         return Vec::new();
     }
-    let mut edits = Vec::new();
-    for (stmt, tip) in &stmts {
+    let tip_label = |t: f64| format!(" tip: {}deg", makeshift_make::num(t));
+    let mut base = Vec::new();
+    for (stmt, tip) in &circles {
         let Some(node) = tree.descendants().find(|n| trim(n) == *stmt) else {
             return Vec::new();
         };
@@ -716,41 +833,406 @@ fn teardrop(
         else {
             return Vec::new();
         };
-        edits.push(Edit {
+        base.push(Edit {
             range: head.text_range(),
             insert: "teardrop".into(),
         });
-        let tip = (tip * 1e6).round() / 1e6;
         if (tip - 90.0).abs() > 1e-9 {
-            edits.push(Edit {
+            base.push(Edit {
                 range: TextRange::empty(stmt.end()),
-                insert: format!(" tip: {}deg", makeshift_make::num(tip)),
+                insert: tip_label(*tip),
             });
         }
         if let Some(t) = m.target.as_deref()
             && let Some(l) = link(src, &node, t)
         {
-            edits.push(l);
+            base.push(l);
         }
     }
-    let first = stmts[0].0;
-    vec![Candidate {
-        kind: "teardrop",
-        edits,
-        covers: first,
-        title: format!(
-            "make {} a teardrop pointing up as printed",
-            if stmts.len() == 1 {
-                "the hole".to_string()
-            } else {
-                format!("{} holes", stmts.len())
+    let count = circles.len() + holes.len();
+    let what = if count == 1 {
+        "the hole".to_string()
+    } else {
+        format!("{count} holes")
+    };
+    let first = circles
+        .first()
+        .map(|c| c.0)
+        .or(holes.first().map(|h| h.0))
+        .expect("one");
+    let mut out = Vec::new();
+    for sign in [1.0, -1.0] {
+        let mut edits = base.clone();
+        let mut ok = true;
+        for (stmt, n, p) in &holes {
+            let Some(node) = tree.descendants().find(|x| trim(x) == *stmt) else {
+                return Vec::new();
+            };
+            let Some(t) = tip_in(&Frame::on_face(crate::geom::scale(*n, sign), *p)) else {
+                ok = false;
+                break;
+            };
+            edits.push(Edit {
+                range: TextRange::empty(stmt.end()),
+                insert: tip_label(t),
+            });
+            if let Some(tg) = m.target.as_deref()
+                && let Some(l) = link(src, &node, tg)
+            {
+                edits.push(l);
             }
+        }
+        if !ok || out.iter().any(|c: &Candidate| c.edits == edits) {
+            continue;
+        }
+        out.push(Candidate {
+            kind: "teardrop",
+            edits,
+            covers: first,
+            title: format!("make {what} a teardrop pointing up as printed"),
+            detail: "its top rises at 45deg instead of bridging, so it prints without support; the hole's size stays".into(),
+            geometry: true,
+            rank: 0.0,
+            rotate: None,
+        });
+        if holes.is_empty() {
+            break;
+        }
+    }
+    out
+}
+
+/// Where a statement appended to a body goes: after its last statement,
+/// at that statement's indentation.
+fn body_end(src: &str, tree: &SyntaxNode, o: &Outcome, body: usize) -> Option<(TextRange, String)> {
+    let name = &o.bodies[body].name;
+    let block = tree
+        .descendants()
+        .filter_map(ast::Body::cast)
+        .find(|b| b.name().is_some_and(|n| n.text() == name))
+        .and_then(|b| b.block())?;
+    let last = block.syntax().children().last()?;
+    let at = trim(&last);
+    let line_start = src[..usize::from(at.start())]
+        .rfind('\n')
+        .map_or(0, |i| i + 1);
+    let indent: String = src[line_start..usize::from(at.start())]
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    Some((at, indent))
+}
+
+/// A planar face's frame and extent as a `hole … on:` / `pocket` sees it.
+fn face_frame(f: &makeshift_kernel::FaceInfo) -> crate::geom::Frame {
+    crate::geom::Frame::on_face(f.normal, f.centroid)
+}
+
+/// The corners of a box.
+fn corners(lo: [f64; 3], hi: [f64; 3]) -> Vec<[f64; 3]> {
+    (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { lo[0] } else { hi[0] },
+                if i & 2 == 0 { lo[1] } else { hi[1] },
+                if i & 4 == 0 { lo[2] } else { hi[2] },
+            ]
+        })
+        .collect()
+}
+
+/// Closed voids (`resin/drain`, `sls/escape`, phase 6): holes of the
+/// target's `drain_d` / `escape_d` from the outside face that is lowest as
+/// made, into each cavity: two when the cavity is wide enough (a drain and
+/// a vent), deep enough to open it. One rewrite for all voids.
+#[allow(clippy::too_many_arguments)]
+fn drain(
+    k: &mut dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    mi: usize,
+    voids: &[Vec<u32>],
+    d: f64,
+    value: &str,
+) -> Vec<Candidate> {
+    use crate::geom::{dot, scale};
+    let m = &o.makes[mi];
+    let Some(shape) = o.bodies[m.body].shape else {
+        return Vec::new();
+    };
+    let Ok(infos) = k.faces(shape) else {
+        return Vec::new();
+    };
+    let down = scale(
+        crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3])),
+        -1.0,
+    );
+    let Some((at, indent)) = body_end(src, tree, o, m.body) else {
+        return Vec::new();
+    };
+    let d_text = match m.target.as_deref() {
+        Some(t) => format!("{t}.{value}"),
+        None => format!("{}mm", makeshift_make::num(d)),
+    };
+    let link = m
+        .target
+        .as_deref()
+        .map(|t| format!(" for: {t}"))
+        .unwrap_or_default();
+    let mut edits = Vec::new();
+    let mut stmts = Vec::new();
+    for void in voids {
+        // the cavity's box
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for &f in void {
+            let Some(fi) = infos.get(f as usize) else {
+                return Vec::new();
+            };
+            for c in 0..3 {
+                lo[c] = lo[c].min(fi.bbox.0[c]);
+                hi[c] = hi[c].max(fi.bbox.1[c]);
+            }
+        }
+        let cs = corners(lo, hi);
+        let bottom = cs
+            .iter()
+            .map(|c| dot(*c, down))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = cs
+            .iter()
+            .map(|c| dot(*c, down))
+            .fold(f64::INFINITY, f64::min);
+        let centre = scale(crate::geom::add(lo, hi), 0.5);
+        // the outside face below it, facing down as made, nearest first
+        let below = infos
+            .iter()
+            .enumerate()
+            .filter(|(i, fi)| {
+                !void.contains(&(*i as u32))
+                    && fi.surface == makeshift_kernel::SurfaceKind::Plane
+                    && dot(fi.normal, down) > 1.0 - 1e-6
+                    && dot(fi.centroid, down) > bottom
+            })
+            .filter(|(_, fi)| {
+                // it covers the cavity's centre
+                let fr = face_frame(fi);
+                let p = fr.project(centre);
+                let (a, b) = (fr.project(fi.bbox.0), fr.project(fi.bbox.1));
+                (a[0].min(b[0])..=a[0].max(b[0])).contains(&p[0])
+                    && (a[1].min(b[1])..=a[1].max(b[1])).contains(&p[1])
+            })
+            .min_by(|a, b| dot(a.1.centroid, down).total_cmp(&dot(b.1.centroid, down)));
+        let Some((face, fi)) = below else {
+            return Vec::new();
+        };
+        let Ok(written) = crate::refwriter::write_face_reference(k, src, o, m.body, &[face as u32])
+        else {
+            return Vec::new();
+        };
+        edits.extend(written.bindings.iter().map(|b| Edit {
+            range: TextRange::empty(b.at),
+            insert: b.text.clone(),
+        }));
+        let fr = face_frame(fi);
+        let c2 = fr.project(centre);
+        let (a, b) = (fr.project(lo), fr.project(hi));
+        let span = [(b[0] - a[0]).abs(), (b[1] - a[1]).abs()];
+        let axis = if span[0] >= span[1] { 0 } else { 1 };
+        let mut pts = vec![c2];
+        if span[axis] >= 3.0 * d {
+            let off = span[axis] / 2.0 - d;
+            let (mut p, mut q) = (c2, c2);
+            p[axis] -= off;
+            q[axis] += off;
+            pts = vec![p, q];
+        }
+        let wall = dot(fi.centroid, down) - bottom;
+        let depth = ceil1(wall + ((bottom - top) / 2.0).min(1.0));
+        let pt = |p: Vec2| {
+            format!(
+                "({}, {})",
+                makeshift_make::num((p[0] * 1000.0).round() / 1000.0),
+                makeshift_make::num((p[1] * 1000.0).round() / 1000.0)
+            )
+        };
+        let at_text = if pts.len() == 1 {
+            pt(pts[0])
+        } else {
+            format!(
+                "[{}]",
+                pts.iter().map(|p| pt(*p)).collect::<Vec<_>>().join(", ")
+            )
+        };
+        stmts.push(format!(
+            "hole {d_text} at: {at_text} on: {} depth: {}mm{link}",
+            written.reference,
+            makeshift_make::num(depth)
+        ));
+    }
+    if stmts.is_empty() {
+        return Vec::new();
+    }
+    edits.push(Edit {
+        range: TextRange::empty(at.end()),
+        insert: stmts
+            .iter()
+            .map(|s| format!("\n{indent}{s}"))
+            .collect::<String>(),
+    });
+    let holes: usize = stmts
+        .iter()
+        .map(|s| if s.contains(" at: [") { 2 } else { 1 })
+        .sum();
+    vec![Candidate {
+        kind: "drain",
+        edits,
+        covers: at,
+        title: format!(
+            "open {} with {holes} hole{} from below",
+            if voids.len() == 1 {
+                "the cavity".to_string()
+            } else {
+                format!("{} cavities", voids.len())
+            },
+            if holes == 1 { "" } else { "s" }
         ),
-        detail: "its top rises at 45deg instead of bridging, so it prints without support; the circle's size stays".into(),
+        detail: format!(
+            "adds `{}`: what is trapped inside drains out near the build plate",
+            stmts[0]
+        ),
         geometry: true,
         rank: 0.0,
         rotate: None,
     }]
+}
+
+/// A violated `weight` (phase 6): `pocket`s in the body's largest face that
+/// points up as made, with the target's own wall as the ribs, through a
+/// plate a laser or router cuts, else leaving a floor. Larger cells first;
+/// the first that meets the weight is kept.
+fn lighten(
+    k: &mut dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    mi: usize,
+    req: &str,
+) -> Vec<Candidate> {
+    use crate::geom::dot;
+    let m = &o.makes[mi];
+    let Some(target) = m.target.as_deref() else {
+        return Vec::new();
+    };
+    let Some(shape) = o.bodies[m.body].shape else {
+        return Vec::new();
+    };
+    let Ok(infos) = k.faces(shape) else {
+        return Vec::new();
+    };
+    let Ok((blo, bhi)) = k.bbox(shape) else {
+        return Vec::new();
+    };
+    let up = crate::manufacture::up_of(m.overrides.rotate.unwrap_or([0.0; 3]));
+    let planar =
+        |fi: &&makeshift_kernel::FaceInfo| fi.surface == makeshift_kernel::SurfaceKind::Plane;
+    let Some((face, fi)) = infos
+        .iter()
+        .enumerate()
+        .filter(|(_, fi)| planar(fi) && dot(fi.normal, up) > 1.0 - 1e-6)
+        .max_by(|a, b| a.1.area.total_cmp(&b.1.area))
+    else {
+        return Vec::new();
+    };
+    let Some((at, indent)) = body_end(src, tree, o, m.body) else {
+        return Vec::new();
+    };
+    let process = m.process.name();
+    let rib_value = ["min_wall", "min_web"].into_iter().find(|v| {
+        matches!(
+            m.process.value(v),
+            Some(Ok(makeshift_make::Quantity::Length(_)))
+        )
+    });
+    let Some(rib_value) = rib_value else {
+        return Vec::new();
+    };
+    let Some(Ok(makeshift_make::Quantity::Length(rib))) = m.process.value(rib_value) else {
+        return Vec::new();
+    };
+    let rib = rib.max(1.0);
+    let Ok(written) = crate::refwriter::write_face_reference(k, src, o, m.body, &[face as u32])
+    else {
+        return Vec::new();
+    };
+    let fr = face_frame(fi);
+    let (a, b) = (fr.project(fi.bbox.0), fr.project(fi.bbox.1));
+    let short = (b[0] - a[0]).abs().min((b[1] - a[1]).abs());
+    // the body's height along the face's normal
+    let height = corners(blo, bhi)
+        .iter()
+        .map(|c| dot(*c, fi.normal))
+        .fold(f64::NEG_INFINITY, f64::max)
+        - corners(blo, bhi)
+            .iter()
+            .map(|c| dot(*c, fi.normal))
+            .fold(f64::INFINITY, f64::min);
+    let cut_through = matches!(process, "laser" | "cnc_router");
+    let depth = if cut_through {
+        "through".to_string()
+    } else {
+        let floor = rib.max(1.0);
+        let d = ((height - floor) * 10.0).floor() / 10.0;
+        if d <= 0.0 {
+            return Vec::new();
+        }
+        format!("{}mm", makeshift_make::num(d))
+    };
+    let round = match process {
+        "cnc_router" => format!(" round: {target}.tool_r"),
+        _ => String::new(),
+    };
+    let mut out = Vec::new();
+    let mut tried = Vec::new();
+    for div in [2.0, 3.0, 4.0, 6.0, 8.0] {
+        let cell = ((short - 2.0 * rib) / div - rib).floor().clamp(4.0, 60.0);
+        if tried.contains(&cell) || cell * 1.5 > short {
+            continue;
+        }
+        tried.push(cell);
+        let stmt = format!(
+            "pocket {} pattern: hex cell: {}mm rib: {target}.{rib_value} depth: {depth}{round} for: {req}",
+            written.reference,
+            makeshift_make::num(cell)
+        );
+        let mut edits: Vec<Edit> = written
+            .bindings
+            .iter()
+            .map(|b| Edit {
+                range: TextRange::empty(b.at),
+                insert: b.text.clone(),
+            })
+            .collect();
+        edits.push(Edit {
+            range: TextRange::empty(at.end()),
+            insert: format!("\n{indent}{stmt}"),
+        });
+        out.push(Candidate {
+            kind: "lighten",
+            edits,
+            covers: at,
+            title: format!(
+                "lighten it with {}mm hex pockets",
+                makeshift_make::num(cell)
+            ),
+            detail: format!("adds `{stmt}`"),
+            geometry: true,
+            rank: 0.0,
+            rotate: None,
+        });
+    }
+    out
 }
 
 fn orient(tree: &SyntaxNode, o: &Outcome, mi: usize) -> Vec<Candidate> {

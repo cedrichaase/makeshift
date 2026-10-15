@@ -7,6 +7,19 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **The app's Fix panel** (spec §16.6, design doc §7.5). Next to Simplify,
+  in the same look: the verified remedies for the design-rule findings of
+  the file's `make`s, as `makeshift remedies` lists them. One entry per
+  finding (`fdm/min_wall · plate`), its remedies best first, each with its
+  title, a "changes shape" or "same shape" chip, the rewritten code and
+  what the check now says; hover highlights what it is about in the text,
+  and **Apply** writes it as one undoable, formatted edit. The Fix button
+  shows only while there is something to fix (a file without a `make`
+  never asks), with a badge counting the findings. A new `remedies`
+  command computes the list after each render as the lowest-priority job
+  on the engine, like `intents` (a render cancels it); on iPadOS it says
+  evaluation is unsupported. `MAKESHIFT_BENCH=selftest-fix` runs it end
+  to end.
 - **Text in the app** (design doc §5.8, spec §13). A **Text** tool (T) in
   the sketch strip places a `text` like a shape: on a face, the face being
   sketched on or the datum plane, into the open sketch there or a new one,
@@ -233,9 +246,20 @@ yet, so changes are grouped by date until 0.1.0.
     <target>.tool` as an alternative to the fillet.
   - New `examples/21_motor_mount.shift`: a NEMA 17 bracket with gussets,
     a teardrop boss hole and hex pockets. No existing example changed.
-  - Not yet: remedies that write `pocket` or `gusset` (no rule fails for
-    a heavy plate or a weak corner), T-bones, `hole … style: teardrop`,
-    teardrops in the app's sketch tools.
+  - Not yet: remedies that write `gusset` (no rule fails for a weak
+    corner), T-bones, teardrops in the app's sketch tools.
+- **Manufacturing intent, phase 6** (spec §7.1, §16.5, §16.6):
+  - **`shell` without `open:`** makes a closed hollow (the solid minus its
+    inward offset) instead of leaving the body unchanged. `.inner` is the
+    cavity.
+  - **`hole … tip:`**: a clearance or tap hole as a 45deg teardrop, its
+    point in the `on:` face's frame.
+  - **`resin/cup`**: hollows open upwards as printed, which pull a vacuum
+    on each peel; turning the part fixes them.
+  - **Remedies:** closed voids get drain or escape holes from below
+    (`hole printer.drain_d at: [...] on: … depth: …`); a violated
+    `weight` gets hex `pocket`s with the target's own wall as ribs; the
+    overhang remedy also gives `hole` statements a `tip:`.
 - **Turn and scale a whole sketch** (design doc §5.4). A selected sketch
   shows a dashed frame: drag a corner to scale it uniformly about the
   opposite corner (the larger side snaps to the grid, Alt: free), drag the

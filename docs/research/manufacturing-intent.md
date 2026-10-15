@@ -724,7 +724,7 @@ with anything that actually computes with them.
      came with phase 5; chamfers still wait).
    - Value bindings needed `for:` for the thickness remedy
      (`t = cutter.thickness for: cutter`): a grammar fix.
-   - Not yet: the app's Fix panel (the CLI and `--json` are there), arcs
+   - Not yet: the app's Fix panel (the CLI and `--json` are there; it came 2026-10-14), arcs
      in SVG/DXF (circles are written as polylines at the render
      tolerance), engraving and scoring.
 3. **Profiles:** machine/service files, 3MF slicer-config embedding,
@@ -765,7 +765,7 @@ with anything that actually computes with them.
    - Not yet: service profiles (phase 4), a printer preset selection or
      project config in the 3MF, ranking `cost low` by profile prices, the
      profile hash in the 3MF (the order sheet and SVG/DXF record it), the
-     app searching the user's profile directory, the app's Fix panel.
+     app searching the user's profile directory, the app's Fix panel (came 2026-10-14).
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).
    **Done 2026-10-14** (spec §16.8). Settled on the way:
    - The new processes share one **generic configure path**
@@ -812,7 +812,7 @@ with anything that actually computes with them.
      vat), remedies for drain or escape holes and for slots, floor webs
      under router pockets, tabs (CAM's job), dogbones (phase 5), several
      processes in one service profile, prices in the bundled service
-     profiles, the app's Fix panel. Laser, router and powder profiles
+     profiles, the app's Fix panel (came 2026-10-14). Laser, router and powder profiles
      ignore a `[slicer]` table, which resin's reject.
 5. **New features remedies want:** `pocket … pattern:`, library
    `gusset` / `dogbone` / `teardrop` (after `use`).
@@ -840,6 +840,17 @@ with anything that actually computes with them.
      `gusset` (for a `load`): no rule fails for them, strength is
      unverified (P4); T-bones; `hole … style: teardrop` for fastener
      holes; teardrops in the app's sketch tools.
+6. **Closing the gaps** (2026-10-15, spec §7.1, §16.5, §16.6): the app's
+   Fix panel; `shell` without `open:` as a closed hollow (it was a
+   no-op); `hole … tip:` (a label, not a `style:`, so a `tap` hole can be
+   a teardrop too); `resin/cup` (floors walled in on every side and open
+   upwards, at least 25mm²: the film is above the cured layer, so the
+   suction is in hollows facing up as the slicer shows the part); remedies
+   for closed voids (drain/escape holes from the face lowest as made) and
+   for a violated `weight` (hex pockets, verified by the requirement
+   becoming met: a remedy can now answer a requirement, not only a rule).
+   Not yet: `gusset` remedies, T-bones, venting a resin cup with a hole,
+   the Fix panel grouping two findings of one rule on one body apart.
 
 ## 11. Decisions (user, 2026-10-14)
 

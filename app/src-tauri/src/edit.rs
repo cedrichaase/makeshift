@@ -285,6 +285,39 @@ pub struct IntentsResult {
     pub stale: bool,
 }
 
+/// One verified remedy for the Fix panel (spec §16.6): a rewrite that fixes
+/// a design-rule finding of a `make`, as an edit (UTF-16 offsets).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RemedyRow {
+    /// `kind@line`: `thicken@16`.
+    pub id: String,
+    /// The rule it fixes: `fdm/overhang`.
+    pub rule: String,
+    /// `thicken`, `orient`, `thickness`, …
+    pub kind: String,
+    /// The body the finding is about.
+    pub body: String,
+    pub title: String,
+    pub detail: String,
+    /// The main rewritten statement as it will read.
+    pub code: String,
+    pub changes: Vec<Change>,
+    /// The source it is about, for highlighting.
+    pub covers: Vec<[u32; 2]>,
+    /// Whether accepting it changes the geometry.
+    pub geometry: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+pub struct RemediesResult {
+    /// By finding, the best remedy of each first.
+    pub remedies: Vec<RemedyRow>,
+    /// Why there are none (the source does not evaluate, no kernel).
+    pub message: Option<String>,
+    /// A render came in meanwhile: the result was dropped.
+    pub stale: bool,
+}
+
 /// A byte-range edit as a UTF-16 change for the frontend.
 pub fn utf16_change(pos: &Offsets, range: TextRange, insert: &str) -> Change {
     let (from, to) = pos.range16(range);

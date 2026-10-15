@@ -286,7 +286,10 @@ impl Powder {
                     "add at least two escape holes of {}mm (`target.escape_d`), at opposite ends, so the powder can be blown out; or make it solid",
                     num(self.escape_d)
                 )),
-                fix: None,
+                fix: Some(Fix::Drain {
+                    d: self.escape_d,
+                    value: "escape_d",
+                }),
             });
         }
     }
@@ -794,7 +797,13 @@ pub(crate) mod tests {
         assert!(f.message.contains("cavity of 64mm³"), "{f:?}");
         assert_eq!(f.faces, vec![6, 7, 8, 9, 10, 11]);
         assert!(f.help.as_ref().unwrap().contains("escape holes of 4mm"));
-        assert_eq!(f.fix, None);
+        assert_eq!(
+            f.fix,
+            Some(Fix::Drain {
+                d: 4.0,
+                value: "escape_d"
+            })
+        );
         // 3mm walls are fine
         assert_eq!(d.checks[0].outcome, CheckOutcome::Pass);
     }

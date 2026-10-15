@@ -422,6 +422,10 @@ pub enum Fix {
         needed: f64,
         value: Option<&'static str>,
     },
+    /// A closed void (its faces are the finding's): drain or escape holes
+    /// of diameter `d`, the target value `value` (`drain_d`, `escape_d`),
+    /// from the outside face lowest as made.
+    Drain { d: f64, value: &'static str },
     /// The plate is `measured` thick; the stock is `stock`. `value` is the
     /// target value that states it, when the target has one stock.
     Thickness {

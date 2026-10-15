@@ -63,6 +63,7 @@
 #include <BRepGProp.hxx>
 #include <BRepGProp_Face.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
 #include <BRepOffsetAPI_MakeThickSolid.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
@@ -507,8 +508,28 @@ std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_
       if (int(f) >= s.faces.Extent()) fail("shell: face index out of range");
       rm.Append(s.faces(int(f) + 1));
     }
-    BRepOffsetAPI_MakeThickSolid mk;
     Handle(CancelIndicator) progress = new CancelIndicator(cancel);
+    if (rm.IsEmpty()) {
+      // nothing open: a closed hollow, the solid minus its inward offset
+      // (MakeThickSolid with no face to remove returns the solid as is)
+      BRepOffsetAPI_MakeOffsetShape off;
+      off.PerformByJoin(s.shape, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
+                        progress->Start());
+      fail_if_cancelled(cancel);
+      if (!off.IsDone()) fail("shell failed (the inward offset is not done)");
+      BRepAlgoAPI_Cut cut;
+      TopTools_ListOfShape args, tools;
+      args.Append(s.shape);
+      tools.Append(off.Shape());
+      cut.SetArguments(args);
+      cut.SetTools(tools);
+      cut.Build();
+      if (!cut.IsDone() || cut.HasErrors()) fail("shell failed: " + algo_errors(cut));
+      auto out = std::make_unique<Shape>(cut.Shape());
+      collect_history(cut, s, 0, *out, hist);
+      return out;
+    }
+    BRepOffsetAPI_MakeThickSolid mk;
     mk.MakeThickSolidByJoin(s.shape, rm, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
                             progress->Start());
     fail_if_cancelled(cancel);

@@ -592,8 +592,8 @@ body tray
 | `sphere` | — | `d:`/`r:` `at:` | `.surface` |
 | `fillet` | edges | `r:` | `.faces` |
 | `chamfer` | edges | `d:` | `.faces` |
-| `shell` | — | `thickness:` `open:` (faces to remove) | `.inner` |
-| `hole` | fastener or diameter | `at:` (point or list) `on:` (planar face) `depth:` (default `through`) `style:` `fit:` | `.walls` `.floors` |
+| `shell` | — | `thickness:` `open:` (faces to remove; none: a closed hollow) | `.inner` |
+| `hole` | fastener or diameter | `at:` (point or list) `on:` (planar face) `depth:` (default `through`) `style:` `fit:` `tip:` | `.walls` `.floors` |
 | `push` | planar face(s) | `by:` | `.end` (the moved faces) |
 | `pocket` | planar face(s) | `pattern:` (`hex` default, `grid`, `tri`) `cell:` `rib:` `depth:` (length or `through`) `margin:` (default `rib:`) `round:` `angle:` | `.walls` `.floors` |
 | `dogbone` | edges | `d:` | `.walls` |
@@ -642,6 +642,13 @@ body tray
   axis, `left` / `right` and `front` / `back` along u and v of a sketch
   frame with the axis as its normal (§6.2). For the default axis `z` these
   are world x and y, so `bottom_left_front` puts the box corner at `at:`.
+- *(2026-10-15)* **`shell` without `open:`** hollows the body into a
+  closed cavity: the solid minus its inward offset by `thickness`.
+  `.inner` is the cavity's faces. (Before, it left the body unchanged.)
+- *(2026-10-15)* **`hole … tip:`** makes a `clearance` or `tap` hole a
+  45deg teardrop, its point in direction `tip:` in the `on:` face's frame
+  (§6.2), like the `teardrop` entity (§6.3): a hole printed on its side
+  then needs no support. Other styles with `tip:` are `unsupported`.
 - **`hole` placement:** `at:` coordinates are 2D, in the frame of the
   `on:` face (§6.2). The hole is drilled along the face's inward normal.
 - **`hole` styles:**
@@ -1359,6 +1366,7 @@ first face it is about, naming faces by their generator references
 | `laser/bed` | with `bed:`, the outline fits |
 | `resin/min_wall` | every wall at least `min_wall`, ray-cast as `fdm/min_wall` |
 | `resin/drain` | no closed voids: a connected part of the surface that encloses a negative volume (its normals point into a cavity) traps resin; the finding names its faces, its volume and its lowest point as printed |
+| `resin/cup` | *(2026-10-15)* no hollow open upwards as made: a floor (a face pointing up, below the top) of at least 25mm² from which a ray straight up leaves the body while rays in eight horizontal directions all hit it. The film is above the layer being cured, so each peel pulls a vacuum in such a cup. At most three findings |
 | `resin/bed` | with `bed:`, the turned body fits (it may turn about z) |
 | `cnc_router/2.5d` | it can be milled from the top with a flat end mill: every face horizontal or vertical (else they "slant"), no down-facing face above the bottom, and nothing above an up-facing or vertical face (a ray straight up meets no material: else an undercut) |
 | `cnc_router/thickness` | the plate (the body's height) is as thick as the stock, within 0.05mm |
@@ -1393,17 +1401,19 @@ changed to the target with `for:` (added to an existing `for:`).
 | an overhang, or too big for the bed | `make … rotate:` with a quarter or half turn; first the turns that keep each `load`'s relation to the layers, then the lower ones. No geometry change |
 | the plate isn't as thick as the stock (`laser`, `cnc_router`) | each length literal equal to the plate's thickness becomes `<target>.thickness` (the stock's literal value in a `param` default, or when the target has several stocks), with `for: <target>` |
 | an inner corner tighter than the router's tool (`cnc_router/corner`, phase 4) | one remedy for all the body's corners: a `fillet` literal smaller than `tool_r` that matches a measured corner radius (within 15 % + 0.05mm) is raised to `<target>.tool_r`, with `for: <target>`; and sharp corners get one `fillet <edges> r: <target>.tool_r for: <target>` after the body's last statement, on a verified edge reference (names it needs are added as for the GUI, §13). The raised literal ranks first; *(2026-10-14, phase 5)* last, `dogbone <edges> d: <target>.tool for: <target>` for corners a square part must fit |
-| an overhang of a hole printed on its side (`fdm/overhang`, phase 5) | every `circle` statement whose swept face overhangs becomes a `teardrop` (one rewrite for all), with `tip:` pointing up as made (after `make … rotate:`; left out when it is the default 90deg) and `for: <target>`. Circles in a horizontal plane are left alone. It ranks before the turns, which change the layers' relation to the loads |
+| an overhang of a hole printed on its side (`fdm/overhang`, phase 5) | every `circle` statement whose swept face overhangs becomes a `teardrop` (one rewrite for all), with `tip:` pointing up as made (after `make … rotate:`; left out when it is the default 90deg) and `for: <target>`; *(2026-10-15)* every `hole` statement whose wall overhangs gets `tip:` (in its `on:` face's frame, whose normal is the drill axis: both ways round are tried). Circles in a horizontal plane are left alone. It ranks before the turns, which change the layers' relation to the loads |
+| a closed void (`resin/drain`, `sls/escape`, `mjf/escape`, 2026-10-15) | for each void, `hole <target>.drain_d` (or `.escape_d`) `on:` the outside face that points down as made and lies under the void's centre, nearest first: two holes along the void's longer side when it is at least three diameters long (a drain and a vent), else one at its centre, `depth:` the wall plus up to 1mm into the cavity. One rewrite for all voids, after the body's last statement, with `for: <target>` |
+| a violated `weight` (2026-10-15) | `pocket <face> pattern: hex cell: … rib: <target>.min_wall` (or `.min_web`) in the body's largest face pointing up as made, `depth: through` for `laser` and `cnc_router` (with `round: <target>.tool_r`), else the body's height less a floor of one rib; `for: <requirement>`. Cells from half the face's shorter side down; the first that meets the weight is offered. Verified like the others, except that the requirement must become met instead of a rule passing |
 
-Remedies don't write `pocket` or `gusset` yet: no rule fails for a heavy
-plate or a weak corner (strength is unverified, P4).
+Remedies don't write `gusset`: no rule fails for a weak corner (strength
+is unverified, P4).
 
 Thin walls (`resin`, `sls`, `mjf`) and router webs are thickened; a
 body too big for a resin printer, or a router body that some other
 quarter turn makes millable, is turned. A body that isn't a plate gets
 no remedy: a laser-cut part is a different design (plates joined with
-slots), written as such. Closed voids, slots, depths and powder-bed
-sizes have no remedy yet.
+slots), written as such. Slots, depths and powder-bed sizes have no
+remedy yet; a resin cup is turned (`make … rotate:`).
 Ids are `kind@line` (`orient@42`); a second remedy of the same kind on
 the same line gets `-2`.
 

@@ -213,6 +213,13 @@ impl<'o> Writer<'o> {
         let ents = entity_names(src, outcome, body, &origins, &mut taken);
         let mut names = outcome.entity_names.clone();
         names.extend(ents.iter().map(|(id, e)| (*id, e.name.clone())));
+        // an `offset` has no members: its faces are named all together
+        let offsets: BTreeSet<u32> = outcome
+            .entity_stmts
+            .iter()
+            .filter(|(_, r)| src[usize::from(r.start())..].starts_with("offset "))
+            .map(|(id, _)| *id)
+            .collect();
         let mut gen_faces: BTreeMap<(usize, String), Vec<FaceIdx>> = BTreeMap::new();
         let mut face_gens = Vec::with_capacity(origins.len());
         for (f, os) in origins.iter().enumerate() {
@@ -242,7 +249,7 @@ impl<'o> Writer<'o> {
             let mut lazy_ents = Vec::new();
             let mut fallback = Vec::new();
             for Origin { step, key } in os {
-                let named = match make_gen(&feats, &names, &ents, *step, key) {
+                let named = match make_gen(&feats, &names, &ents, &offsets, *step, key) {
                     Some(g) if g.ent.is_some() => {
                         lazy_ents.push(g);
                         false
@@ -923,6 +930,7 @@ fn make_gen(
     feats: &[FeatName],
     entities: &HashMap<u32, String>,
     lazy: &BTreeMap<u32, EntName>,
+    offsets: &BTreeSet<u32>,
     step: usize,
     key: &str,
 ) -> Option<Gen> {
@@ -937,7 +945,16 @@ fn make_gen(
     {
         return None;
     }
-    let text = generator_text(feature, key, entities);
+    // a rounded polyline's corners have no member either
+    let corner = key
+        .split_once('.')
+        .and_then(|(_, p)| p.strip_prefix("corner"))
+        .is_some_and(|k| k.parse::<u32>().is_ok());
+    let whole = entity_of(key).filter(|id| corner || offsets.contains(id));
+    let text = match whole {
+        Some(id) => format!("{feature}.side({})", entities.get(&id)?),
+        None => generator_text(feature, key, entities),
+    };
     if text.contains('#') {
         return None;
     }

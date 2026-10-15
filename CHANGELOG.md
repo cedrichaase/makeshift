@@ -13,6 +13,9 @@ yet, so changes are grouped by date until 0.1.0.
   nose. A `bear` joint there lets the leaf share the pull; without it the
   frame holds about half as much. Opening it 10mm bends the leaf to about
   27 MPa by hand estimate (`flex` stays unverified).
+  Its edges around the gate are rounded: the frame's ends at the gap, the
+  nose, the barb's root and the notch (fillets of 0.5 to 3mm, each corner of
+  the head opposite one keeping 0.5mm clear); the estimate is unchanged.
 - **`bear A on: B`: joints for strength estimates** (spec §16.9, ADR 0007
   item 7). In a body block, it says that faces bear on each other once the
   load is on, a gap that closes, such as a gate's nose in its notch. The
@@ -885,6 +888,11 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **The app names edges on offsets and rounded polyline corners.** Their
+  faces have no member to name them by (`offset` exposes none, a rounded
+  corner isn't a segment), so the reference writer fell back to a
+  position (`edge_near`). It now names the whole entity,
+  `c.side(outer)`, when that picks out the same edges.
 - **Polyline segments and polygon edges are written as the language spells
   them.** Reports and the app's reference writer named their faces
   `f.side(inner.segment1)`, which doesn't parse, so the app fell back to a

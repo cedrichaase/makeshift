@@ -65,7 +65,7 @@ fn placement(args: &Args, broadcast: bool) -> Result<Vec<PointLit>, String> {
     if args.get("at").is_none()
         && matches!(
             args.head.as_str(),
-            "point" | "circle" | "rect" | "polygon" | "text" | "svg"
+            "point" | "circle" | "teardrop" | "rect" | "polygon" | "text" | "svg"
         )
     {
         let after = args.subject.as_ref().map_or(args.head_range, |(_, r)| *r);
@@ -88,7 +88,8 @@ fn plain(l: &Option<Lit>) -> Option<NumLit> {
 }
 
 /// What typing a rectangle's or circle's dimensions rewrites (design doc
-/// §6.1): `size: (w, h)`, or `d:` / `r:`, when they are plain literals.
+/// §6.1): `size: (w, h)`, or `d:` / `r:` (a teardrop's too: they are its
+/// circle's), when they are plain literals.
 fn sizing(args: &Args) -> Option<Result<SizeLit, String>> {
     let lit = |name: &str| args.labels.iter().find(|l| l.name == name).map(|l| &l.lit);
     Some(match args.head.as_str() {
@@ -99,7 +100,7 @@ fn sizing(args: &Args) -> Option<Result<SizeLit, String>> {
             },
             _ => Err("`size:` is computed: change it in code".into()),
         },
-        "circle" => {
+        "circle" | "teardrop" => {
             let (name, l) = match (lit("d"), lit("r")) {
                 (Some(l), _) => ("d", l),
                 (None, Some(l)) => ("r", l),

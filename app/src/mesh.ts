@@ -191,7 +191,8 @@ export type SketchShape =
       size?: NumSpan[];
       size_note?: string | null;
     }
-  | { kind: "circle"; center: [number, number]; r: number; size?: NumSpan[]; radius?: boolean; size_note?: string | null };
+  /** A circle, or a `teardrop` as its circle with `tip` its point's direction (radians from +u). */
+  | { kind: "circle"; center: [number, number]; r: number; size?: NumSpan[]; radius?: boolean; size_note?: string | null; tip?: number };
 
 /** A numeric literal: span of the digits and sign (not the unit), value in mm, mm per unit. */
 export interface NumSpan {

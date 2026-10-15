@@ -86,7 +86,8 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   show the fillet/chamfer bar with **Loop**, **Parallel** and **Whole
   feature**. Resting the pointer on a chip previews what it selects.
 - Sketch tools (strip on the viewport): Select (V), Line (L), Rectangle
-  (R), Circle (C), and xy / xz / yz datum planes. With Select, a picked
+  (R), Circle (C), Teardrop (D: like a circle, its point up, Shift to
+  point it along the drag), and xy / xz / yz datum planes. With Select, a picked
   line, arc or slot shows point handles, a rotation knob, and length /
   angle / corner labels with locks; a constrained sketch shows its degrees
   of freedom.

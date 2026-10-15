@@ -7,6 +7,17 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **A Teardrop tool in the app** (spec §6.3, design doc §5.2). The sketch
+  strip has a Teardrop tool (D), drawn like a circle: drag from the
+  centre outwards, with a live outline of the circle and its point. It
+  writes `teardrop at: (x, y) d: N`, with `tip:` only when it isn't the
+  default 90deg (+v). The point is the quarter turn nearest world up, so
+  a hole drawn on a side face points up; Shift while dragging points it
+  along the drag. A drawn teardrop is sized (its ⌀ label edits `d:` or
+  `r:`), moved by its centre handle and snapped to like a circle:
+  `makeshift_eval::SketchShape::Circle` carries a teardrop's circle with
+  its `tip`, and a teardrop written without `at:` gets one inserted when
+  it is moved, as a circle does.
 - **The app's Fix panel** (spec §16.6, design doc §7.5). Next to Simplify,
   in the same look: the verified remedies for the design-rule findings of
   the file's `make`s, as `makeshift remedies` lists them. One entry per

@@ -23,6 +23,8 @@ const PATHS = {
   edges: "M6 6h12v12H6z M4 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M16 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M16 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
   /** Show in code. */
   code: "M9 7l-5 5 5 5 M15 7l5 5-5 5",
+  /** Teardrop (sketch tool): a circle drawn out to a point at the top. */
+  teardrop: "M12 5.5L16.24 9.76A6 6 0 1 1 7.76 9.76Z",
   /** Delete: a bin. */
   trash: "M4 7h16 M10 7V4h4v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6",
 } as const;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyChanges } from "./edge-ops";
 import type { NumSpan, SketchShape } from "./mesh";
-import { pickShape, planResize, shapeDims } from "./sketch-dims";
+import { labelSpots, pickShape, planResize, shapeDims } from "./sketch-dims";
 
 /** The span of the `nth` occurrence of `text` in `doc`. */
 const span = (doc: string, text: string, value_mm: number, unit_mm = 1, nth = 0): NumSpan => {
@@ -51,5 +51,17 @@ describe("sizing a sketch shape", () => {
     expect(pickShape([rect, inner], [10, 10])).toBe(0);
     expect(pickShape([rect, inner], [50, 50])).toBeNull();
     expect(pickShape([rect, inner], null)).toBeNull();
+  });
+
+  it("sizes a teardrop by its circle's diameter, its label away from the point", () => {
+    const src = "sketch s on: xz\n  teardrop at: (0, 5) d: 8 tip: 0deg\n";
+    const drop: SketchShape = { kind: "circle", center: [0, 5], r: 4, size: [span(src, "8", 8)], tip: 0 };
+    expect(shapeDims(drop)).toEqual([8]);
+    expect(applyChanges(src, planResize(src, drop, [6.5], id)!)).toBe("sketch s on: xz\n  teardrop at: (0, 5) d: 6.5 tip: 0deg\n");
+    // pointing right (0deg): the label sits at its lower left; a circle's (no tip), at the lower right
+    const [[x, y]] = labelSpots(drop);
+    expect([x, y - 5].map((v) => Math.round(v * 1000) / 1000)).toEqual([-2.828, -2.828]);
+    const [[cx, cy]] = labelSpots({ ...drop, tip: undefined });
+    expect([cx, cy - 5].map((v) => Math.round(v * 1000) / 1000)).toEqual([2.828, -2.828]);
   });
 });

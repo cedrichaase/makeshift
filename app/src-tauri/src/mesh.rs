@@ -336,7 +336,17 @@ pub enum SketchShape {
     /// doc §6.1); empty when it can't, and `size_note` says why.
     Rect { center: [f64; 2], corners: [[f64; 2]; 4], size: Vec<NumSpan>, size_note: Option<String> },
     /// `size`: the `d:` literal, or the `r:` one when `radius` is set.
-    Circle { center: [f64; 2], r: f64, size: Vec<NumSpan>, radius: bool, size_note: Option<String> },
+    /// A `teardrop` is sent as its circle, with `tip` its point's direction
+    /// (radians from +u; absent for a plain circle).
+    Circle {
+        center: [f64; 2],
+        r: f64,
+        size: Vec<NumSpan>,
+        radius: bool,
+        size_note: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tip: Option<f64>,
+    },
 }
 
 /// A point literal `(x, y)` that a sketch move shifts, or, with `insert`,

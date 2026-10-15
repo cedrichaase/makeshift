@@ -7,6 +7,10 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Example `22_carabiner`**: a carabiner frame in nylon, sized so the
+  strength estimate holds 5 kN along its long axis (factor 2.1, 2 wanted).
+  It is closed, like a quick link: with a gap for a gate the estimate
+  falls to about 750 N.
 - **Strength estimates** (spec §16.9, ADR 0007). `load 40N on: shelf.top
   dir: -z held: plate.back` says where the body is held, and the load is
   estimated:
@@ -867,6 +871,10 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **A load's settings note shows what is printed.** `check` said
+  "settings: perimeters 3, infill 25 % gyroid" under a load even when the
+  `make` set `infill: 100`. The estimate itself already used the set
+  values; the note now names them, marked "(set)".
 - **The context bar no longer covers the face you sketch on.** Sketch on
   a face from the context bar and the camera centers that face, right
   where the bar was anchored. The bar now moves to the bottom edge of

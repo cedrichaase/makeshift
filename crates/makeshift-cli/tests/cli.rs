@@ -62,6 +62,7 @@ fn check_prints_the_intent_report_only_for_intent_files() {
                 "19_tool_tray.shift",
                 "20_strap_clip.shift",
                 "21_motor_mount.shift",
+                "22_carabiner.shift",
             ]
             .iter()
             .any(|e| p.ends_with(e))
@@ -86,6 +87,20 @@ fn check_prints_the_intent_report_only_for_intent_files() {
     );
     assert!(
         s.contains("addressed by: wall (line 16), fillet (line 29)"),
+        "{s}"
+    );
+
+    // sized for 5 kN: the estimate holds, in nylon
+    let out = bin()
+        .arg("check")
+        .arg(examples().join("22_carabiner.shift"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let s = stdout(&out);
+    assert!(s.contains("  material   PA (nylon) (derived)\n"), "{s}");
+    assert!(
+        s.contains("  pull       estimated: estimate: about "),
         "{s}"
     );
 

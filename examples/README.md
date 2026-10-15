@@ -37,6 +37,7 @@ makeshift fmt --check examples
 | `19_tool_tray` | chisel tray milled from plywood | a `cnc_router` target (§16.8) with stock, the plate thickness from `router.thickness`, pockets at a depth with corners rounded to `router.tool_r`, a through hole; `make` writes SVG, DXF with depth layers, and STEP |
 | `20_strap_clip` | strap keeper ordered in SLS nylon | a service profile (`service via: "generic/sls-pa12"`, §16.8): the wall's `min:` and the clearance come from the service, `quantity`, `make … finish: dyed_black`; `make` writes the service's uploads and an order sheet |
 | `21_motor_mount` | NEMA 17 motor bracket | the features remedies write (§6.3, §7.1): `gusset` in the inner corner, a `teardrop` boss hole that prints on its side, hex `pocket`s lightening the base, each linked with `for:` |
+| `22_carabiner` | carabiner for 5 kN, in nylon | a part sized by its strength estimate (§16.9): `load 5kN … held:` on two segments of a rounded `polyline`, the frame an `offset` of the opening, `bar` and `depth` linked to the load, `make … infill: 100` |
 
 ## What writing the corpus changed in the spec
 

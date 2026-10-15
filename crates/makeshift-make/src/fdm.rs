@@ -670,12 +670,15 @@ impl Process for Fdm {
                 },
                 ReqKind::Load { dir, .. } => {
                     let st = strength.status(i, job.shape, &mut notes);
-                    if ov.perimeters.is_none() {
-                        notes.push(format!(
-                            "settings: perimeters {perimeters}, infill {} % {pattern}",
-                            num(infill)
-                        ));
-                    }
+                    // the settings as printed, which the estimate used
+                    let set = |o: bool| if o { " (set)" } else { "" };
+                    notes.push(format!(
+                        "settings: perimeters {}{}, infill {} % {pattern}{}",
+                        ov.perimeters.unwrap_or(perimeters),
+                        set(ov.perimeters.is_some()),
+                        num(ov.infill.unwrap_or(infill)),
+                        set(ov.infill.is_some()),
+                    ));
                     if let Some(d) = dir {
                         notes.push(format!("orientation: {}", layer_note(*d, job.up)));
                     }

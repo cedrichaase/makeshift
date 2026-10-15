@@ -1,0 +1,29 @@
+makeshift 0.1
+
+# Carabiner that should hold 5 kN (about 500 kg) along its long axis, in
+# nylon on an enclosed FDM printer. Shows: sizing a part for a load
+# (spec §16.9): `bar` and `depth` are what the estimate asked for, an
+# `offset` of the opening makes the frame, and the load acts on one
+# segment of a rounded polyline and is held at another.
+#
+# The frame is closed, like a quick link: a printed gate can't carry the
+# load across. With a gap for a gate, the frame is a hook and the estimate
+# falls to a factor of 0.3, about 750 N.
+
+printer = fdm enclosure: true materials: [pa]
+
+param bar = 16mm min: printer.min_wall for: frame.pull
+param depth = 20mm for: frame.pull
+
+# The opening, an offset D: the spine on the left, the gate side leaning
+sketch outline on: xy
+  inner = polyline points: [(-14, -38), (10, -38), (18, 38), (-14, 38)] closed: true round: 12
+  offset inner by: bar
+
+body frame
+  f = extrude outline by: depth
+  # the rope pulls the top bend up; the anchor holds the bottom one
+  pull = load 5kN on: f.side(inner.segments[2]) dir: y held: f.side(inner.segments[0])
+
+# Lying flat, the pull runs along the layers; solid, not 25 % gyroid.
+make frame with: printer infill: 100

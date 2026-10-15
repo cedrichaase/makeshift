@@ -1,0 +1,65 @@
+makeshift 0.1
+
+# Carabiner that should hold 1 kN (about 100 kg) along its long axis, in
+# nylon, printed lying flat in one piece. Its gate is a printed spring: a
+# leaf grown out of the bottom of the gate side is both the hinge and the
+# spring, and carries a head that keylocks on the nose. Push the head
+# inwards and the leaf bends; let go and it springs shut. Shows: a
+# `flex` requirement for the spring, and a `bear` joint where the head's
+# notch catches the nose's barb once the frame stretches (spec §16.9),
+# so the leaf carries part of the pull.
+#
+# Opening it 10mm bends the leaf to about 27 MPa (a hand estimate, which
+# `flex` leaves unverified); nylon takes 45. Without the `bear` line the
+# frame is a hook and holds about half as much.
+
+printer = fdm enclosure: true materials: [pa]
+
+param bar = 18mm for: clip.pull
+param depth = 20mm for: clip.pull
+
+# The gate side runs up from x = side, open from y = low to high; the head
+# keeps `clear` from the frame where it moves
+side = 14mm
+low = -28mm
+high = 22mm
+clear = 0.5mm
+out = side + bar
+leaf_t = 2.4mm
+head_x = side + 2mm
+head_w = 10mm
+head_bottom = 8mm
+
+sketch outline on: xy
+  # the opening, an offset D: the spine on the left
+  inner = polyline points: [(-10, -38), (side, -38), (side, 38), (-18, 38)] closed: true round: 12
+  outer = offset inner by: bar
+  room = rect at: (side - 2, low) size: (bar + 4, high - low) anchor: bottom_left
+  leaf = rect at: (head_x + 3, low - 1) size: (leaf_t, head_bottom - low + 2) anchor: bottom_left
+  head = rect
+      at: (head_x, head_bottom)
+      size: (head_w, high - 2 * clear - head_bottom)
+      anchor: bottom_left
+  notch = rect at: (head_x + head_w - 3, 11) size: (4.5, 4.5) anchor: bottom_left
+  tooth = rect at: (out, high + 0.5) size: (out - head_x - head_w - clear, 10.5) anchor: top_right
+  barb = rect at: (head_x + head_w + clear + 0.5, 12) size: (2.5, 3) anchor: bottom_right round: 0.5
+  ring = outer - inner - room + tooth + barb
+  shape = ring + (leaf + head - notch)
+
+body clip
+  c = extrude outline by: depth
+  # the rope pulls the top bend up; the anchor holds the bottom one
+  pull = load 1kN on: c.side(inner.segments[2]) dir: y held: c.side(inner.segments[0])
+  spring = flex on: c.side(leaf.left) kind: spring
+  bear c.side(notch.top) on: c.side(barb.top) for: pull
+
+  # where the leaf bends most and where the pull goes through it
+  fillet edge(c.side(leaf.left), c.side(room.bottom)) + edge(c.side(leaf.right), c.side(room.bottom))
+      r: 2.5
+      for: spring
+  fillet edge(c.side(leaf.left), c.side(head.bottom)) + edge(c.side(leaf.right), c.side(head.bottom))
+      r: 2.5
+      for: pull
+
+# Lying flat, the pull and the bending run along the layers; solid.
+make clip with: printer infill: 100

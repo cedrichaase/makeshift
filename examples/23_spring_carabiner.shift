@@ -40,6 +40,7 @@ sketch outline on: xy
       at: (head_x, head_bottom)
       size: (head_w, high - 2 * clear - head_bottom)
       anchor: bottom_left
+      round: 2
   notch = rect at: (head_x + head_w - 3, 11) size: (4.5, 4.5) anchor: bottom_left
   tooth = rect at: (out, high + 0.5) size: (out - head_x - head_w - clear, 10.5) anchor: top_right
   barb = rect at: (head_x + head_w + clear + 0.5, 12) size: (2.5, 3) anchor: bottom_right round: 0.5
@@ -60,6 +61,19 @@ body clip
   fillet edge(c.side(leaf.left), c.side(head.bottom)) + edge(c.side(leaf.right), c.side(head.bottom))
       r: 2.5
       for: pull
+
+  # smooth edges around the gate: the frame's ends at the gap
+  fillet edge(c.side(room.bottom), c.side(outer)) + edge(c.side(room.top), c.side(inner.segments[1]))
+      r: 3
+  fillet edge(c.side(room.bottom), c.side(inner)) + edge(c.side(tooth.bottom), c.side(outer)) r: 2
+  # the nose's inner corners, and the notch's; the head's corners opposite
+  # keep `clear` from them
+  fillet edge(c.side(room.top), c.side(tooth.left)) + edge(c.side(barb.top), c.side(tooth.left))
+      r: 1.4
+  fillet edge(c.side(head.right), c.side(notch.top)) r: 1.4 - clear
+  fillet edge(c.side(notch.left), c.side(notch.top)) + edge(c.side(notch.left), c.side(notch.bottom))
+      r: 1
+  fillet edge(c.side(head.right), c.side(notch.bottom)) r: 0.5
 
 # Lying flat, the pull and the bending run along the layers; solid.
 make clip with: printer infill: 100

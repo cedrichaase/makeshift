@@ -15,6 +15,11 @@
 # - stiffness, toughness, ease, cost: relative 1–5 scores (cost: 1 is
 #   cheapest), for ranking only, never shown as engineering values.
 # - needs: what the machine must have: `enclosure`, `hardened_nozzle`.
+# - strength: typical strength in MPa (tensile or flexural yield; for a
+#   brittle material, where it breaks), generic and on the low side, for the
+#   strength estimate (spec §16.9). Printed FDM parts: along the lines.
+# - layer_strength: across the layers of a print (the layer bond), when it
+#   is lower; powder parts are nearly isotropic.
 #
 # The order of the entries is the final tie-break.
 
@@ -36,6 +41,8 @@ toughness = 2
 ease = 5
 cost = 1
 needs = []
+strength = "45MPa"
+layer_strength = "20MPa"
 
 [[material]]
 id = "petg"
@@ -53,6 +60,8 @@ toughness = 4
 ease = 4
 cost = 2
 needs = []
+strength = "40MPa"
+layer_strength = "22MPa"
 
 [[material]]
 id = "asa"
@@ -70,6 +79,8 @@ toughness = 3
 ease = 2
 cost = 3
 needs = ["enclosure"]
+strength = "35MPa"
+layer_strength = "17MPa"
 
 [[material]]
 id = "abs"
@@ -87,6 +98,8 @@ toughness = 3
 ease = 2
 cost = 2
 needs = ["enclosure"]
+strength = "32MPa"
+layer_strength = "15MPa"
 
 [[material]]
 id = "tpu"
@@ -104,6 +117,8 @@ toughness = 5
 ease = 2
 cost = 3
 needs = []
+strength = "20MPa"
+layer_strength = "10MPa"
 
 [[material]]
 id = "pa"
@@ -121,6 +136,8 @@ toughness = 5
 ease = 1
 cost = 4
 needs = ["enclosure"]
+strength = "45MPa"
+layer_strength = "22MPa"
 
 [[material]]
 id = "pc"
@@ -138,6 +155,8 @@ toughness = 4
 ease = 1
 cost = 4
 needs = ["enclosure"]
+strength = "50MPa"
+layer_strength = "25MPa"
 
 # Sheet materials, cut by a laser (phase 2). A laser target cuts stock:
 # one of these materials at one thickness, listed under [[stock]] below.
@@ -158,6 +177,7 @@ toughness = 3
 ease = 5
 cost = 1
 needs = []
+strength = "30MPa"
 
 [[material]]
 id = "mdf"
@@ -175,6 +195,7 @@ toughness = 1
 ease = 5
 cost = 1
 needs = []
+strength = "18MPa"
 
 [[material]]
 id = "acrylic"
@@ -192,6 +213,7 @@ toughness = 1
 ease = 4
 cost = 3
 needs = []
+strength = "45MPa"
 
 # --- cnc_router
 # Plate materials a 2.5D router mills (phase 4); plywood, MDF and acrylic
@@ -216,6 +238,7 @@ toughness = 5
 ease = 4
 cost = 3
 needs = []
+strength = "18MPa"
 
 [[material]]
 id = "hardwood"
@@ -233,6 +256,7 @@ toughness = 4
 ease = 3
 cost = 3
 needs = []
+strength = "45MPa"
 
 # Aluminium routes on a hobby machine, but needs care: a single-flute
 # carbide bit, shallow passes (0.25–0.5mm), lubricant (the router says so
@@ -253,6 +277,7 @@ toughness = 5
 ease = 1
 cost = 5
 needs = []
+strength = "240MPa"
 
 # --- resin
 # Photopolymer resins, printed by an MSLA/SLA printer (`resin`, phase 4).
@@ -287,6 +312,7 @@ toughness = 1
 ease = 4
 cost = 1
 needs = []
+strength = "35MPa"
 
 [[material]]
 id = "resin_tough"
@@ -304,6 +330,7 @@ toughness = 3
 ease = 4
 cost = 2
 needs = []
+strength = "35MPa"
 
 [[material]]
 id = "resin_washable"
@@ -321,6 +348,7 @@ toughness = 1
 ease = 5
 cost = 1
 needs = []
+strength = "25MPa"
 
 [[material]]
 id = "resin_flexible"
@@ -338,6 +366,7 @@ toughness = 4
 ease = 2
 cost = 3
 needs = []
+strength = "4MPa"
 
 [[material]]
 id = "resin_high_temp"
@@ -355,6 +384,7 @@ toughness = 1
 ease = 2
 cost = 5
 needs = []
+strength = "40MPa"
 
 # --- sls, mjf: powder-bed printing (phase 4), and sheet metal for laser
 # services. Sources (checked 2026-10-14): EOS PA2200 and HP 3D HR PA12 /
@@ -381,6 +411,8 @@ toughness = 4
 ease = 5
 cost = 2
 needs = []
+strength = "45MPa"
+layer_strength = "40MPa"
 
 [[material]]
 id = "pa11"
@@ -399,6 +431,8 @@ toughness = 5
 ease = 5
 cost = 3
 needs = []
+strength = "48MPa"
+layer_strength = "45MPa"
 
 [[material]]
 id = "tpu_88a"
@@ -416,6 +450,8 @@ toughness = 5
 ease = 4
 cost = 4
 needs = []
+strength = "6MPa"
+layer_strength = "5MPa"
 
 # Sheet metal, cut by laser services. They list their own stock (see
 # profiles/generic/sheet-metal.toml), so there are no bundled stock rows and
@@ -437,6 +473,7 @@ toughness = 4
 ease = 4
 cost = 3
 needs = []
+strength = "160MPa"
 
 [[material]]
 id = "steel_mild"
@@ -455,6 +492,7 @@ toughness = 4
 ease = 4
 cost = 2
 needs = []
+strength = "250MPa"
 
 [[material]]
 id = "stainless_304"
@@ -472,6 +510,7 @@ toughness = 5
 ease = 3
 cost = 4
 needs = []
+strength = "210MPa"
 
 # Stock: what a laser target cuts (`laser stock: plywood_6mm`). Thicknesses
 # are nominal; a profile (phase 3) gives the measured ones. kerf is the

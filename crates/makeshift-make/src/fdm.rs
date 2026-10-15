@@ -625,9 +625,15 @@ impl Process for Fdm {
             ),
         ];
 
+        // the solid shell (perimeters × line width, 1.125 × the nozzle) and
+        // the infill inside it, as printed
+        let shell = f64::from(ov.perimeters.unwrap_or(perimeters)) * self.nozzle * 1.125;
+        let rho = ov.infill.unwrap_or(infill) / 100.0;
+        let strength = crate::strength::assess(job, picked, true, Some((shell, rho)));
+
         // statuses, in written order
         let mut statuses = Vec::new();
-        for r in reqs {
+        for (i, r) in reqs.iter().enumerate() {
             let mut notes = Vec::new();
             let status = match &r.kind {
                 k if rank::material_filter(k) => {
@@ -663,7 +669,7 @@ impl Process for Fdm {
                     }
                 },
                 ReqKind::Load { dir, .. } => {
-                    notes.push("no strength estimate for this shape".into());
+                    let st = strength.status(i, job.shape, &mut notes);
                     if ov.perimeters.is_none() {
                         notes.push(format!(
                             "settings: perimeters {perimeters}, infill {} % {pattern}",
@@ -677,7 +683,7 @@ impl Process for Fdm {
                     if r.links.is_empty() {
                         notes.push("nothing links to it with `for:`".into());
                     }
-                    Status::Unverified
+                    st
                 }
                 ReqKind::Flex(_) => {
                     notes.push("no deflection estimate for this shape".into());
@@ -790,7 +796,7 @@ impl Process for Fdm {
             settings,
             details,
             statuses,
-            checks: self.checks(job),
+            checks: self.checks(job).into_iter().chain(strength.check()).collect(),
             pins,
             slicer,
             slicer_filament: picked.and_then(|m| m.slicer.clone()),
@@ -869,6 +875,7 @@ mod tests {
                 duty: Duty::Impact,
                 on: false,
                 dir: None,
+                held: false,
             },
         );
         let cheap = req("cheap", ReqKind::Cost(Cost::Low));

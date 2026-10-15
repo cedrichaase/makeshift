@@ -88,7 +88,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     Requirement "temperature": ["min", "max"],
     Requirement "chemical": [],
     Requirement "contact": [],
-    Requirement "load": ["on", "dir", "duty"],
+    Requirement "load": ["on", "dir", "held", "duty"],
     Requirement "flex": ["on", "kind"],
     Requirement "accuracy": ["on", "tol"],
     Requirement "finish": ["on"],

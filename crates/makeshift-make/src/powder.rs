@@ -531,9 +531,11 @@ impl Process for Powder {
         let chosen = ov.material.as_deref().and_then(|id| self.material(id));
         let sel = rank::select(&available, reqs, reasons, chosen, noun);
         let picked = sel.picked;
+        // powder parts are nearly isotropic: the table's layer_strength
+        let strength = crate::strength::assess(job, picked, true, None);
 
         let mut statuses = Vec::new();
-        for r in reqs {
+        for (i, r) in reqs.iter().enumerate() {
             let mut notes = Vec::new();
             let status = match &r.kind {
                 k if rank::material_filter(k) => {
@@ -561,15 +563,18 @@ impl Process for Powder {
                     }
                 },
                 ReqKind::Load { .. } | ReqKind::Flex(_) => {
-                    notes.push(match r.kind {
-                        ReqKind::Load { .. } => "no strength estimate for this shape".to_string(),
-                        _ => "no deflection estimate for this shape".to_string(),
-                    });
+                    let st = match r.kind {
+                        ReqKind::Load { .. } => strength.status(i, job.shape, &mut notes),
+                        _ => {
+                            notes.push("no deflection estimate for this shape".to_string());
+                            Status::Unverified
+                        }
+                    };
                     notes.extend(sel.ranking(r, reqs));
                     if r.links.is_empty() {
                         notes.push("nothing links to it with `for:`".into());
                     }
-                    Status::Unverified
+                    st
                 }
                 ReqKind::Finish(_) => {
                     notes.push(format!(
@@ -642,7 +647,7 @@ impl Process for Powder {
             settings: Vec::new(),
             details,
             statuses,
-            checks: self.checks(job),
+            checks: self.checks(job).into_iter().chain(strength.check()).collect(),
             pins,
             slicer: Vec::new(),
             slicer_filament: None,
@@ -743,6 +748,7 @@ pub(crate) mod tests {
                     duty: Duty::Impact,
                     on: false,
                     dir: None,
+                    held: false,
                 },
             ),
             req("light", ReqKind::Weight { max: 1.2 }),
@@ -763,7 +769,10 @@ pub(crate) mod tests {
         assert_eq!(st("out"), Status::Met);
         assert_eq!(st("hit"), Status::Unverified);
         assert_eq!(d.checks[0].rule, "mjf/min_wall");
-        assert_eq!(d.checks.len(), 2, "no bed, no bed rule");
+        assert_eq!(d.checks.len(), 3, "no bed, no bed rule");
+        // a load without `held:` isn't estimated
+        assert_eq!(d.checks[2].rule, "strength");
+        assert_eq!(d.checks[2].outcome, CheckOutcome::NotChecked);
     }
 
     #[test]

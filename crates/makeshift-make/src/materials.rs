@@ -45,6 +45,12 @@ pub struct Material {
     pub ease: u8,
     pub cost: u8,
     pub needs: Vec<String>,
+    /// Typical strength, MPa (tensile or flexural yield, or the breaking
+    /// strength of a brittle material), for the strength estimate (§16.9).
+    pub strength: f64,
+    /// Across the layers of a print, MPa (the layer bond); the same as
+    /// `strength` for materials that aren't printed in layers.
+    pub layer_strength: f64,
     /// What a profile says about it: `Prusament PLA, black`.
     pub spool: Option<String>,
     /// A profile's price for it.
@@ -168,6 +174,8 @@ struct RawMaterial {
     ease: u8,
     cost: u8,
     needs: Vec<String>,
+    strength: String,
+    layer_strength: Option<String>,
 }
 
 /// The table's source, bundled into the binary.
@@ -233,7 +241,14 @@ pub fn parse(src: &str) -> Result<(String, Vec<Material>), String> {
     let mut out = Vec::new();
     for m in raw.material {
         let what = |f: &str| format!("material `{}`, {f}", m.id);
+        let strength = unit(&m.strength, "MPa", &what("strength"))?;
+        let layer_strength = match &m.layer_strength {
+            Some(s) => unit(s, "MPa", &what("layer_strength"))?,
+            None => strength,
+        };
         out.push(Material {
+            strength,
+            layer_strength,
             density: unit(&m.density, "g/cm3", &what("density"))?,
             temp_max: unit(&m.temp_max, "degC", &what("temp_max"))?,
             temp_min: unit(&m.temp_min, "degC", &what("temp_min"))?,
@@ -301,6 +316,8 @@ pub(crate) struct MaterialOverride {
     ease: Option<u8>,
     cost: Option<u8>,
     needs: Option<Vec<String>>,
+    strength: Option<String>,
+    layer_strength: Option<String>,
 }
 
 impl MaterialOverride {
@@ -318,6 +335,12 @@ impl MaterialOverride {
         }
         if let Some(v) = self.temp_min {
             m.temp_min = unit(&v, "degC", &what("temp_min"))?;
+        }
+        if let Some(v) = self.strength {
+            m.strength = unit(&v, "MPa", &what("strength"))?;
+        }
+        if let Some(v) = self.layer_strength {
+            m.layer_strength = unit(&v, "MPa", &what("layer_strength"))?;
         }
         if let Some(v) = self.uv {
             m.uv = v;

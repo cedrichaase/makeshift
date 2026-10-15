@@ -93,6 +93,35 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                     c
                 }
                 Fix::Orient => orient(tree, &outcome, mi),
+                Fix::Strength {
+                    load,
+                    thickness: t,
+                    thicker,
+                    corner,
+                    radius: r,
+                    layered,
+                } => {
+                    let mut c = strengthen(k, src, tree, &outcome, m.body, load, *t, *corner, *r);
+                    // a thicker section, with a margin for the corner
+                    for g in [1.1, 1.3] {
+                        c.extend(
+                            thicken(src, tree, *t, (thicker * g).max(t + 0.1), Some(load))
+                                .into_iter()
+                                .map(|mut c| {
+                                    c.rank += 10.0;
+                                    c.detail = format!(
+                                        "the weakest section of `{load}` is about {}mm thick; bending stress falls with its square",
+                                        makeshift_make::num((t * 10.0).round() / 10.0)
+                                    );
+                                    c
+                                }),
+                        );
+                    }
+                    if *layered {
+                        c.extend(orient(tree, &outcome, mi));
+                    }
+                    c
+                }
                 Fix::Thickness {
                     measured,
                     stock,
@@ -130,7 +159,13 @@ pub fn remedies(k: &mut dyn Kernel, src: &str, opts: &Options) -> Result<Vec<Rem
                 }
             };
             let mut found: Vec<(f64, Remedy)> = Vec::new();
-            for c in cands.into_iter().take(MAX_CANDIDATES) {
+            // strength: the gentlest of each kind (they come smallest first)
+            let one_each = matches!(fix, Fix::Strength { .. });
+            let cap = if one_each { 2 * MAX_CANDIDATES } else { MAX_CANDIDATES };
+            for c in cands.into_iter().take(cap) {
+                if one_each && found.iter().any(|(_, r)| r.kind == c.kind) {
+                    continue;
+                }
                 if let Some(r) = verify(k, src, opts, d, &body, &Want::Rule(f.rule), c) {
                     found.push(r);
                 }
@@ -734,6 +769,133 @@ fn radius(
             rank: 2.0,
             rotate: None,
         });
+    }
+    out
+}
+
+/// A load whose estimate falls short at an inner corner (§16.9): a fillet
+/// of the corner, then gussets in it, each smallest first, linked to the
+/// load; at a rounded corner, a larger fillet radius. `t` is the weak
+/// cut's mean thickness.
+#[allow(clippy::too_many_arguments)]
+fn strengthen(
+    k: &mut dyn Kernel,
+    src: &str,
+    tree: &SyntaxNode,
+    o: &Outcome,
+    body: usize,
+    load: &str,
+    t: f64,
+    corner: Option<[u32; 2]>,
+    radius: Option<f64>,
+) -> Vec<Candidate> {
+    let mm = |v: f64| format!("{}mm", makeshift_make::num(ceil1(v)));
+    let mut out = Vec::new();
+    // a fillet that is there: raise its radius literal
+    if let Some(r) = radius {
+        let new_r = (2.0 * r).max(t);
+        for l in literals(tree) {
+            let in_fillet = ast::Command::cast(l.stmt.clone())
+                .or_else(|| l.stmt.children().find_map(ast::Command::cast))
+                .and_then(|c| c.head())
+                .is_some_and(|h| h.text() == "fillet");
+            if in_fillet && (l.value - r).abs() <= 0.15 * l.value.max(r) + 0.05 {
+                let mut edits = vec![Edit {
+                    range: l.range,
+                    insert: mm(new_r),
+                }];
+                edits.extend(link(src, &l.stmt, load));
+                out.push(Candidate {
+                    kind: "fillet",
+                    edits,
+                    covers: trim(&l.stmt),
+                    title: format!("raise the fillet radius {} to {}", &src[l.range], mm(new_r)),
+                    detail: format!(
+                        "a larger radius spreads the stress in the corner `{load}` loads"
+                    ),
+                    geometry: true,
+                    rank: 0.0,
+                    rotate: None,
+                });
+            }
+        }
+    }
+    let Some(pair) = corner else { return out };
+    let Ok(w) = crate::refwriter::Writer::new(&*k, src, o, body, true) else {
+        return out;
+    };
+    let Ok(edges) = w.shared_edges(&pair) else {
+        return out;
+    };
+    drop(w);
+    let Ok(written) = crate::refwriter::write_reference(k, src, o, body, &edges, None) else {
+        return out;
+    };
+    let Some((at, indent)) = body_end(src, tree, o, body) else {
+        return out;
+    };
+    let mut add = |kind: &'static str, stmt: String, title: String, detail: String, rank: f64| {
+        let mut edits: Vec<Edit> = written
+            .bindings
+            .iter()
+            .map(|b| Edit {
+                range: TextRange::empty(b.at),
+                insert: b.text.clone(),
+            })
+            .collect();
+        edits.push(Edit {
+            range: TextRange::empty(at.end()),
+            insert: format!("\n{indent}{stmt}"),
+        });
+        out.push(Candidate {
+            kind,
+            edits,
+            covers: at,
+            title,
+            detail: format!("adds `{stmt}`: {detail}"),
+            geometry: true,
+            rank,
+            rotate: None,
+        });
+    };
+    for (i, f) in [0.5, 1.0].into_iter().enumerate() {
+        let r = mm(t * f);
+        add(
+            "fillet",
+            format!("fillet {} r: {r} for: {load}", written.reference),
+            format!("round the inner corner `{load}` loads, r {r}"),
+            "a round corner spreads the stress a sharp one concentrates".into(),
+            i as f64,
+        );
+    }
+    let th = mm(t.max(1.0));
+    for (i, (size, count)) in [(2.0, 1), (3.0, 1), (2.0, 2), (4.0, 1), (3.0, 2), (6.0, 1), (4.0, 2)]
+        .into_iter()
+        .enumerate()
+    {
+        let s = mm(size * t);
+        let n = if count == 1 {
+            String::new()
+        } else {
+            format!(" count: {count}")
+        };
+        add(
+            "gusset",
+            format!(
+                "gusset {} size: {s} thickness: {th}{n} for: {load}",
+                written.reference
+            ),
+            format!(
+                "brace the inner corner `{load}` loads with {}",
+                if count == 1 {
+                    format!("a {s} gusset")
+                } else {
+                    format!("{count} {s} gussets")
+                }
+            ),
+            "a triangular rib carries the corner's bending as tension and compression".into(),
+            2.0 + i as f64,
+        );
     }
     out
 }

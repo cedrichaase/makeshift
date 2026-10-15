@@ -21,7 +21,7 @@ use makeshift_syntax::{TextRange, did_you_mean};
 
 use crate::diag::{Diagnostic, EResult, err};
 use crate::eval::{Args, Evaluator, erange};
-use crate::value::{Dim, Num, Value};
+use crate::value::{Dim, FaceSet, Num, Value};
 
 /// Applies a service's `materials:` or `stock:` ids through a setter.
 type Narrow<'a> = dyn Fn(&mut dyn FnMut(Vec<String>) -> Result<(), String>) -> EResult<()> + 'a;
@@ -37,6 +37,9 @@ pub(crate) struct ReqRec {
     pub links: Vec<Link>,
     /// The source text of `on:`.
     pub on: Option<String>,
+    /// `on:` and `held:` of a `load`, for the strength estimate (§16.9).
+    pub on_faces: Option<FaceSet>,
+    pub held_faces: Option<FaceSet>,
 }
 
 /// A target made by a process command.
@@ -218,6 +221,7 @@ impl Evaluator<'_> {
             _ => &[],
         };
         let on = self.req_on(&args)?;
+        let mut faces = (None, None);
         let kind = match cmd {
             "environment" => {
                 let (v, r) = subject("an environment")?;
@@ -270,11 +274,44 @@ impl Evaluator<'_> {
                         Duty::from_word(&word(self, d, r, fixed(Some("duty")))?).expect("word")
                     }
                 };
+                let held = match args.get("held") {
+                    None => None,
+                    Some((v, r)) => match v {
+                        _ if self.current_body().is_none() => {
+                            return err(
+                                "`load … held:` points at faces, so it must be written in their body block",
+                                r,
+                            );
+                        }
+                        Value::Faces(fs) if Some(fs.body) == self.current_body() => {
+                            Some((**fs).clone())
+                        }
+                        Value::Faces(_) => {
+                            return err("`held:` takes faces of the body it is written in", r);
+                        }
+                        o => {
+                            return err(format!("`held:` takes faces, found {}", o.type_name()), r);
+                        }
+                    },
+                };
+                let on_faces = match args.get("on") {
+                    Some((Value::Faces(fs), _)) => Some((**fs).clone()),
+                    _ => None,
+                };
+                if let (Some(_), None, Some((_, r))) = (&held, on, args.get("held")) {
+                    return err(
+                        "`held:` needs `on:`, the faces the load acts on, e.g. `load 40N on: shelf.top held: back.back`",
+                        r,
+                    );
+                }
+                let held_given = held.is_some();
+                faces = (on_faces, held);
                 ReqKind::Load {
                     force,
                     duty,
                     on: on.is_some(),
                     dir,
+                    held: held_given,
                 }
             }
             "flex" => {
@@ -341,6 +378,8 @@ impl Evaluator<'_> {
             line: self.line_of(args.range),
             links: Vec::new(),
             on: on.map(|r| self.text(r).to_string()),
+            on_faces: faces.0,
+            held_faces: faces.1,
         });
         if let Some(b) = self.current_body() {
             self.adopt(b, id);
@@ -1235,10 +1274,12 @@ impl Evaluator<'_> {
                         None => None,
                     };
                     let process = self.targets[m.target].process.clone();
+                    let loads = self.load_faces(b);
                     let d = process.derive(&Job {
                         volume,
                         shape: shape.as_ref().map(|(s, _)| s),
                         up: up_of(rotate),
+                        loads: &loads,
                         ..Job::new(&body, &reqs, &m.overrides)
                     });
                     let ranges = shape.map(|(_, r)| r).unwrap_or_default();
@@ -1284,6 +1325,39 @@ impl Evaluator<'_> {
             report.bodies.push(entry);
         }
         report
+    }
+
+    /// The faces of body `b`'s loads on its final state, by the index of
+    /// the load among its requirements (§16.9).
+    fn load_faces(&self, b: usize) -> Vec<makeshift_make::strength::LoadFaces> {
+        let mut out = Vec::new();
+        for (i, &id) in self.bodies[b].reqs.iter().enumerate() {
+            let r = &self.reqs[id];
+            let (Some(on), Some(held)) = (&r.on_faces, &r.held_faces) else {
+                continue;
+            };
+            let now = |fs: &FaceSet, what: &str| {
+                if fs.body != b {
+                    return Err(format!("its `{what}` faces are of another body"));
+                }
+                self.faces_now(fs, r.range)
+                    .map(|f| f.faces)
+                    .map_err(|_| format!("its `{what}` faces `{}` are gone from the body as made", fs.desc))
+            };
+            let mut lf = makeshift_make::strength::LoadFaces {
+                req: i,
+                ..Default::default()
+            };
+            match (now(on, "on:"), now(held, "held:")) {
+                (Ok(a), Ok(h)) => {
+                    lf.on = a;
+                    lf.held = h;
+                }
+                (Err(e), _) | (_, Err(e)) => lf.missing = Some(e),
+            }
+            out.push(lf);
+        }
+        out
     }
 
     /// A body's requirements as the report and the processes see them.

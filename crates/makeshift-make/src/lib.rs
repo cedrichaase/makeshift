@@ -21,6 +21,7 @@ pub mod resin;
 pub mod router;
 pub mod service;
 pub mod slicer;
+pub mod strength;
 
 pub use fdm::Fdm;
 pub use geometry::Shape;
@@ -113,6 +114,9 @@ pub enum ReqKind {
         on: bool,
         /// The direction it acts in, model coordinates.
         dir: Option<[f64; 3]>,
+        /// It says where the body is held (`held:`), so its strength can be
+        /// estimated (§16.9).
+        held: bool,
     },
     Flex(FlexKind),
     /// mm.
@@ -237,6 +241,9 @@ pub struct Job<'a> {
     /// The model direction that points up while it is made (+z unless
     /// `rotate:` turns it), for loads relative to the layers.
     pub up: [f64; 3],
+    /// The faces of each `load`, on the body as made, for the strength
+    /// estimate (§16.9).
+    pub loads: &'a [strength::LoadFaces],
 }
 
 impl Job<'_> {
@@ -253,6 +260,7 @@ impl Job<'_> {
             volume: None,
             shape: None,
             up: [0.0, 0.0, 1.0],
+            loads: &[],
         }
     }
 }
@@ -433,12 +441,29 @@ pub enum Fix {
         stock: f64,
         value: Option<&'static str>,
     },
+    /// A load's estimate falls short (§16.9) at a cut `thickness` thick
+    /// (mean): at the sharp inner corner between `corner`'s faces, which a
+    /// gusset or a fillet reinforces; or at a rounded one of `radius`.
+    /// `layered`: the cut lies along the layers, so turning the body helps.
+    Strength {
+        /// The load's name, for `for:`.
+        load: String,
+        thickness: f64,
+        /// About how thick the cut would have to be.
+        thicker: f64,
+        corner: Option<[u32; 2]>,
+        radius: Option<f64>,
+        layered: bool,
+    },
 }
 
 /// What a requirement's check found (spec §16.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Met,
+    /// A load whose strength estimate holds (§16.9): an estimate, not a
+    /// check.
+    Estimated,
     Violated,
     /// No rule can decide it (strength, mostly): P4, be honest.
     Unverified,
@@ -452,6 +477,7 @@ impl Status {
     pub fn word(self) -> &'static str {
         match self {
             Status::Met => "met",
+            Status::Estimated => "estimated",
             Status::Violated => "violated",
             Status::Unverified => "unverified",
             Status::TradedOff => "traded off",

@@ -82,6 +82,7 @@ enum LinkTo {
 pub fn is_intent_command(head: &str) -> bool {
     head == "require"
         || head == "make"
+        || head == "bear"
         || signature(head).is_some_and(|s| {
             matches!(
                 s.kind,
@@ -472,6 +473,100 @@ impl Evaluator<'_> {
             }
         }
         Ok(Value::None)
+    }
+
+    /// `bear <faces> on: <faces>` in a body block (§16.9): the faces touch
+    /// under load, so the strength estimate takes the pieces they are on
+    /// as one (a gate's nose in the frame's notch).
+    pub(crate) fn bear(&mut self, args: Args) -> EResult<Value> {
+        let Some(b) = self.current_body().filter(|_| self.sketch_mut().is_none()) else {
+            return err(
+                "`bear` points at faces, so it must be written in their body block",
+                args.head_range,
+            );
+        };
+        let faces = |v: &Value, r: TextRange, what: &str| -> EResult<FaceSet> {
+            match v {
+                Value::Faces(fs) if fs.body == b => Ok((**fs).clone()),
+                Value::Faces(_) => err(
+                    format!("`bear` takes {what} of the body it is written in"),
+                    r,
+                ),
+                o => err(format!("`bear` takes faces, found {}", o.type_name()), r),
+            }
+        };
+        let Some((v, r)) = args.subject.clone() else {
+            return err(
+                "`bear` takes faces: `bear gate.end on: nose.side`",
+                args.head_range,
+            );
+        };
+        let a = faces(&v, r, "faces")?;
+        let Some((v, r)) = args.get("on").map(|(v, r)| (v.clone(), r)) else {
+            return err(
+                "`bear` needs `on:`, the faces it bears on: `bear gate.end on: nose.side`",
+                args.head_range,
+            );
+        };
+        let on = faces(&v, r, "`on:` faces")?;
+        self.bodies[b].bears.push((a, on, args.range));
+        Ok(Value::None)
+    }
+
+    /// Whether body `b`'s `bear` joints join all of its solids into one.
+    pub(crate) fn bears_join_all(&self, b: usize) -> bool {
+        let body = &self.bodies[b];
+        if body.bears.is_empty() {
+            return false;
+        }
+        let Some(s) = body.timeline.current() else {
+            return false;
+        };
+        let q = crate::render::MeshQuality::default();
+        let Ok(mesh) = self.k.mesh_with(s, q.linear, q.angular) else {
+            return false;
+        };
+        // the solids: triangles joined by their shared vertices
+        let mut up: Vec<usize> = (0..mesh.positions.len()).collect();
+        fn find(up: &mut [usize], mut x: usize) -> usize {
+            while up[x] != x {
+                up[x] = up[up[x]];
+                x = up[x];
+            }
+            x
+        }
+        let join = |up: &mut Vec<usize>, a: usize, b: usize| {
+            let (a, b) = (find(up, a), find(up, b));
+            up[a.max(b)] = a.min(b);
+        };
+        for t in &mesh.triangles {
+            join(&mut up, t[0] as usize, t[1] as usize);
+            join(&mut up, t[0] as usize, t[2] as usize);
+        }
+        let mut vertex_of_face = std::collections::BTreeMap::new();
+        for (t, &f) in mesh.triangles.iter().zip(&mesh.face_of_tri) {
+            vertex_of_face.entry(f).or_insert(t[0] as usize);
+        }
+        for (a, on, range) in &body.bears {
+            let (Ok(a), Ok(on)) = (self.faces_now(a, *range), self.faces_now(on, *range)) else {
+                return false;
+            };
+            let vs: Vec<usize> = a
+                .faces
+                .iter()
+                .chain(&on.faces)
+                .filter_map(|f| vertex_of_face.get(f).copied())
+                .collect();
+            for w in vs.windows(2) {
+                join(&mut up, w[0], w[1]);
+            }
+        }
+        let roots: std::collections::BTreeSet<usize> = mesh
+            .triangles
+            .iter()
+            .map(|t| find(&mut up, t[0] as usize))
+            .collect();
+        roots.len() == 1
     }
 
     // ------------------------------------------------------------ targets --
@@ -1357,6 +1452,21 @@ impl Evaluator<'_> {
                     lf.held = h;
                 }
                 (Err(e), _) | (_, Err(e)) => lf.missing = Some(e),
+            }
+            for (a, on, range) in &self.bodies[b].bears {
+                let now = |fs: &FaceSet| {
+                    self.faces_now(fs, *range).map(|f| f.faces).map_err(|_| {
+                        format!(
+                            "the faces `{}` of `bear` (line {}) are gone from the body as made",
+                            fs.desc,
+                            self.line_of(*range)
+                        )
+                    })
+                };
+                match (now(a), now(on)) {
+                    (Ok(a), Ok(on)) => lf.bears.push([a, on]),
+                    (Err(e), _) | (_, Err(e)) => lf.missing = lf.missing.or(Some(e)),
+                }
             }
             out.push(lf);
         }

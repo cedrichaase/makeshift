@@ -113,3 +113,46 @@ fn held_needs_faces_and_on() {
     assert!(e(&SHELF.replace("on: base.top ", "")).contains("`held:` needs `on:`"));
     assert!(e(&SHELF.replace("held: plate.left", "held: 4mm")).contains("`held:` takes faces"));
 }
+
+/// A beam out from a wall, a tongue above it fixed to the wall only, and a
+/// post at the beam's tip 1mm from the tongue's end; pushed up at the tip.
+const FORK: &str = "makeshift 0.1\n\nprinter = fdm\n\nbody fork\n  wall = box size: (5, 10, 30) at: (2.5, 0, 0)\n  beam = box size: (95, 10, 10) at: (52.5, 0, 0)\n  post = box size: (3, 10, 20) at: (98.5, 0, 10)\n  tongue = box size: (91, 10, 10) at: (50.5, 0, 20)\n  up = load 50N on: post.right dir: z held: wall.left\n\nmake fork with: printer\n";
+
+#[test]
+fn a_tongue_bearing_on_the_tip_carries_load() {
+    // fixed at one end only, the tongue adds nothing: the beam bends alone
+    let o = run(FORK).unwrap();
+    let (s, notes) = status(&o, "up");
+    assert_eq!(s, Status::Violated, "{notes:?}");
+    // bearing on the post, beam and tongue bend as one deep section
+    let joined = FORK.replace("  up = ", "  bear tongue.right on: post.left\n  up = ");
+    let o = run(&joined).unwrap();
+    let (s, notes) = status(&o, "up");
+    assert_eq!(s, Status::Estimated, "{notes:?}");
+}
+
+#[test]
+fn bear_takes_faces_of_its_body() {
+    let e = |src: &str| -> String {
+        let d = run(src).unwrap_err();
+        d.into_iter().find(|d| d.is_error()).unwrap().message
+    };
+    let joined = |b: &str| FORK.replace("  up = ", &format!("  {b}\n  up = "));
+    assert!(e(&joined("bear tongue.right")).contains("`bear` needs `on:`"));
+    assert!(e(&joined("bear 4mm on: post.left")).contains("`bear` takes faces"));
+    assert!(e(&format!("{FORK}bear fork.faces on: fork.faces\n")).contains("body block"));
+}
+
+#[test]
+fn parts_joined_by_bear_are_no_disjoint_solids() {
+    let two = "makeshift 0.1\n\nbody b\n  a = box size: (10, 10, 10)\n  c = box size: (10, 10, 10) at: (10.5, 0, 0)\n";
+    let warned = |src: &str| {
+        run(src)
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("disjoint solids"))
+    };
+    assert!(warned(two));
+    assert!(!warned(&format!("{two}  bear a.right on: c.left\n")));
+}

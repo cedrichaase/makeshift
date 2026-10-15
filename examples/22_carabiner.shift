@@ -1,29 +1,87 @@
 makeshift 0.1
 
-# Carabiner that should hold 5 kN (about 500 kg) along its long axis, in
-# nylon on an enclosed FDM printer. Shows: sizing a part for a load
-# (spec §16.9): `bar` and `depth` are what the estimate asked for, an
-# `offset` of the opening makes the frame, and the load acts on one
-# segment of a rounded polyline and is held at another.
+# Carabiner that should hold 5 kN (about 500 kg) along its long axis with
+# its gate closed, in nylon on an enclosed FDM printer. It prints lying
+# flat with the gate in place: the gate swings inwards on a knuckle in a
+# socket, and a barb on the nose sits in a notch in its tip, so pushed
+# outwards it stops. Shows: `bear` joints (spec §16.9). Under load the
+# frame stretches, the barb catches the notch and the knuckle bears in its
+# socket, so the gate carries part of the pull. Without the two `bear`
+# lines the gate counts for nothing: the frame is a hook, and the
+# estimate falls to a factor of 0.5.
 #
-# The frame is closed, like a quick link: a printed gate can't carry the
-# load across. With a gap for a gate, the frame is a hook and the estimate
-# falls to a factor of 0.3, about 750 N.
+# About 75 × 120 × 26mm; the gate opens 12mm. It has no spring, and
+# nothing but friction keeps it in its socket along the hinge.
 
 printer = fdm enclosure: true materials: [pa]
 
-param bar = 16mm min: printer.min_wall for: frame.pull
-param depth = 20mm for: frame.pull
+param bar = 22mm min: printer.min_wall for: frame.pull
+param depth = 26mm for: frame.pull
 
-# The opening, an offset D: the spine on the left, the gate side leaning
+# The gate side runs up from x = side; the gate fills it from y = low to
+# high, with `clear` all round where it moves
+side = 14mm
+low = -14mm
+high = 22mm
+clear = 0.5mm
+out = side + bar
+gate_w = 13mm
+gate_x = side + 2.5mm + gate_w / 2
+knuckle_r = 6mm
+hinge = (gate_x, low - knuckle_r - clear)
+
 sketch outline on: xy
-  inner = polyline points: [(-14, -38), (10, -38), (18, 38), (-14, 38)] closed: true round: 12
-  offset inner by: bar
+  # the opening, an offset D: the spine on the left
+  inner = polyline points: [(-10, -38), (side, -38), (side, 38), (-18, 38)] closed: true round: 12
+  outer = offset inner by: bar
+  # the gate's top and the nose's underside are arcs about the hinge, so
+  # the gate slides past the nose as it swings
+  room = rect at: ((side + out) / 2, low) size: (bar + 4, high - low + 1) anchor: bottom
+  swing = circle at: hinge r: high - hinge.y
+  opening = intersect(room, swing)
+  socket = circle at: hinge r: knuckle_r + clear
+  # wider than the neck, so the gate can swing
+  slot = rect at: (gate_x, low) size: (10, 5)
+  knuckle = circle at: hinge r: knuckle_r
+  neck = rect at: (gate_x, low + 0.5) size: (6, 6)
+  gate = rect at: (gate_x, low + 3) size: (gate_w, high - low) anchor: bottom
+  span = circle at: hinge r: high - clear - hinge.y
+  notch = rect at: (gate_x + gate_w / 2 - 3, 11) size: (4.5, 4.5) anchor: bottom_left
+  tooth = rect
+      at: (out, high + 0.5)
+      size: (out - gate_x - gate_w / 2 - clear, 10.5)
+      anchor: top_right
+  barb = rect
+      at: (gate_x + gate_w / 2 + clear + 0.5, 12)
+      size: (3, 3)
+      anchor: bottom_right
+      round: 0.5
+  ring = outer - inner - opening - socket - slot + tooth + barb
+  shape = ring + (knuckle + neck + intersect(gate, span) - notch)
 
 body frame
   f = extrude outline by: depth
   # the rope pulls the top bend up; the anchor holds the bottom one
   pull = load 5kN on: f.side(inner.segments[2]) dir: y held: f.side(inner.segments[0])
+  bear f.side(knuckle) on: f.side(socket) for: pull
+  bear f.side(notch.top) on: f.side(barb.top) for: pull
+
+  # the gate's corners, and the nose's, rounded where the pull goes through
+  fillet edge(f.side(neck.left), f.side(gate.bottom)) + edge(f.side(neck.right), f.side(gate.bottom))
+      r: 1.9
+      for: pull
+  fillet edge(f.side(knuckle), f.side(neck.left)) + edge(f.side(knuckle), f.side(neck.right))
+      r: 1.5
+      for: pull
+  fillet edge(f.side(notch.left), f.side(notch.top)) + edge(f.side(notch.left), f.side(notch.bottom))
+      r: 1.8
+      for: pull
+  fillet edge(f.side(tooth.left), f.side(barb.top)) r: 1.5 for: pull
+  fillet edge(f.side(swing), f.side(tooth.left)) r: 2 for: pull
+  fillet edge(f.side(swing), f.side(inner.segments[1])) r: 2
+  # the gate's corners opposite those two keep `clear` from them
+  fillet edge(f.side(gate.right), f.side(notch.top)) r: 1.5 - clear
+  fillet edge(f.side(span), f.side(gate.right)) r: 2 - clear
 
 # Lying flat, the pull runs along the layers; solid, not 25 % gyroid.
 make frame with: printer infill: 100

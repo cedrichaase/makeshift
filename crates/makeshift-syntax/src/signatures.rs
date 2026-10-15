@@ -81,6 +81,7 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "scale": ["by"],
     // manufacturing intent (§16)
     Statement "require": [],
+    Statement "bear": ["on"],
     Statement "make": [
         "with", "material", "stock", "finish", "perimeters", "infill", "layer", "rotate",
     ],

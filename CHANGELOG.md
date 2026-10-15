@@ -7,10 +7,18 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
-- **Example `22_carabiner`**: a carabiner frame in nylon, sized so the
-  strength estimate holds 5 kN along its long axis (factor 2.1, 2 wanted).
-  It is closed, like a quick link: with a gap for a gate the estimate
-  falls to about 750 N.
+- **`bear A on: B`: joints for strength estimates** (spec §16.9, ADR 0007
+  item 7). In a body block, it says that faces bear on each other once the
+  load is on, a gap that closes, such as a gate's nose in its notch. The
+  estimate takes the pieces on either side as one. A body whose solids
+  its joints join into one, such as parts printed in place, no longer
+  gets the disjoint-solids warning.
+- **Example `22_carabiner`**: a carabiner in nylon whose gate carries
+  load, sized so the strength estimate holds 5 kN along its long axis
+  (factor 2.1, 2 wanted). The gate prints in place on a knuckle in a
+  socket and opens 12mm; two `bear` joints let it carry part of the pull.
+  Without them, the frame is a hook and the estimate falls to a factor
+  of 0.5.
 - **Strength estimates** (spec §16.9, ADR 0007). `load 40N on: shelf.top
   dir: -z held: plate.back` says where the body is held, and the load is
   estimated:
@@ -871,6 +879,20 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **Polyline segments and polygon edges are written as the language spells
+  them.** Reports and the app's reference writer named their faces
+  `f.side(inner.segment1)`, which doesn't parse, so the app fell back to a
+  position (`edge_near`) for edges on them. They are now
+  `f.side(inner.segments[1])` and `f.side(p.edges[2])`.
+- **A missing face names the reference you wrote.** `f.side(arm.bottom)`,
+  when the profile has no such edge left, said "has no face named
+  `8.bottom`" (an internal key); it now says "has no face
+  `f.side(arm.bottom)`".
+- **Strength estimates count only connected material.** A cut counted
+  everything a plane met as one section, so a part fixed at one end only
+  (a gate, a tongue beside a beam) made the body look stronger than it
+  is. Now a section counts only where it joins the loaded part to a piece
+  that is held. The examples' estimates are unchanged.
 - **A load's settings note shows what is printed.** `check` said
   "settings: perimeters 3, infill 25 % gyroid" under a load even when the
   `make` set `infill: 100`. The estimate itself already used the set

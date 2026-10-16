@@ -766,6 +766,23 @@ with anything that actually computes with them.
      project config in the 3MF, ranking `cost low` by profile prices, the
      profile hash in the 3MF (the order sheet and SVG/DXF record it), the
      app searching the user's profile directory, the app's Fix panel (came 2026-10-14).
+   - **2026-10-16: presets in the 3MF for OrcaSlicer.** Reading 2.4.2's
+     `PresetCollection::load_external_preset` showed the claim above
+     holds for PrusaSlicer but not for Orca: for a `*_settings_id` that
+     names a system preset, Orca overwrites every key outside that
+     slot's `different_settings_to_system` list with the system
+     preset's value. So a minimal `project_settings.config` (the three
+     ids, `filament_colour` as long as `filament_settings_id`, which
+     sets the filament count, an empty different-settings list and
+     `curr_bed_type`) selects the presets unmodified. The
+     `Application` tag must not contain "PrusaSlicer" (Orca would read
+     it as a Prusa 3MF and drop the config). Don't fake a Bambu/Orca
+     tag either, which turns on version migrations. User presets aren't
+     system presets and come up modified, and so do unknown names. The
+     bundled K1 filament names were wrong (`Generic PLA @Creality`; the
+     real ones are `Creality Generic PLA` …). Orca's CLI slices with
+     defaults instead of loading presets, so this was checked by
+     reading the source, not by opening a file in the GUI.
 4. **Resin, CNC router, services** (SLS/MJF, sheet cutting).
    **Done 2026-10-14** (spec §16.8). Settled on the way:
    - The new processes share one **generic configure path**

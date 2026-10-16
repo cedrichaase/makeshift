@@ -122,7 +122,7 @@ fn the_bundled_k1() {
     let o = ok_in(None, &part("fdm via: \"creality/k1\"", "", ""));
     assert_eq!(
         derivation(&o, "b").slicer_filament.as_deref(),
-        Some("Generic PLA @Creality")
+        Some("Creality Generic PLA")
     );
 }
 

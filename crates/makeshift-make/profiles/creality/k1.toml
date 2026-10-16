@@ -5,8 +5,10 @@
 #
 # Sources (checked 2026-10-14): Creality's K1 spec page
 # (creality.com/support/creality-k1-3d-printer) and OrcaSlicer's bundled
-# Creality profiles (resources/profiles/Creality). Quantities follow the
-# language: a bare number is mm (or deg), any other unit a string.
+# Creality profiles (resources/profiles/Creality; preset names checked
+# against OrcaSlicer 2.4.2, Creality profiles 02.03.02.75, 2026-10-16).
+# Quantities follow the language: a bare number is mm (or deg), any other
+# unit a string.
 
 [profile]
 name = "Creality K1"
@@ -34,23 +36,29 @@ press_fit = 0.05
 [slicer]
 printer = "Creality K1 (0.4 nozzle)"
 print = "0.20mm Standard @Creality K1 (0.4 nozzle)"
+# The K1 preset names no default bed type, so Orca picks this one too.
+bed = "High Temp Plate"
 
 # Creality lists PLA, PETG, ABS and TPU 95A (and CF fills, which need a
-# hardened nozzle); OrcaSlicer's K1 model adds ASA. In ranking order.
+# hardened nozzle); OrcaSlicer's K1 model adds ASA. In ranking order. The
+# filament presets are the generic Creality ones the K1 (0.4) preset is
+# compatible with; the `@K1-all` ones are for the K1C, K1 SE and K1 Max.
 [[material]]
 id = "pla"
-slicer = "Generic PLA @Creality"
+slicer = "Creality Generic PLA"
 
 [[material]]
 id = "petg"
-slicer = "Generic PETG @Creality"
+slicer = "Creality Generic PETG"
 
 [[material]]
 id = "abs"
-slicer = "Generic ABS @Creality"
+slicer = "Creality Generic ABS"
 
 [[material]]
 id = "asa"
+slicer = "Creality Generic ASA"
 
 [[material]]
 id = "tpu"
+slicer = "Creality Generic TPU"

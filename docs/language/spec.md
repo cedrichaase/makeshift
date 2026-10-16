@@ -1299,8 +1299,11 @@ the bed. A target whose profile asks for one (a service's by default)
 also gets `<body>.order.md` (§16.7). Without any
 `export`, a body that has a `make` isn't also exported by default; an
 `export` and a `make` that write the same file are an error. With `-o`,
-`render` writes the exports as before and ignores `make`. `export` is
-unchanged and independent.
+`render` writes the exports as before and writes no `make` files. Since
+2026-10-16 any 3MF with a body that has an fdm `make` carries that
+make's slicer settings and presets (§16.7), and with `-o` and no
+`export` such a body lies as its `make` turns it; the bodies of an
+`export` keep the export's orientation.
 
 ### 16.4 Derivation and statuses
 
@@ -1476,7 +1479,7 @@ in `[values]`.
 | `[profile]` | `name`, `kind = "machine"` or `"service"`, `process` (`"fdm"`, `"laser"`, and in phase 4 `"resin"`, `"cnc_router"`, `"sls"`, `"mjf"`) (all required); `contact`; `order_sheet` (default false for a machine, true for a service) |
 | `[machine]` | fdm: `bed = [x, y, z]`, `nozzle`, `enclosure`, `hardened_nozzle`, `xy_tolerance`, `max_bridge`. laser: `bed = [w, h]`, `xy_tolerance`, `kerf`. The phase 4 processes: §16.8 |
 | `[values]` | fdm: `min_wall` (default: three nozzle widths, so it follows `nozzle:`), `hole_fit`, `press_fit`, `max_overhang`. Any other lowercase name is a value of the target's own (`snap_clearance = 0.3` → `printer.snap_clearance`): a length, an angle (`"…deg"`) or a bool. A built-in value name can't be reused |
-| `[slicer]` | fdm: `printer`, `print`: the slicer's preset names |
+| `[slicer]` | fdm: `printer`, `print`: OrcaSlicer's preset names; `bed`: its bed type (`curr_bed_type`, e.g. `"Textured PEI Plate"`) |
 | `[[material]]` | fdm: `id`; `base` (the bundled id a new id starts from); `spool`; `price` (`"25EUR/kg"`, per `kg` `g` `cm3`); `slicer` (filament preset); `override = { … }` (the table's columns; `chemicals` is merged). Also resin, sls, mjf (§16.8): `base` and the id are bundled materials of the profile's process |
 | `[[stock]]` | laser: `id` (a bundled stock, whose values are the defaults, or a new one, which then needs `material`, `thickness`, `kerf`, `min_web`); `thickness` (as measured); `kerf`; `min_web`; `min_hole` (phase 4: turns on `laser/min_hole`); `sheet = [w, h]`; `price` (`"4EUR/sheet"`); `settings = { power, speed, passes }` (any keys: numbers, words or bools). Also cnc_router (§16.8), where a new id needs no `kerf` |
 | `[service]` | service profiles only (§16.8) |
@@ -1489,7 +1492,8 @@ without it, is an error.
 220 × 220 × 250, enclosed, `hardened_nozzle = false` (a K1 with a
 hardened nozzle sets it in a project copy), `xy_tolerance` 0.1mm;
 materials PLA, PETG, ABS, ASA, TPU in that order, with OrcaSlicer's
-Creality presets.
+Creality presets (`Creality Generic PLA` …, for the K1 with a 0.4
+nozzle; `bed = "High Temp Plate"`).
 
 **Hash and report.** A profile is identified by the FNV-1a 64 hash of
 its bytes (versions, not security), shown as 8 hex digits. The report's
@@ -1504,11 +1508,25 @@ object, for the slicers to apply on top of the user's own presets:
 `perimeters`, `fill_density`, `fill_pattern`) and
 `Metadata/model_settings.config` (OrcaSlicer, Bambu Studio:
 `layer_height`, `wall_loops`, `sparse_infill_density`,
-`sparse_infill_pattern`). There is **no project config**: a slicer fills
-every key a project config leaves out with its default, so a partial one
-would replace the user's printer preset. Nozzle and filament are preset
-settings, so the profile's preset names go on the order sheet instead.
-`export` 3MFs are unchanged.
+`sparse_infill_pattern`). Every 3MF with such a body carries them,
+`export` and `render -o` (the app's File → Export) too (2026-10-16).
+
+**Slicer presets** (2026-10-16). When the profile names `printer` and
+`print` in `[slicer]` and the chosen material has a `slicer` filament
+preset, the 3MF also selects them in OrcaSlicer:
+`Metadata/project_settings.config` names the printer, the print and one
+filament per distinct preset (`filament_settings_id`, with a colour per
+slot), and each object's `extruder` in `model_settings.config` is its
+filament (bodies without a `make` take the first). Orca fills every key
+the file leaves out from the named **system** preset, so the presets
+open unmodified; a name the slicer doesn't have, or a user preset, comes
+up as a modified preset of defaults. `curr_bed_type` is `[slicer]
+bed`, else `High Temp Plate`, Orca's own default for printers that name
+none. Made bodies whose profiles name different presets get settings
+only. PrusaSlicer gets **no project config**: it fills every key a
+project config leaves out with its built-in default, so a partial one
+would replace the user's printer preset; the preset names stay on the
+order sheet.
 
 **Order sheet.** With `order_sheet = true`, `make` also writes
 `<body>.order.md`: a table of the process, the machine (name, id, hash),

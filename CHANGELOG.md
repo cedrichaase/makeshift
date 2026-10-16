@@ -7,6 +7,25 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Slicer presets in the 3MF** (spec §16.7). When the machine profile
+  names its slicer presets, a made body's 3MF now opens in OrcaSlicer
+  with the printer, print and filament preset selected:
+  `Metadata/project_settings.config` names them, one filament slot per
+  distinct preset, and each object prints with its own. Keys the file
+  leaves out come from the named system preset, so the presets open
+  unmodified. A profile's `[slicer]` takes `bed` (Orca's bed type).
+  PrusaSlicer still gets per-object settings only: it fills a partial
+  project config with its defaults.
+  - **The app's File → Export and `render -o`** now carry a made body's
+    slicer settings and presets too; they used to write a bare mesh. A
+    made body there lies as its `make … rotate:` turns it. `export`
+    statements' 3MFs carry them as well, in the export's orientation.
+  - **`creality/k1`**: the filament presets are now OrcaSlicer's real
+    names (`Creality Generic PLA`, `… PETG`, `… ABS`, and new `… ASA`,
+    `… TPU`); the old `Generic PLA @Creality` names don't exist in
+    OrcaSlicer 2.4.2. `bed = "High Temp Plate"`.
+  - Without a profile (`printer = fdm`) there is no preset to name, so
+    the 3MF carries settings only.
 - **Example `23_spring_carabiner`**: a smaller carabiner (1 kN, factor
   2.4 in nylon) whose gate is a printed spring. A 2.4mm leaf grown out
   of the gate side is both hinge and spring, and its head keylocks on the

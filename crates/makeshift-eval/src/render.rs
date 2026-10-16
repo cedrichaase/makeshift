@@ -97,11 +97,18 @@ pub fn plan(
         for (i, b) in outcome.bodies.iter().enumerate() {
             // a body with a `make` gets its process's files instead
             if b.shape.is_some() && !made(i) {
+                // in one file (`-o`) a made body lies as its `make` prints it
+                let rotate = outcome
+                    .makes
+                    .iter()
+                    .find(|m| m.body == i)
+                    .and_then(|m| m.overrides.rotate)
+                    .unwrap_or([0.0; 3]);
                 reqs.push((
                     None,
                     Group {
                         bodies: vec![i],
-                        rotate: [0.0; 3],
+                        rotate,
                         move_by: [0.0; 3],
                         on_bed: true,
                     },
@@ -352,21 +359,9 @@ pub fn write_file(
             .contains(&makeshift_make::Output::Mesh("3mf"))
             && ext == "3mf"
         {
-            // the slicer settings ride along as per-object configs
-            let tris: Vec<(&str, usize)> = objects
-                .iter()
-                .map(|(n, m)| (n.as_str(), m.triangles.len()))
-                .collect();
-            let extra = makeshift_make::slicer::model_configs(
-                &tris,
-                derivation.map_or(&[][..], |d| &d.slicer),
-            );
-            let extra: Vec<(&str, &[u8])> = extra.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-            let objs: Vec<(&str, &Mesh)> = objects.iter().map(|(n, m)| (n.as_str(), m)).collect();
-            let mut buf = Vec::new();
-            write_3mf_package(&objs, &extra, &mut buf)
-                .map_err(|e| Diagnostic::error(e.to_string(), r))?;
-            write_bytes(&file.path, &buf).map_err(|e| Diagnostic::error(e, r))?;
+            // the slicer settings and presets ride along
+            write_3mf(&file.path, &objects, &slicer_configs(outcome, &objects))
+                .map_err(|e| Diagnostic::error(e, r))?;
             return Ok(Written {
                 bodies: names(),
                 mesh: Some((
@@ -426,7 +421,14 @@ pub fn write_file(
         });
     }
     let objects = meshes(k, outcome, file, q)?;
-    write(&file.path, &objects).map_err(|e| Diagnostic::error(e, r))?;
+    let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("3mf") {
+        // made bodies take their `make`'s slicer settings and presets along
+        write_3mf(&file.path, &objects, &slicer_configs(outcome, &objects))
+    } else {
+        write(&file.path, &objects)
+    }
+    .map_err(|e| Diagnostic::error(e, r))?;
     Ok(Written {
         bodies: names(),
         mesh: Some((
@@ -434,6 +436,108 @@ pub fn write_file(
             objects.iter().all(|(_, m)| m.report().watertight()),
         )),
     })
+}
+
+/// The 3MF's slicer configs for `objects` (by body name): each body with
+/// an fdm `make` gets its made settings, and the file selects the
+/// profile's OrcaSlicer presets when every made body names the same
+/// printer, print and bed, and a filament preset of its own (§16.7).
+/// Bodies without a `make` print with the first filament.
+pub fn slicer_configs(
+    outcome: &Outcome,
+    objects: &[(String, Mesh)],
+) -> Vec<(&'static str, Vec<u8>)> {
+    use makeshift_make::profile::Slicer;
+    use makeshift_make::slicer::{self, Object, Project};
+    // per object: the made settings, and the profile's presets with the
+    // material's filament
+    let made: Vec<Option<(&[slicer::Setting], Option<(&Slicer, &str)>)>> = objects
+        .iter()
+        .map(|(name, _)| {
+            let b = outcome.bodies.iter().position(|b| &b.name == name)?;
+            let m = outcome.makes.iter().find(|m| m.body == b)?;
+            let d = outcome
+                .intent
+                .bodies
+                .iter()
+                .find(|r| &r.body == name)?
+                .derivation
+                .as_ref()?;
+            // only processes with a slicer (fdm) have settings
+            if d.slicer.is_empty() {
+                return None;
+            }
+            let presets = m
+                .process
+                .profile()
+                .map(|p| &p.slicer)
+                .zip(d.slicer_filament.as_deref());
+            Some((&d.slicer[..], presets))
+        })
+        .collect();
+    let mut project: Option<Project> = None;
+    let mut filament_of = vec![None; objects.len()];
+    for (i, (_, presets)) in made
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| Some((i, m.as_ref()?)))
+    {
+        let Some((
+            Slicer {
+                printer: Some(printer),
+                print: Some(print),
+                bed,
+            },
+            filament,
+        )) = presets
+        else {
+            project = None;
+            break;
+        };
+        let p = project.get_or_insert_with(|| Project {
+            printer: printer.clone(),
+            print: print.clone(),
+            filaments: Vec::new(),
+            bed: bed.clone(),
+        });
+        if p.printer != *printer || p.print != *print || p.bed != *bed {
+            // one project has one printer: settings only
+            project = None;
+            break;
+        }
+        filament_of[i] = Some(match p.filaments.iter().position(|f| f == filament) {
+            Some(j) => j,
+            None => {
+                p.filaments.push(filament.to_string());
+                p.filaments.len() - 1
+            }
+        });
+    }
+    let objs: Vec<Object> = objects
+        .iter()
+        .zip(&made)
+        .zip(&filament_of)
+        .map(|(((name, mesh), m), &filament)| Object {
+            name,
+            triangles: mesh.triangles.len(),
+            settings: m.map_or(&[][..], |(s, _)| s),
+            filament,
+        })
+        .collect();
+    slicer::model_configs(&objs, project.as_ref())
+}
+
+/// A 3MF of `objects` with `extra` entries (slicer configs).
+fn write_3mf(
+    path: &Path,
+    objects: &[(String, Mesh)],
+    extra: &[(&'static str, Vec<u8>)],
+) -> Result<(), String> {
+    let objs: Vec<(&str, &Mesh)> = objects.iter().map(|(n, m)| (n.as_str(), m)).collect();
+    let extra: Vec<(&str, &[u8])> = extra.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    let mut buf = Vec::new();
+    write_3mf_package(&objs, &extra, &mut buf).map_err(|e| e.to_string())?;
+    write_bytes(path, &buf)
 }
 
 fn write_bytes(path: &Path, buf: &[u8]) -> Result<(), String> {

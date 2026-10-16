@@ -137,8 +137,8 @@ struct RawService {
     notes: Option<String>,
 }
 
-/// The slicer presets a profile names, written into the 3MF so a slicer
-/// opens it on this machine.
+/// The slicer presets a profile names, written into the 3MF so OrcaSlicer
+/// opens it on this machine (`crate::slicer`).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slicer {
@@ -146,6 +146,10 @@ pub struct Slicer {
     pub printer: Option<String>,
     /// The print (process) preset the derived settings start from.
     pub print: Option<String>,
+    /// OrcaSlicer's bed type (`curr_bed_type`: `High Temp Plate`,
+    /// `Textured PEI Plate`, …); without it, Orca's default for printers
+    /// that name none.
+    pub bed: Option<String>,
 }
 
 #[derive(Deserialize)]

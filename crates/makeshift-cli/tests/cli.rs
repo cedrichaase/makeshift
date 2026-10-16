@@ -449,9 +449,33 @@ fn k1_example_writes_slicer_settings_into_its_3mf() {
     ] {
         assert!(text.contains(want), "{want}");
     }
-    assert!(!text.contains("project_settings"), "no project config");
+    // OrcaSlicer: the profile's presets, the object on the filament
+    for want in [
+        "Metadata/project_settings.config",
+        "\"printer_settings_id\": \"Creality K1 (0.4 nozzle)\"",
+        "\"print_settings_id\": \"0.20mm Standard @Creality K1 (0.4 nozzle)\"",
+        "\"filament_settings_id\": [\"Creality Generic PLA\"]",
+        "\"curr_bed_type\": \"High Temp Plate\"",
+        "<metadata key=\"extruder\" value=\"1\"/>",
+    ] {
+        assert!(text.contains(want), "{want}");
+    }
     // no order sheet: the bundled profile doesn't ask for one
     assert!(!dir.join("hook.order.md").exists());
+    // one file (`-o`, the app's File → Export): the same 3MF
+    let one = dir.join("one.3mf");
+    let out = bin()
+        .arg("render")
+        .arg(&f)
+        .arg("-o")
+        .arg(&one)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        std::fs::read(&one).unwrap() == zip,
+        "-o differs from the make's 3MF"
+    );
 }
 
 #[test]

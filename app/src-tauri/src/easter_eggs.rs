@@ -1,5 +1,5 @@
 //! Easter eggs, switched on by hand in `makeshift.ini` in the app's config
-//! directory (on macOS `~/Library/Application Support/org.makeshift.app/`).
+//! directory (on macOS `~/Library/Application Support/com.cedrichaase.makeshift/`).
 //! Deliberately not reachable from the UI:
 //!
 //! ```ini

@@ -1,6 +1,6 @@
 name: makeshift-app
 options:
-  bundleIdPrefix: org.makeshift.app
+  bundleIdPrefix: com.cedrichaase.makeshift
   deploymentTarget:
     iOS: 15.0
 fileGroups: [../../src]
@@ -11,7 +11,7 @@ settingGroups:
   app:
     base:
       PRODUCT_NAME: makeshift
-      PRODUCT_BUNDLE_IDENTIFIER: org.makeshift.app
+      PRODUCT_BUNDLE_IDENTIFIER: com.cedrichaase.makeshift
 targetTemplates:
   app:
     type: application

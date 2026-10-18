@@ -37,6 +37,7 @@ pub fn base_dir() -> Option<PathBuf> {
 
 /// Options for evaluating the editor's text: relative file names resolve
 /// next to the current document.
+#[cfg(not(target_os = "ios"))]
 pub fn eval_options() -> makeshift_eval::Options {
     makeshift_eval::Options { base_dir: base_dir(), ..Default::default() }
 }
@@ -157,6 +158,7 @@ pub async fn pick_svg(app: tauri::AppHandle) -> Result<Option<PickedSvg>, String
 
 /// How the source names `path`: relative to `base` when it is inside it
 /// (with `/` separators), otherwise absolute.
+#[cfg(not(target_os = "ios"))]
 pub fn svg_literal(path: &Path, base: Option<&Path>) -> String {
     let rel = base.and_then(|b| path.strip_prefix(b).ok()).map(|r| {
         r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")

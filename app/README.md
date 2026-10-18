@@ -195,8 +195,8 @@ scripts/with-xcode.sh npx tauri ios build --target aarch64-sim --ci   # release,
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 xcrun simctl boot "iPad Pro 13-inch (M5)"
 xcrun simctl install booted src-tauri/gen/apple/build/arm64-sim/makeshift.app
-SIMCTL_CHILD_MAKESHIFT_BENCH=lite xcrun simctl launch booted org.makeshift.app
-cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshift.log"
+SIMCTL_CHILD_MAKESHIFT_BENCH=lite xcrun simctl launch booted com.cedrichaase.makeshift
+cat "$(xcrun simctl get_app_container booted com.cedrichaase.makeshift data)/tmp/makeshift.log"
 ```
 
 - A `--debug` build loads the dev server (`devUrl`, port 1420), so it shows a
@@ -248,5 +248,40 @@ cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshi
   `layout` (touch, scroll and
   keyboard checks). The IPC and viewport benchmarks use a synthetic torus
   from the `bench_mesh` command, not the evaluator.
-- Real devices need a signing team (`bundle.iOS.developmentTeam` or
-  `APPLE_DEVELOPMENT_TEAM`). See the research note.
+
+## iPadOS (device)
+
+The bundle id is `com.cedrichaase.makeshift`, signed with Cedric's
+personal team (`bundle.iOS.developmentTeam = "355XP8YW89"`). Once per
+machine and device:
+
+- Xcode → Settings → Accounts: the Apple ID, then Manage Certificates →
+  `+` → Apple Development. If `security find-identity -v -p codesigning`
+  still lists no valid identity, the login keychain lacks Apple's
+  `AppleWWDRCAG3.cer` intermediate (from apple.com/certificateauthority).
+- The iPad: trust the Mac, Developer Mode on (Settings → Privacy &
+  Security), `xcrun devicectl manage pair --device <UDID>`.
+- The first provisioning profile: `tauri ios build` archives for a generic
+  device, so it can't register the iPad with the team. One `xcodebuild`
+  run aimed at the device does; it then stops at the Rust phase, which only
+  runs under the Tauri CLI, and that's fine:
+
+  ```sh
+  scripts/with-xcode.sh xcodebuild -project src-tauri/gen/apple/makeshift-app.xcodeproj \
+    -scheme makeshift-app_iOS -configuration release -destination id=<UDID> \
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
+  ```
+- After the first install: Settings → General → VPN & Device Management →
+  the developer → Trust.
+
+Then:
+
+```sh
+xcrun devicectl list devices                                   # the UDID
+scripts/with-xcode.sh npx tauri ios build --target aarch64 --export-method debugging --ci
+xcrun devicectl device install app --device <UDID> src-tauri/gen/apple/build/arm64/makeshift.ipa
+xcrun devicectl device process launch --device <UDID> com.cedrichaase.makeshift
+```
+
+A personal team's profiles last 7 days: after that the app won't launch
+until it is built and installed again.

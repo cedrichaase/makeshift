@@ -120,7 +120,8 @@ Don't reopen these without the user:
 **Ask the user** before deciding any of these:
 - the counterbore print allowance
 - print-fit variants (§10.2)
-- device signing / the bundle id (`org.makeshift.app` needs renaming)
+- device signing beyond the personal team (the bundle id is
+  `com.cedrichaase.makeshift`, decided 2026-10-18)
 - the OCCT LGPL / App Store question
 - anything else in spec §15
 

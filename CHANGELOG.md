@@ -7,6 +7,13 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **The app runs on a real iPad.** The bundle id is now
+  `com.cedrichaase.makeshift` (was the placeholder `org.makeshift.app`),
+  signed with a personal development team; `app/README.md` has the steps.
+  As in the simulator, the evaluator isn't built for iOS yet, so the
+  viewport shows no model there. On macOS the app's config directory
+  moves to `~/Library/Application Support/com.cedrichaase.makeshift/`;
+  move `makeshift.ini` there by hand to keep it.
 - **Slicer presets in the 3MF** (spec §16.7). When the machine profile
   names its slicer presets, a made body's 3MF now opens in OrcaSlicer
   with the printer, print and filament preset selected:

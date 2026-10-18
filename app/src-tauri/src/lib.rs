@@ -490,7 +490,7 @@ fn log(msg: String) {
 
 /// Print to stderr; on iOS also append to `$TMPDIR/makeshift.log` inside the
 /// app container, because stderr does not reach `simctl launch --console`.
-/// Read it with `cat "$(xcrun simctl get_app_container booted org.makeshift.app data)/tmp/makeshift.log"`.
+/// Read it with `cat "$(xcrun simctl get_app_container booted com.cedrichaase.makeshift data)/tmp/makeshift.log"`.
 fn emit(line: &str) {
     eprintln!("{line}");
     #[cfg(target_os = "ios")]

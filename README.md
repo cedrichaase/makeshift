@@ -20,16 +20,18 @@ Status: **early prototype**.
 
 See [`CHANGELOG.md`](CHANGELOG.md) for what works and what is missing.
 
-## Build and run the app (macOS)
+## Build and run the app (macOS, Linux)
 
 You need:
 - Node 20+
 - Rust, via rustup
-- Homebrew's OpenCASCADE: `brew install opencascade`. The build expects it
-  at `/opt/homebrew/opt/opencascade`; set `OCCT_DIR` if yours is elsewhere.
+- OpenCASCADE 7.9: on macOS `brew install opencascade` (the build expects it
+  at `/opt/homebrew/opt/opencascade`); on Arch Linux `pacman -S opencascade`
+  (expected under `/usr`), plus Tauri's Linux dependencies (`webkit2gtk-4.1`,
+  `gtk3`, `librsvg`). Set `OCCT_DIR` if yours is elsewhere.
 
 ```sh
-export PATH=/opt/homebrew/opt/rustup/bin:$PATH   # Homebrew's rustup isn't on PATH by default
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH   # macOS: Homebrew's rustup isn't on PATH by default
 export CARGO_BUILD_JOBS=4                        # keeps an 8 GB machine usable while building
 cd app
 npm install                                      # first time only

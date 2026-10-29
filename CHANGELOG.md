@@ -7,6 +7,12 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **The desktop app and CLI build on Linux** (tested on Arch, x86_64).
+  Without `OCCT_DIR` the kernel now looks for OCCT under `/usr` on
+  non-Apple targets (Arch's `opencascade` package) instead of Homebrew's
+  path. Known difference: Arch's OCCT 7.9.3 accepts the over-sized fillet in
+  the `invalid_result_is_blamed_on_its_feature` corpus test as a valid
+  solid, so that test fails there.
 - **The app runs on a real iPad.** The bundle id is now
   `com.cedrichaase.makeshift` (was the placeholder `org.makeshift.app`),
   signed with a personal development team; `app/README.md` has the steps.

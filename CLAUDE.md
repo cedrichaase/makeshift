@@ -56,8 +56,9 @@ app/scripts/with-xcode.sh npx tauri ios build --target aarch64-sim --ci   # iPad
 
 ## Toolchain gotchas
 
-- **OCCT:** Homebrew `opencascade` 7.9.3 at `/opt/homebrew/opt/opencascade`.
-  Override it with `OCCT_DIR`. ADR 0001 targets OCCT 8.0.x, which is not
+- **OCCT:** Homebrew `opencascade` 7.9.3 at `/opt/homebrew/opt/opencascade`
+  on macOS; on Linux (Arch) the `opencascade` 7.9.3 package under `/usr`,
+  which `build.rs` defaults to there. Override it with `OCCT_DIR`. ADR 0001 targets OCCT 8.0.x, which is not
   built yet (it will be needed for iOS).
 - **Xcode 27** is installed, but `xcode-select` points at the Command Line
   Tools, and changing it needs sudo, which agents don't have. Tauri's iOS

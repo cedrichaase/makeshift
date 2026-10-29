@@ -1,7 +1,8 @@
 //! Builds the C++ OCCT facade (cpp/) and links against OCCT.
 //!
 //! OCCT location: `OCCT_DIR` (expects `include/opencascade` and `lib`),
-//! defaulting to Homebrew's `/opt/homebrew/opt/opencascade`.
+//! defaulting to Homebrew's `/opt/homebrew/opt/opencascade` on macOS and to
+//! `/usr` elsewhere (Arch's `opencascade` package).
 
 use std::path::PathBuf;
 
@@ -28,9 +29,11 @@ const OCCT_LIBS: &[&str] = &[
 ];
 
 fn main() {
-    let occt = PathBuf::from(
-        std::env::var("OCCT_DIR").unwrap_or_else(|_| "/opt/homebrew/opt/opencascade".into()),
-    );
+    let default_dir = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") | Ok("ios") => "/opt/homebrew/opt/opencascade",
+        _ => "/usr",
+    };
+    let occt = PathBuf::from(std::env::var("OCCT_DIR").unwrap_or_else(|_| default_dir.into()));
     let include = occt.join("include/opencascade");
     let lib = occt.join("lib");
 

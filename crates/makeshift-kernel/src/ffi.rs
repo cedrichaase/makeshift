@@ -266,6 +266,7 @@ pub(crate) mod bridge {
         fn face_edges(s: &Shape, face: u32) -> Result<Vec<u32>>;
         fn solid_count(s: &Shape) -> u32;
         fn volume(s: &Shape) -> f64;
+        fn surface_area(s: &Shape) -> f64;
         fn is_valid(s: &Shape) -> bool;
         fn tessellate(
             s: &Shape,

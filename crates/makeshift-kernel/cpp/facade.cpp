@@ -1228,6 +1228,12 @@ double volume(const Shape& s) {
   return props.Mass();
 }
 
+double surface_area(const Shape& s) {
+  GProp_GProps props;
+  BRepGProp::SurfaceProperties(s.shape, props);
+  return props.Mass();
+}
+
 bool is_valid(const Shape& s) { return BRepCheck_Analyzer(s.shape).IsValid(); }
 
 rust::Vec<double> face_distances(const Shape& s, rust::Slice<const uint32_t> faces, V3 p) {

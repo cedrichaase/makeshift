@@ -7,6 +7,10 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **`makeshift measure FILE [--json] [-D name=value]...`**: prints, for each
+  exported body, the exact B-rep volume, surface area, bounding box (OCCT
+  optimal box) and size, solid and face counts and validity, with three
+  decimals; `--json` gives a stable array. New `Kernel::surface_area`.
 - **Corpus example `24_climbing_hold`**: a bolt-on climbing jug, about
   100 x 90 x 58mm, for an M10 bolt. A drafted mound with a filleted rim and
   a scoop cut across it whose lip overhangs, a bolt hole with a head and

@@ -4,9 +4,10 @@
 //!
 //! Quantities, per solid, in this order (so "earlier" is well defined and
 //! primitive sizes come before positions):
-//! 1. radii of cylinders, cones' none, spheres, tori (major and minor);
+//! 1. radii of cylinders, spheres and tori (minor, and major radii);
 //! 2. distances between parallel planes with opposed normals whose faces
-//!    overlap when projected on the planes (thicknesses and gaps);
+//!    overlap when projected on the planes: for each plane the nearest such
+//!    plane behind it (a thickness, "width") and in front of it (a gap);
 //! 3. offsets of axis-aligned planes;
 //! 4. positions of axis-aligned cylinder, cone and torus axes (the two
 //!    coordinates of the axis line in the plane normal to it);
@@ -33,10 +34,12 @@
 //!
 //! Derivations are hints, never applied.
 
+use std::collections::BTreeMap;
+
 use crate::fmt::{Json, f3};
 use crate::group::{plane_angle, same_surface};
 use crate::types::{Face, Solid, Surface};
-use crate::vec::{canon_axis, cross, dot, max_diff, norm, unit};
+use crate::vec::{canon_axis, cross, dot, norm, unit};
 
 /// A value is round when within this of a multiple of a step, mm.
 pub const ROUND_TOL: f64 = 1e-3;
@@ -340,41 +343,56 @@ fn collect(solid: &Solid) -> Vec<Raw> {
         }
     }
 
-    // Distances between opposed parallel planes.
-    let mut dists: Vec<(([f64; 3], f64, f64), Raw)> = Vec::new();
+    // Distances between opposed parallel planes: for each plane, the nearest
+    // overlapping opposed plane behind it (a thickness) and in front of it
+    // (a gap), so the count stays linear in the planes.
+    let mut dists: BTreeMap<[i64; 5], Raw> = BTreeMap::new();
     if planes.len() <= MAX_PLANES {
-        for (i, p) in planes.iter().enumerate() {
-            for q in planes.iter().skip(i + 1) {
+        for p in &planes {
+            // (distance, index) of the nearest behind and in front.
+            let mut near: [Option<(f64, usize)>; 2] = [None, None];
+            for (qi, q) in planes.iter().enumerate() {
                 if dot(p.n, q.n) > -1.0 + 1e-9 {
                     continue;
                 }
-                // Along p's normal: q sits at -q.d.
+                // Along p's normal, q sits at -q.d.
                 let dq = -q.d;
                 let dist = (p.d - dq).abs();
-                if dist < 1e-6 || !overlap_on_plane(p.face, q.face, p.n) {
+                if !(dist >= 1e-6) || !overlap_on_plane(p.face, q.face, p.n) {
                     continue;
                 }
-                // Behind p (material between them) or in front (a gap).
-                let thickness = dq < p.d;
+                let side = usize::from(dq > p.d);
+                if near[side].is_none_or(|(d, _)| dist < d - 1e-12) {
+                    near[side] = Some((dist, qi));
+                }
+            }
+            for (side, found) in near.iter().enumerate() {
+                let Some((dist, qi)) = *found else { continue };
+                let q = &planes[qi];
+                let thickness = side == 0;
                 let cn = canon_axis(p.n);
-                let s = dot(cn, p.n).signum();
+                let sg = dot(cn, p.n).signum();
                 let (lo, hi) = {
-                    let (x, y) = (p.d * s, dq * s);
+                    let (x, y) = (p.d * sg, -q.d * sg);
                     if x <= y { (x, y) } else { (y, x) }
                 };
+                let key = [
+                    (cn[0] * 1e6).round() as i64,
+                    (cn[1] * 1e6).round() as i64,
+                    (cn[2] * 1e6).round() as i64,
+                    (lo * 1e6).round() as i64,
+                    (hi * 1e6).round() as i64,
+                ];
                 let axis = axis_index(cn).map(|k| AXES[k]);
-                let mut faces = vec![p.face.index, q.face.index];
-                faces.sort_unstable();
+                let word = if thickness { "width" } else { "gap" };
                 let what = match axis {
                     Some(a) => format!(
-                        "{} along {a} between {a} = {} and {a} = {}",
-                        if thickness { "width" } else { "gap" },
+                        "{word} along {a} between {a} = {} and {a} = {}",
                         f3(lo),
                         f3(hi)
                     ),
                     None => format!(
-                        "{} along ({}, {}, {}) between {} and {}",
-                        if thickness { "width" } else { "gap" },
+                        "{word} along ({}, {}, {}) between {} and {}",
                         crate::fmt::f6(cn[0]),
                         crate::fmt::f6(cn[1]),
                         crate::fmt::f6(cn[2]),
@@ -382,26 +400,17 @@ fn collect(solid: &Solid) -> Vec<Raw> {
                         f3(hi)
                     ),
                 };
-                let raw = Raw {
+                let e = dists.entry(key).or_insert_with(|| Raw {
                     kind: QuantityKind::Distance,
                     unit: Unit::Mm,
                     axis,
                     value: dist,
-                    faces,
+                    faces: Vec::new(),
                     what,
-                };
-                let key = (cn, lo, hi);
-                if let Some(e) = dists.iter_mut().find(|(k, _)| {
-                    max_diff(k.0, key.0) < 1e-9
-                        && (k.1 - key.1).abs() < SAME
-                        && (k.2 - key.2).abs() < SAME
-                }) {
-                    e.1.faces.extend(raw.faces);
-                    e.1.faces.sort_unstable();
-                    e.1.faces.dedup();
-                } else {
-                    dists.push((key, raw));
-                }
+                });
+                e.faces.extend([p.face.index, q.face.index]);
+                e.faces.sort_unstable();
+                e.faces.dedup();
             }
         }
     }
@@ -503,7 +512,7 @@ fn collect(solid: &Solid) -> Vec<Raw> {
     };
     let mut radii: Vec<Raw> = radii.into_iter().map(|(_, r)| r).chain(majors).collect();
     radii.sort_by(|a, b| a.value.total_cmp(&b.value).then(a.faces.cmp(&b.faces)));
-    let mut dists: Vec<Raw> = dists.into_iter().map(|(_, r)| r).collect();
+    let mut dists: Vec<Raw> = dists.into_values().collect();
     sort(&mut dists);
     sort(&mut offsets);
     sort(&mut positions);

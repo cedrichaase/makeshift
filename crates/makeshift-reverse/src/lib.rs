@@ -4,7 +4,11 @@
 //! Kernel- and evaluator-independent: the CLI converts kernel face tables and
 //! section loops into the types of [`types`] and gets grouped faces, frame
 //! proposals, mirror planes, solid relations, comparison summaries and section
-//! analysis/SVG/PNG back, as data plus text and JSON renderers.
+//! analysis/SVG/PNG back, as data plus text and JSON renderers. Phase 3
+//! (concept section 3.11 and 3.4): [`decode`] classifies measured values
+//! (T10), [`features`] proposes feature candidates (T11), and [`sketchfit`]
+//! turns section loops into a rounded `sketch` block (T12; the caller
+//! verifies it with the kernel).
 //!
 //! Everything is deterministic (no hash iteration, no RNG, fixed number
 //! formatting: three decimals, six for unit vectors, never `-0.000`) and

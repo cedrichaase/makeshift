@@ -391,3 +391,280 @@ fn fit_arc(a: Vec2, b: Vec2, c: Vec2, r: f64, sweep: f64, a0: f64) -> Option<(St
     );
     Some((line, Seg::Arc { a, m, b }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(a: Vec2, b: Vec2) -> Seg {
+        Seg::Line {
+            a,
+            b,
+            sampled: false,
+        }
+    }
+
+    fn arc(c: Vec2, r: f64, a0: f64, a1: f64) -> Seg {
+        let p = |t: f64| {
+            let t = t.to_radians();
+            [c[0] + r * t.cos(), c[1] + r * t.sin()]
+        };
+        Seg::Arc {
+            a: p(a0),
+            m: p((a0 + a1) / 2.0),
+            b: p(a1),
+        }
+    }
+
+    fn ends_of(s: &Seg) -> (Vec2, Vec2) {
+        ends(s)
+    }
+
+    /// Every segment starts exactly where the previous one ended.
+    fn assert_closed(loops: &[Vec<Seg>]) {
+        for l in loops {
+            for i in 0..l.len() {
+                let (_, b) = ends_of(&l[i]);
+                let (a, _) = ends_of(&l[(i + 1) % l.len()]);
+                assert_eq!(a, b, "{l:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rectangle_with_a_hole() {
+        // Export noise below 1e-3 rounds away; the hole comes after the
+        // outer loop although it is first in the input.
+        let hole = vec![arc([5.0, 5.0004], 1.9996, 0.0, 360.0)];
+        let outer = vec![
+            line([0.0, 0.0], [10.0004, 0.0]),
+            line([10.0004, 0.0], [10.0, 9.9997]),
+            line([10.0, 9.9997], [0.0, 10.0]),
+            line([0.0, 10.0], [0.0, 0.0]),
+        ];
+        let s = sketch_fit("plate", "xy", &[hole, outer]).unwrap();
+        assert_eq!(
+            s.text,
+            "sketch plate on: xy\n  \
+             line from: (0, 0) to: (10, 0)\n  \
+             line from: (10, 0) to: (10, 10)\n  \
+             line from: (10, 10) to: (0, 10)\n  \
+             line from: (0, 10) to: (0, 0)\n  \
+             circle at: (5, 5) r: 2mm\n"
+        );
+        assert_eq!(s.loops.len(), 2);
+        assert_closed(&s.loops);
+    }
+
+    #[test]
+    fn stadium_uses_centre_arcs() {
+        let st = vec![
+            line([0.0, 0.0], [10.0, 0.0]),
+            arc([10.0, 2.0], 2.0, -90.0, 90.0),
+            line([10.0, 4.0], [0.0, 4.0]),
+            arc([0.0, 2.0], 2.0, 90.0, 270.0),
+        ];
+        let s = sketch_fit("stadium", "xz", &[st]).unwrap();
+        assert_eq!(
+            s.text,
+            "sketch stadium on: xz\n  \
+             line from: (0, 0) to: (10, 0)\n  \
+             arc r: 2mm at: (10, 2) start: 270deg end: 450deg\n  \
+             line from: (10, 4) to: (0, 4)\n  \
+             arc r: 2mm at: (0, 2) start: 90deg end: 270deg\n"
+        );
+        assert_closed(&s.loops);
+        // The arcs' middle points are on the written arcs.
+        match &s.loops[0][1] {
+            Seg::Arc { m, .. } => assert!(dist(*m, [12.0, 2.0]) < 1e-9),
+            l => panic!("{l:?}"),
+        }
+    }
+
+    #[test]
+    fn clockwise_hole_arcs_run_backwards() {
+        let outer = vec![
+            line([-10.0, -10.0], [10.0, -10.0]),
+            line([10.0, -10.0], [10.0, 10.0]),
+            line([10.0, 10.0], [-10.0, 10.0]),
+            line([-10.0, 10.0], [-10.0, -10.0]),
+        ];
+        // A stadium hole, counter-clockwise in the input: written clockwise.
+        let hole = vec![
+            line([0.0, 0.0], [5.0, 0.0]),
+            arc([5.0, 1.5], 1.5, -90.0, 90.0),
+            line([5.0, 3.0], [0.0, 3.0]),
+            arc([0.0, 1.5], 1.5, 90.0, 270.0),
+        ];
+        let s = sketch_fit("s", "xy", &[outer, hole]).unwrap();
+        assert!(
+            s.text
+                .contains("arc r: 1.5mm at: (0, 1.5) start: 270deg end: 90deg\n"),
+            "{}",
+            s.text
+        );
+        assert!(
+            s.text
+                .contains("arc r: 1.5mm at: (5, 1.5) start: 90deg end: -90deg\n"),
+            "{}",
+            s.text
+        );
+        assert_closed(&s.loops);
+    }
+
+    #[test]
+    fn tangent_arcs_and_unround_centres() {
+        // Like example 25's window: a line, two tangent arcs in an S, lines.
+        // The S joins at an unround point, so the joint is rounded once and
+        // both arcs use it.
+        let r = 2.0;
+        let a = (1.2f64).atan2(0.7);
+        let c1 = [6.0, -3.0];
+        let c2 = [c1[0] + 2.0 * r * a.cos(), c1[1] + 2.0 * r * a.sin()];
+        let joint = [c1[0] + r * a.cos(), c1[1] + r * a.sin()];
+        let top = c2[1];
+        let l = vec![
+            line([4.0, -10.0], [4.0, -3.0]),
+            arc(c1, r, 180.0, a.to_degrees()),
+            arc(c2, r, a.to_degrees() + 180.0, 360.0),
+            line([c2[0] + r, top], [c2[0] + r, 3.0]),
+            line([c2[0] + r, 3.0], [-4.0, 3.0]),
+            line([-4.0, 3.0], [-4.0, -10.0]),
+            line([-4.0, -10.0], [4.0, -10.0]),
+        ];
+        let s = sketch_fit("window", "yz.offset(-1.2mm)", &[l]).unwrap();
+        assert_closed(&s.loops);
+        let lines: Vec<&str> = s.text.lines().collect();
+        assert_eq!(lines[0], "sketch window on: yz.offset(-1.2mm)");
+        assert_eq!(lines.len(), 8, "{}", s.text);
+        let jr = round_pt(joint);
+        // The first arc ends and the second starts at the rounded joint.
+        let (_, e1) = ends(&s.loops[0][1]);
+        let (s2, _) = ends(&s.loops[0][2]);
+        assert_eq!(e1, jr);
+        assert_eq!(s2, jr);
+        // The joint is unround, so the arcs can't keep their round centres
+        // and still meet within 1e-4: they fall back to through points.
+        assert!(
+            lines[2].starts_with("  arc from: (4, -3) to: ("),
+            "{}",
+            s.text
+        );
+        assert!(lines[2].contains(" through: ("), "{}", s.text);
+        // Points are on the 0.01 grid.
+        for l in &s.loops[0] {
+            let (a, b) = ends(l);
+            for v in [a[0], a[1], b[0], b[1]] {
+                assert!(((v * 100.0).round() - v * 100.0).abs() < 1e-6, "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn sampled_segments_are_refused_with_their_span() {
+        let mut l = vec![
+            line([0.0, 0.0], [2.0, 0.0]),
+            Seg::Line {
+                a: [2.0, 0.0],
+                b: [3.0, 1.0],
+                sampled: true,
+            },
+            Seg::Line {
+                a: [3.0, 1.0],
+                b: [4.0, 2.0],
+                sampled: true,
+            },
+            line([4.0, 2.0], [0.0, 2.0]),
+            line([0.0, 2.0], [0.0, 0.0]),
+        ];
+        let e = sketch_fit("s", "xy", &[l.clone()]).unwrap_err();
+        assert_eq!(
+            e,
+            SketchFitError::Sampled {
+                loop_index: 1,
+                from: [2.0, 0.0],
+                to: [4.0, 2.0]
+            }
+        );
+        assert!(
+            e.to_string()
+                .starts_with("unsupported: loop 1 has a sampled curve")
+        );
+        // A run wrapping round the end of the loop.
+        l.rotate_left(2);
+        let e = sketch_fit("s", "xy", &[l]).unwrap_err();
+        assert!(
+            matches!(e, SketchFitError::Sampled { from, to, .. } if from == [2.0, 0.0] && to == [4.0, 2.0])
+        );
+    }
+
+    #[test]
+    fn rounding_keeps_closure() {
+        // An irregular polygon with unround vertices and a short edge that
+        // collapses when rounded.
+        let pts = [
+            [0.0013, 0.0],
+            [10.12345, 0.004],
+            [10.1249, 0.0041],
+            [12.3456, 7.891],
+            [3.3333, 9.9999],
+            [-1.004999, 4.5551],
+        ];
+        let n = pts.len();
+        let l: Vec<Seg> = (0..n).map(|i| line(pts[i], pts[(i + 1) % n])).collect();
+        let s = sketch_fit("p", "xy", &[l]).unwrap();
+        assert_closed(&s.loops);
+        // The 0.003 mm edge collapsed: one line fewer.
+        assert_eq!(s.loops[0].len(), n - 1, "{}", s.text);
+        assert!(
+            s.text.contains("line from: (0, 0) to: (10.12, 0)\n"),
+            "{}",
+            s.text
+        );
+        assert!(s.text.contains("to: (3.33, 10)\n"), "{}", s.text);
+        assert!(s.text.contains("to: (-1, 4.56)\n"), "{}", s.text);
+    }
+
+    #[test]
+    fn errors() {
+        assert_eq!(sketch_fit("s", "xy", &[]), Err(SketchFitError::Empty));
+        assert!(matches!(
+            sketch_fit("2x", "xy", &[vec![line([0.0; 2], [1.0, 0.0])]]),
+            Err(SketchFitError::BadName(_))
+        ));
+        let open = vec![line([0.0, 0.0], [1.0, 0.0]), line([1.0, 0.0], [1.0, 1.0])];
+        assert!(matches!(
+            sketch_fit("s", "xy", &[open]),
+            Err(SketchFitError::Open { loop_index: 1, .. })
+        ));
+        let tiny = vec![
+            line([0.0, 0.0], [0.001, 0.0]),
+            line([0.001, 0.0], [0.001, 0.001]),
+            line([0.001, 0.001], [0.0, 0.0]),
+        ];
+        assert!(matches!(
+            sketch_fit("s", "xy", &[tiny]),
+            Err(SketchFitError::Degenerate { loop_index: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn long_commands_break_one_label_per_line() {
+        let c = command(
+            "  ",
+            "arc",
+            &[
+                ("from", format!("({}, {})", "1".repeat(40), "2".repeat(40))),
+                ("to", "(0, 0)".into()),
+            ],
+        );
+        assert!(c.starts_with("  arc\n      from: ("));
+        assert!(c.ends_with("      to: (0, 0)\n"));
+        assert_eq!(num(-0.00001), "0");
+        assert_eq!(num(2.5), "2.5");
+        assert_eq!(round_len(6.7504), 6.75);
+        assert_eq!(round_len(1.2345), 1.23);
+        assert_eq!(round_deg(29.9996), 30.0);
+        assert_eq!(round_deg(1.27412345), 1.2741);
+    }
+}

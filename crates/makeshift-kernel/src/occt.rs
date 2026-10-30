@@ -752,6 +752,10 @@ impl Kernel for OcctKernel {
         Ok(ffi::volume(self.get(s, "volume")?))
     }
 
+    fn surface_area(&self, s: ShapeId) -> KResult<f64> {
+        Ok(ffi::surface_area(self.get(s, "surface_area")?))
+    }
+
     fn is_valid(&self, s: ShapeId) -> KResult<bool> {
         Ok(ffi::is_valid(self.get(s, "is_valid")?))
     }

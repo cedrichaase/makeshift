@@ -8,6 +8,7 @@
 //! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
+//! makeshift measure FILE [--json] [-D name=value]...
 //! makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
 //! ```
 
@@ -15,6 +16,7 @@ mod check;
 mod freehand;
 mod intents;
 mod make;
+mod measure;
 mod remedies;
 mod render;
 mod report;
@@ -77,6 +79,13 @@ Usage:
       `<body>.order.md` for a service or when the target's profile asks
       for an order sheet (spec §16.7, §16.8). -D
       overrides a parameter, e.g. `-D wall=3mm`.
+  makeshift measure FILE [--json] [-D name=value]...
+      Evaluate FILE and print, for each exported body, its volume (mm3),
+      surface area (mm2), bounding box (min, max, size in mm), solid and
+      face counts and whether it passes BRepCheck. Volume, area and the
+      box come from the exact B-rep (the box is the optimal one, without
+      OCCT's enlargement tolerance), not from the mesh. Numbers have three
+      decimals. --json prints a stable array of objects instead.
   makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
       Write only the files of FILE's `make` statements. With --pin, write
       each `make`'s derived material (or stock) and settings into it as
@@ -105,6 +114,7 @@ fn main() -> ExitCode {
         "remedies" => remedies::remedies(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
         "render" => render::render(rest, &mut reporter),
+        "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

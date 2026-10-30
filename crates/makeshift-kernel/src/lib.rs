@@ -412,6 +412,8 @@ pub trait Kernel {
     fn face_distances(&self, s: ShapeId, faces: &[FaceIdx], p: Vec3) -> KResult<Vec<f64>>;
     fn solid_count(&self, s: ShapeId) -> KResult<u32>;
     fn volume(&self, s: ShapeId) -> KResult<f64>;
+    /// Total surface area in mm² (all faces of the B-rep).
+    fn surface_area(&self, s: ShapeId) -> KResult<f64>;
     fn is_valid(&self, s: ShapeId) -> KResult<bool>;
     /// Whether ops that rebuild a shape the caller already holds (booleans,
     /// fillet, chamfer, shell, unify) check their result with

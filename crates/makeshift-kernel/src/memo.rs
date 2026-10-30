@@ -479,6 +479,10 @@ impl<K: Kernel> Kernel for MemoKernel<K> {
         self.inner.volume(s)
     }
 
+    fn surface_area(&self, s: ShapeId) -> KResult<f64> {
+        self.inner.surface_area(s)
+    }
+
     /// Cached per shape: a shape never changes, and the evaluator checks
     /// every body's final shape on every evaluation.
     fn is_valid(&self, s: ShapeId) -> KResult<bool> {

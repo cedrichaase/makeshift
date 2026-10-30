@@ -137,3 +137,47 @@ fn errors_have_spans() {
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("no parameter `nope`"), "{}", stderr(&o));
 }
+
+#[test]
+fn measure_spacer() {
+    let (od, d, h) = (7.0_f64, 3.4_f64, 5.0_f64);
+    let want = std::f64::consts::PI / 4.0 * (od * od - d * d) * h;
+    let o = bin()
+        .arg("measure")
+        .arg(examples().join("01_spacer.shift"))
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let b = &v[0];
+    assert_eq!(b["name"], "spacer");
+    assert!((b["volume"].as_f64().unwrap() - want).abs() < 1e-3 + 1e-9);
+    assert_eq!(b["bbox_min"], serde_json::json!([-3.5, -3.5, 0.0]));
+    assert_eq!(b["size"], serde_json::json!([7.0, 7.0, 5.0]));
+    assert_eq!(b["solids"], 1);
+    assert_eq!(b["faces"], 4);
+    assert_eq!(b["valid"], true);
+    // -D overrides apply; text output is deterministic
+    let t = |h: &str| {
+        bin()
+            .args(["measure", "-D", h])
+            .arg(examples().join("01_spacer.shift"))
+            .output()
+            .unwrap()
+    };
+    let (a, c) = (t("h=12mm"), t("h=12mm"));
+    assert_eq!(a.stdout, c.stdout);
+    assert!(String::from_utf8_lossy(&a.stdout).contains("size      7.000  7.000  12.000"));
+}
+
+#[test]
+fn measure_reports_errors() {
+    let o = bin()
+        .args(["measure", "-D", "hh=3mm"])
+        .arg(examples().join("01_spacer.shift"))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("no parameter `hh`"), "{}", stderr(&o));
+}

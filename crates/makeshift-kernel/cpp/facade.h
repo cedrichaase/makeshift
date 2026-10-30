@@ -94,6 +94,7 @@ rust::Vec<EdgeInfo> edge_infos(const Shape& s);
 rust::Vec<uint32_t> face_edges(const Shape& s, uint32_t face);
 uint32_t solid_count(const Shape& s);
 double volume(const Shape& s);
+double surface_area(const Shape& s);
 bool is_valid(const Shape& s);
 void tessellate(const Shape& s, double lin_defl, double ang_defl, bool keep, MeshOut& out);
 void edge_polylines(const Shape& s, double lin_defl, double ang_defl, EdgePolylines& out);

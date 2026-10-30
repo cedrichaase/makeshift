@@ -1246,6 +1246,12 @@ uint32_t solid_count(const Shape& s) {
   return n;
 }
 
+uint32_t shell_count(const Shape& s) {
+  TopTools_IndexedMapOfShape m;
+  TopExp::MapShapes(s.shape, TopAbs_SHELL, m);
+  return uint32_t(m.Extent());
+}
+
 double volume(const Shape& s) {
   GProp_GProps props;
   BRepGProp::VolumeProperties(s.shape, props);

@@ -503,6 +503,10 @@ impl<K: Kernel> Kernel for MemoKernel<K> {
         self.inner.solid_count(s)
     }
 
+    fn shell_count(&self, s: ShapeId) -> KResult<u32> {
+        self.inner.shell_count(s)
+    }
+
     fn volume(&self, s: ShapeId) -> KResult<f64> {
         self.inner.volume(s)
     }

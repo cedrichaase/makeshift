@@ -657,6 +657,11 @@ pub trait Kernel {
         let _ = s;
         Err(unsupported("face_adjacency", "face_adjacency"))
     }
+    /// The number of distinct shells (closed or open) in `s`.
+    fn shell_count(&self, s: ShapeId) -> KResult<u32> {
+        let _ = s;
+        Err(unsupported("shell_count", "shell_count"))
+    }
 }
 
 /// A unit vector whose first nonzero component (beyond 1e-12) is positive.

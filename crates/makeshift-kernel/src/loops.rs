@@ -159,11 +159,7 @@ pub fn chain(vertices: &[Vec2], pieces: &[Piece]) -> Vec<Vec<Seg>> {
             .total_cmp(&x.area.abs())
             .then_with(|| cmp_pt(seg_a(&x.segs[0]), seg_a(&y.segs[0])))
     });
-    closed
-        .into_iter()
-        .map(|l| l.segs)
-        .chain(open)
-        .collect()
+    closed.into_iter().map(|l| l.segs).chain(open).collect()
 }
 
 /// For each vertex, the lowest-index vertex within tolerance of it
@@ -412,7 +408,9 @@ mod tests {
             &[line([1.0, 0.0], [2.0, 0.0]), line([2.0, 0.0], [2.0, 1.0])],
         );
         assert_eq!(loops.len(), 1);
-        assert!(matches!(&loops[0][0], Seg::Line { a, tag, .. } if *a == [1.0, 0.0] && tag == "open"));
+        assert!(
+            matches!(&loops[0][0], Seg::Line { a, tag, .. } if *a == [1.0, 0.0] && tag == "open")
+        );
     }
 
     #[test]

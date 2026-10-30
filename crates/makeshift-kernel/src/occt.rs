@@ -748,6 +748,10 @@ impl Kernel for OcctKernel {
         Ok(ffi::solid_count(self.get(s, "solid_count")?))
     }
 
+    fn shell_count(&self, s: ShapeId) -> KResult<u32> {
+        Ok(ffi::shell_count(self.get(s, "shell_count")?))
+    }
+
     fn volume(&self, s: ShapeId) -> KResult<f64> {
         Ok(ffi::volume(self.get(s, "volume")?))
     }
@@ -875,10 +879,7 @@ impl Kernel for OcctKernel {
             }
             let sh = ffi::shape_vec_take(shapes.pin_mut(), i as u32).map_err(err(OP))?;
             if !ffi::is_valid(&sh) {
-                warnings.push(format!(
-                    "solid {} is not valid (BRepCheck failed)",
-                    i + 1
-                ));
+                warnings.push(format!("solid {} is not valid (BRepCheck failed)", i + 1));
             }
             let product = info
                 .has_product
@@ -1053,7 +1054,11 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 }
 fn unit(a: Vec3) -> Vec3 {
     let n = dot(a, a).sqrt();
-    if n < 1e-300 { [0.0; 3] } else { scale(a, 1.0 / n) }
+    if n < 1e-300 {
+        [0.0; 3]
+    } else {
+        scale(a, 1.0 / n)
+    }
 }
 /// The point of the line through `p` along unit `d` nearest the origin.
 fn foot(p: Vec3, d: Vec3) -> Vec3 {

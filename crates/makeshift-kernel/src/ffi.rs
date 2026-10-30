@@ -346,6 +346,7 @@ pub(crate) mod bridge {
         fn edge_infos(s: &Shape) -> Vec<EdgeInfo>;
         fn face_edges(s: &Shape, face: u32) -> Result<Vec<u32>>;
         fn solid_count(s: &Shape) -> u32;
+        fn shell_count(s: &Shape) -> u32;
         fn volume(s: &Shape) -> f64;
         fn surface_area(s: &Shape) -> f64;
         fn is_valid(s: &Shape) -> bool;

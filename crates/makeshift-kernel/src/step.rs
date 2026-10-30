@@ -215,7 +215,10 @@ mod tests {
             let _ = parse_header(&HEAD.as_bytes()[..n]);
         }
         assert_eq!(parse_header(b""), StepHeader::default());
-        assert_eq!(parse_header(b"HEADER;FILE_NAME((((((("), StepHeader::default());
+        assert_eq!(
+            parse_header(b"HEADER;FILE_NAME((((((("),
+            StepHeader::default()
+        );
         let deep = format!("HEADER;FILE_NAME({}", "(".repeat(10_000));
         assert_eq!(parse_header(deep.as_bytes()), StepHeader::default());
         let h = parse_header(b"HEADER;FILE_NAME('a','b');ENDSEC;");

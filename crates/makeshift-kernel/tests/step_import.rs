@@ -212,6 +212,9 @@ fn two_solids_names_header_and_gap() {
     let (p, q) = (imp.solids[0].result.shape, imp.solids[1].result.shape);
     assert!(close(k.volume(p).unwrap(), 1000.0, 1e-6));
     assert!(close(k.volume(q).unwrap(), 64.0, 1e-6));
+    assert_eq!(k.shell_count(p).unwrap(), 1);
+    let both = k.compound(&[p, q]).unwrap().shape;
+    assert_eq!(k.shell_count(both).unwrap(), 2);
     let d = k.min_distance(p, q, 3).unwrap();
     assert!(!d.is_empty() && d.len() <= 3, "{d:?}");
     for (dist, pa, pb) in &d {

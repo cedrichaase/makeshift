@@ -1,8 +1,12 @@
 # 0008 — Reference models: STEP reading in the kernel, a `reference` statement
 
-- Status: proposed (2026-10-30). Needs the user's decision on items 1–3
-  (the reverse-engineering concept, `docs/design/reverse-engineering.md`
-  §8.1, D1–D3). Nothing is implemented; the spec is unchanged.
+- Status: Accepted (2026-10-30). The user accepted decisions 1–3 as
+  proposed (the reverse-engineering concept,
+  `docs/design/reverse-engineering.md` §8.1, D1–D3): D1 = C (a `reference`
+  statement in the body), D2 STEP reading lives in the `Kernel` trait, D3
+  a reference never becomes geometry. The CLI-flags form ships first
+  (phase 1) and stays as overrides. Implementation follows the concept's
+  roadmap (§7); the spec edit for `reference` lands with phase 2.
 - Date: 2026-10-30
 
 ## Context
@@ -28,7 +32,7 @@ reverse-engineering concept proposes a tool suite (`inspect`, `section`,
    step to `subtract reference` (or editing imported solids) is short,
    and would make a `.shift` depend on a binary file to make its part.
 
-## Decision (proposed)
+## Decision
 
 ### 1. STEP reading is a read-only `Kernel` operation
 

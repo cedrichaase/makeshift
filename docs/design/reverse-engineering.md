@@ -1,9 +1,10 @@
 # Reverse engineering: from a STEP reference to a parametric `.shift`
 
-Status: **concept, proposed** (2026-10-30). Nothing here is implemented.
-The decisions it needs from the user are collected in §8; the
-hard-to-reverse ones are drafted as ADR 0008 (`docs/decisions/0008-reference-models.md`,
-status *proposed*). The spec is untouched until those are settled.
+Status: **concept, decisions taken** (2026-10-30). The user decided
+D1-D8 of §8.1 on 2026-10-30 (outcomes in §8.1); ADR 0008
+(`docs/decisions/0008-reference-models.md`) is accepted. Implementation is
+in progress following the §7 roadmap. The spec is untouched until phase 2
+adds `reference`.
 
 Builds on:
 - `docs/research/reverse-engineering-step.md` (the work log of
@@ -975,18 +976,32 @@ never compares by hand.
 ### 8.1 Decisions for the user
 
 Per CLAUDE.md, hard-to-reverse decisions get an ADR and some need the
-user. None is taken here.
+user. All eight were decided on 2026-10-30, accepting every
+recommendation; see the outcomes below.
 
 | # | Decision | Options | Recommendation | ADR |
 |---|---|---|---|---|
-| **D1** | How a reference is declared | A. CLI flags only; B. sidecar file; C. a `reference` statement in the body (no geometric effect) | **C**, after phase 1 has shipped A; A stays as overrides | 0008 (proposed) |
-| **D2** | STEP reading behind the `Kernel` trait | read-only `read_step` + query methods in the trait (§3.2); or a separate OCCT-linking crate outside the trait | **in the trait**: the trait is the only door to OCCT (ADR 0001) | 0008 (proposed) |
-| **D3** | May a reference ever be used as geometry (`subtract ref`, editing imported solids)? | no; later as a separate feature with its own ADR; yes now | **no** for this suite; a `.shift` must make its part without the STEP (§1.1, §1.7) | 0008 records "no" as proposed |
+| **D1** | How a reference is declared | A. CLI flags only; B. sidecar file; C. a `reference` statement in the body (no geometric effect) | **C**, after phase 1 has shipped A; A stays as overrides | 0008 (accepted) |
+| **D2** | STEP reading behind the `Kernel` trait | read-only `read_step` + query methods in the trait (§3.2); or a separate OCCT-linking crate outside the trait | **in the trait**: the trait is the only door to OCCT (ADR 0001) | 0008 (accepted) |
+| **D3** | May a reference ever be used as geometry (`subtract ref`, editing imported solids)? | no; later as a separate feature with its own ADR; yes now | **no** for this suite; a `.shift` must make its part without the STEP (§1.1, §1.7) | 0008 records "no" |
 | **D4** | Unify coplanar faces after booleans by default (log item 10) | default for `join`/`subtract`/`intersect`; a `unify: true` label; leave as is (tools merge splits on their side) | **measure first**: run the corpus with unify-after-boolean, count references whose face sets change; decide on that data. Leave as is until then | its own ADR if changed |
 | **D5** | Reference files in the repository | commit third-party STEPs (licence?); keep them out and use synthetic references from the corpus; a private fixtures location | **synthetic references in the repo** (our own exports, no licence question); third-party STEPs only with a licence that allows it | — |
 | **D6** | Reverse engineering on iPad | wait for OCCT 8 on iOS; desktop writes a cached reference mesh for iPad | **wait**; also linking `TKDESTEP` on iOS touches the open OCCT LGPL / App Store question, which is the user's (CLAUDE.md) | — |
 | **D7** | Local frames / `rotate … about:` (log 4.2) | none; `about:` label; a `frame` declaration | **none now**; revisit with §15.8 and more examples | — |
 | **D8** | Stability of the JSON schemas for agents | versioned (`makeshift.compare/1`) and kept; unstable until 0.1.0 | **versioned from the start**, breaking changes bump the number | — |
+
+**Outcomes (2026-10-30).** The user accepted every recommendation.
+
+| # | Outcome |
+|---|---|
+| **D1** | C: a `reference` statement in the body, shipped after phase 1's CLI flags; the flags (A) stay as overrides. |
+| **D2** | STEP reading in the `Kernel` trait. |
+| **D3** | A reference never becomes geometry. |
+| **D4** | Measure first: run the corpus with unify-after-boolean and report how many references have their face sets change. The default is not changed now; changing it is a later user decision on that data. |
+| **D5** | Only synthetic reference files in the repo (corpus examples exported to STEP and transformed); no third-party STEPs. |
+| **D6** | No iPad/iOS work now; wait for OCCT 8 on iOS. |
+| **D7** | No local frames or `rotate … about:` now; revisit with spec §15.8. |
+| **D8** | Versioned JSON schemas from the start (`makeshift.<tool>/1`); breaking changes bump the number. |
 
 ### 8.2 Risks
 

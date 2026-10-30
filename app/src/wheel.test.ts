@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAC_NOTCH_PX, WheelClassifier, type WheelSample } from "./wheel";
+import { MAC_NOTCH_PX, WheelClassifier, notchZoomFactor, pinchZoomFactor, type WheelSample } from "./wheel";
 
 const ev = (t: number, deltaY: number, more: Partial<WheelSample> = {}): WheelSample => ({
   deltaX: 0,
@@ -40,5 +40,13 @@ describe("WheelClassifier", () => {
   it("treats a sideways scroll as a trackpad", () => {
     const w = new WheelClassifier();
     expect(w.classify(ev(0, 0, { deltaX: MAC_NOTCH_PX })).kind).toBe("trackpad");
+  });
+});
+
+describe("zoom steps", () => {
+  it("a notch zooms about 8%, a pinch pixel about 0.5%, and they invert", () => {
+    expect(notchZoomFactor(1)).toBeCloseTo(1.083, 3);
+    expect(notchZoomFactor(-1) * notchZoomFactor(1)).toBeCloseTo(1, 10);
+    expect(pinchZoomFactor(10)).toBeCloseTo(Math.exp(0.05), 10);
   });
 });

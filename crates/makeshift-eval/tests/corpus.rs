@@ -520,8 +520,12 @@ body b
 /// feature; an invalid result is still blamed on the feature that made it.
 #[test]
 fn invalid_result_is_blamed_on_its_feature() {
-    // r > half the cube: OCCT says done, but the solid is invalid
-    let src = "body b\n  c = box size: (10, 10, 10)\n  fillet c.edges r: 6\n  cylinder d: 2 h: 30 at: (0, 0, -10)\n";
+    // r > half the cube: OCCT says done, but the solid is invalid. The
+    // later step is a `move`, which keeps it invalid on every OCCT build
+    // (a fused cylinder is healed into a valid solid by some, e.g. Arch's
+    // 7.9.3 on x86_64), so the newest result is invalid and the blame has
+    // to go back to the fillet.
+    let src = "body b\n  c = box size: (10, 10, 10)\n  fillet c.edges r: 6\n  move by: (5, 0, 0)\n";
     let d = fail(src);
     assert!(d.message.contains("not a valid solid"), "{}", d.message);
     assert!(d.message.starts_with("fillet r: 6 failed"), "{}", d.message);

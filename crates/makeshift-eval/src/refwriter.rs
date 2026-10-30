@@ -1409,10 +1409,61 @@ pub fn write_face_reference(
     Err("no candidate reference resolved to exactly this face".into())
 }
 
+/// [`write_face_reference`] for several face sets at once, with one
+/// verifying evaluation for all of them (the reports of `compare`, which
+/// name every region's face). One result per set, in order.
+pub fn write_face_references(
+    k: &mut dyn Kernel,
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    sets: &[Vec<FaceIdx>],
+) -> Result<Vec<Result<WrittenFaces, String>>, String> {
+    let w = Writer::new(&*k, src, outcome, body, false)?;
+    let sets: Vec<Vec<FaceIdx>> = sets
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            s.sort_unstable();
+            s.dedup();
+            s
+        })
+        .collect();
+    let per: Vec<Vec<Candidate>> = sets.iter().map(|s| w.face_candidates(s)).collect();
+    let all: Vec<Candidate> = per.iter().flatten().cloned().collect();
+    let results = if all.is_empty() {
+        Vec::new()
+    } else {
+        probe_all(k, src, &w, &all)?
+    };
+    let mut at = 0;
+    Ok(sets
+        .iter()
+        .zip(&per)
+        .map(|(set, cands)| {
+            let rs = &results[at..at + cands.len()];
+            at += cands.len();
+            if cands.is_empty() {
+                return Err("no generator name or selector names exactly this face".into());
+            }
+            let want = ProbeValue::Faces(set.clone());
+            cands
+                .iter()
+                .zip(rs)
+                .find(|(_, r)| r.as_ref() == Ok(&want))
+                .map(|(c, _)| WrittenFaces {
+                    reference: c.text.clone(),
+                    faces: set.clone(),
+                    stability: c.stability,
+                    bindings: w.bindings(&c.lazy),
+                })
+                .ok_or_else(|| "no candidate reference resolved to exactly this face".into())
+        })
+        .collect())
+}
+
 /// The first of `cands` that resolves to `want` at the end of the writer's
-/// body, by evaluating them all at once. Lazy feature bindings are probe
-/// bindings; lazy entity bindings are inserted into a copy of the source
-/// (a name changes no geometry, and every step keeps its index).
+/// body, by evaluating them all at once.
 fn verify<'c>(
     k: &mut dyn Kernel,
     src: &str,
@@ -1420,6 +1471,24 @@ fn verify<'c>(
     cands: &'c [Candidate],
     want: &ProbeValue,
 ) -> Result<Option<&'c Candidate>, String> {
+    let results = probe_all(k, src, w, cands)?;
+    Ok(cands
+        .iter()
+        .zip(&results)
+        .find(|(_, r)| r.as_ref() == Ok(want))
+        .map(|(c, _)| c))
+}
+
+/// What each of `cands` resolves to at the end of the writer's body, by
+/// evaluating them all at once. Lazy feature bindings are probe bindings;
+/// lazy entity bindings are inserted into a copy of the source (a name
+/// changes no geometry, and every step keeps its index).
+fn probe_all(
+    k: &mut dyn Kernel,
+    src: &str,
+    w: &Writer,
+    cands: &[Candidate],
+) -> Result<Vec<crate::ProbeResult>, String> {
     let all: Vec<Lazy> = merge(cands.iter().map(|c| c.lazy.clone()));
     let bindings: Vec<(usize, String)> = all
         .iter()
@@ -1446,11 +1515,8 @@ fn verify<'c>(
         profile_dir: w.outcome.profile_dir.clone(),
         ..Default::default()
     };
-    let (_, results) = crate::evaluate_probe(k, &probed, &opts, probe)
+    let (_, mut results) = crate::evaluate_probe(k, &probed, &opts, probe)
         .map_err(|f| format!("the source no longer evaluates: {f}"))?;
-    Ok(cands
-        .iter()
-        .zip(&results)
-        .find(|(_, r)| r.as_ref() == Ok(want))
-        .map(|(c, _)| c))
+    results.resize(cands.len(), Err("not evaluated".into()));
+    Ok(results)
 }

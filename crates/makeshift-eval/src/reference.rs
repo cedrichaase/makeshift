@@ -340,3 +340,155 @@ impl Evaluator<'_> {
             .collect()
     }
 }
+
+/// What a face of a body state is called, for reports (`compare`, concept
+/// §3.5): the most stable reference to it in the final body and the
+/// statement that made it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceName {
+    /// A verified generator name or selector naming exactly these faces in
+    /// the body's final shape ([`crate::refwriter::write_face_references`]),
+    /// if there is one.
+    pub reference: Option<String>,
+    /// Lazy bindings the reference needs (spec §13): (line, text to insert
+    /// at the start of that statement).
+    pub needs: Vec<(u32, String)>,
+    /// The feature that made the face: its op and line.
+    pub made_by: Option<(&'static str, u32)>,
+    /// The faces of the final body they became (empty: a later feature
+    /// removed them).
+    pub final_faces: Vec<u32>,
+}
+
+/// Names for face sets of `outcome.bodies[body]` at timeline step `step`
+/// (e.g. a `reference` statement's state). `k` must be the kernel the
+/// outcome was evaluated with, `src` its source. Never fails: what can't
+/// be named is `None`.
+pub fn name_faces(
+    k: &mut dyn makeshift_kernel::Kernel,
+    src: &str,
+    outcome: &crate::Outcome,
+    body: usize,
+    step: usize,
+    sets: &[Vec<u32>],
+) -> Vec<FaceName> {
+    let Some(b) = outcome.bodies.get(body) else {
+        return sets.iter().map(|_| unnamed()).collect();
+    };
+    let steps = &b.timeline.steps;
+    if step >= steps.len() {
+        return sets.iter().map(|_| unnamed()).collect();
+    }
+    let made = made_by(&*k, b, step);
+    // forward to the final shape
+    let finals: Vec<Vec<u32>> = sets
+        .iter()
+        .map(|set| {
+            let mut f = set.clone();
+            for s in &steps[step + 1..] {
+                if let Some(h) = &s.body_history {
+                    f.retain(|&x| (x as usize) < h.faces.len());
+                    f = h.map_faces(&f);
+                }
+            }
+            f
+        })
+        .collect();
+    let wanted: Vec<Vec<u32>> = finals.iter().filter(|f| !f.is_empty()).cloned().collect();
+    let written = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        crate::refwriter::write_face_references(k, src, outcome, body, &wanted).unwrap_or_default()
+    };
+    let lines = makeshift_syntax::LineIndex::new(src);
+    let mut wi = 0;
+    sets.iter()
+        .zip(&finals)
+        .map(|(set, fin)| {
+            let made_by = set
+                .iter()
+                .filter_map(|&f| made.get(f as usize).copied().flatten())
+                .min_by_key(|&(_, line)| line);
+            let mut n = FaceName {
+                reference: None,
+                needs: Vec::new(),
+                made_by,
+                final_faces: fin.clone(),
+            };
+            if !fin.is_empty() {
+                if let Some(Ok(w)) = written.get(wi) {
+                    n.reference = Some(w.reference.clone());
+                    n.needs = w
+                        .bindings
+                        .iter()
+                        .map(|bi| (lines.line(bi.at) as u32 + 1, bi.text.clone()))
+                        .collect();
+                }
+                wi += 1;
+            }
+            n
+        })
+        .collect()
+}
+
+fn unnamed() -> FaceName {
+    FaceName {
+        reference: None,
+        needs: Vec::new(),
+        made_by: None,
+        final_faces: Vec::new(),
+    }
+}
+
+/// For each face of the body's state at `step`: the feature that made it.
+/// A generated face is its generator's (spec §8 origins); any other face
+/// belongs to the step where it first appears without coming from an
+/// earlier face (a boolean's tool faces: the `subtract`).
+fn made_by(
+    k: &dyn makeshift_kernel::Kernel,
+    b: &crate::Body,
+    step: usize,
+) -> Vec<Option<(&'static str, u32)>> {
+    let steps = &b.timeline.steps[..=step];
+    let meta = |s: usize| b.meta.get(s).map(|m| (m.op, m.line));
+    // where each face first appeared
+    let mut born: Vec<Option<usize>> = Vec::new();
+    for (i, s) in steps.iter().enumerate() {
+        let n = k.faces(s.shape).map(|f| f.len()).unwrap_or(0);
+        let mut next: Vec<Option<usize>> = vec![None; n];
+        if let Some(h) = &s.body_history {
+            for (f, from) in born.iter().enumerate() {
+                if f >= h.faces.len() {
+                    continue;
+                }
+                for d in h.map_faces(&[f as u32]) {
+                    if let Some(slot) = next.get_mut(d as usize)
+                        && (slot.is_none() || *slot > *from)
+                    {
+                        *slot = *from;
+                    }
+                }
+            }
+        }
+        for slot in &mut next {
+            if slot.is_none() {
+                *slot = Some(i);
+            }
+        }
+        born = next;
+    }
+    let truncated = makeshift_kernel::naming::Timeline {
+        steps: steps.to_vec(),
+    };
+    let origins = truncated.face_origins(k).unwrap_or_default();
+    born.iter()
+        .enumerate()
+        .map(|(f, bs)| {
+            let s = origins
+                .get(f)
+                .and_then(|o| o.iter().map(|o| o.step).min())
+                .or(*bs)?;
+            meta(s)
+        })
+        .collect()
+}

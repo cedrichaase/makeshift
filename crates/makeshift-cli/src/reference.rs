@@ -93,6 +93,15 @@ pub struct Item {
     /// Whether the STEP file placed the solid (assembly transform).
     pub placed: bool,
     pub shape: ShapeId,
+    /// The body's index in the evaluation outcome (`.shift`).
+    pub body: Option<usize>,
+}
+
+/// An evaluated `.shift` file: its source and outcome, for what needs more
+/// than the bodies' shapes (`reference` statements, face names).
+pub struct ShiftModel {
+    pub src: String,
+    pub outcome: makeshift_eval::Outcome,
 }
 
 /// What a file gave.
@@ -106,6 +115,8 @@ pub struct Loaded {
     /// Import warnings (STEP) or evaluation warnings already printed.
     pub warnings: Vec<String>,
     pub items: Vec<Item>,
+    /// The evaluation, for a `.shift` file.
+    pub shift: Option<ShiftModel>,
 }
 
 impl Loaded {
@@ -184,6 +195,7 @@ fn load_step(
             product: s.product.clone(),
             placed: s.placed,
             shape: s.result.shape,
+            body: None,
         });
     }
     if let Some(n) = solid
@@ -200,6 +212,7 @@ fn load_step(
         total,
         warnings: imp.warnings,
         items,
+        shift: None,
     })
 }
 
@@ -247,6 +260,7 @@ fn load_shift(
                 product: None,
                 placed: false,
                 shape,
+                body: Some(i),
             });
         }
     }
@@ -269,6 +283,7 @@ fn load_shift(
         total: items.len(),
         warnings: Vec::new(),
         items,
+        shift: Some(ShiftModel { src, outcome }),
     })
 }
 

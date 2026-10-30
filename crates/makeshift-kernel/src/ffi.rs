@@ -143,6 +143,87 @@ pub(crate) mod bridge {
         points: Vec<f64>,
     }
 
+    /// What `read_step` found besides the solids, one entry per solid in
+    /// `products`, `has_product` and `placed`.
+    #[derive(Debug, Default)]
+    struct StepReadInfo {
+        /// The file's length units as OCCT names them, comma separated.
+        units: String,
+        products: Vec<String>,
+        has_product: Vec<bool>,
+        placed: Vec<bool>,
+        warnings: Vec<String>,
+    }
+
+    /// Surface parameters of one face. kind = GeomAbs_SurfaceType.
+    /// Plane: a = location, b = outward normal. Cylinder: a = axis point,
+    /// b = axis, r1 = radius. Cone: a = apex, b = axis into the cone,
+    /// r1 = half angle. Sphere: a = centre, r1 = radius. Torus: a = centre,
+    /// b = axis, r1 = major, r2 = minor radius.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct SurfaceOut {
+        kind: i32,
+        a: V3,
+        b: V3,
+        r1: f64,
+        r2: f64,
+        sweep: f64,
+        concave: bool,
+    }
+
+    /// Curve parameters of one edge. kind = GeomAbs_CurveType, -1 degenerated.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct CurveOut {
+        kind: i32,
+        p0: V3,
+        p1: V3,
+        center: V3,
+        axis: V3,
+        radius: f64,
+        sweep: f64,
+    }
+
+    /// Section pieces in model space. Piece `i` has kind `kinds[i]` (0 line,
+    /// 1 arc a-m-b, 2 sampled polyline), runs from vertex `v0[i]` to `v1[i]`
+    /// (indices into `vertices`, -1 if none) through
+    /// `points[offsets[i] .. offsets[i + 1]]`.
+    #[derive(Debug, Default)]
+    struct SectionOut {
+        vertices: Vec<V3>,
+        kinds: Vec<u8>,
+        v0: Vec<i32>,
+        v1: Vec<i32>,
+        points: Vec<V3>,
+        offsets: Vec<u32>,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct DistPair {
+        d: f64,
+        a: V3,
+        b: V3,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct Nearest {
+        d: f64,
+        face: u32,
+        ok: bool,
+    }
+
+    /// Volume properties; `a1..a3` the principal axes with moments `m1..m3`.
+    #[derive(Debug, Clone, Copy)]
+    struct InertiaOut {
+        mass: f64,
+        center: V3,
+        a1: V3,
+        a2: V3,
+        a3: V3,
+        m1: f64,
+        m2: f64,
+        m3: f64,
+    }
+
     unsafe extern "C++" {
         include!("facade.h");
 
@@ -296,5 +377,25 @@ pub(crate) mod bridge {
         /// Deterministic: the header has fixed values.
         fn write_step(list: &ShapeList, names: &[String]) -> Result<Vec<u8>>;
         fn face_distances(s: &Shape, faces: &[u32], p: V3) -> Result<Vec<f64>>;
+
+        /// Shapes the facade made, until Rust takes them.
+        type ShapeVec;
+        fn shape_vec_len(v: &ShapeVec) -> u32;
+        fn shape_vec_take(v: Pin<&mut ShapeVec>, i: u32) -> Result<UniquePtr<Shape>>;
+        /// Parse STEP bytes: every solid, in file order, in mm.
+        fn read_step(
+            bytes: &[u8],
+            cancel: &Cancel,
+            info: &mut StepReadInfo,
+        ) -> Result<UniquePtr<ShapeVec>>;
+        fn surfaces(s: &Shape) -> Result<Vec<SurfaceOut>>;
+        fn curves(s: &Shape) -> Result<Vec<CurveOut>>;
+        fn section(s: &Shape, origin: V3, normal: V3, out: &mut SectionOut) -> Result<()>;
+        fn min_distance(a: &Shape, b: &Shape) -> Result<Vec<DistPair>>;
+        fn nearest(s: &Shape, points: &[V3]) -> Result<Vec<Nearest>>;
+        fn inertia(s: &Shape) -> Result<InertiaOut>;
+        /// Flat adjacency lists: face `i`'s neighbours are
+        /// `result[offsets[i] .. offsets[i + 1]]`.
+        fn face_adjacency(s: &Shape, offsets: &mut Vec<u32>) -> Result<Vec<u32>>;
     }
 }

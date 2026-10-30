@@ -26,9 +26,16 @@
 //! **Eviction:** [`MemoKernel::finish`] releases the shapes of every entry
 //! that no evaluation used since the previous `finish`. Callers hold
 //! shapes only between those calls; [`Kernel::release`] is a no-op here.
+//!
+//! **STEP imports** ([`Kernel::read_step`]) are keyed by a 128-bit hash of
+//! the bytes (two SipHash passes with fixed keys) and their length, so a
+//! reference is parsed once per content. Each imported solid is an entry
+//! of its own, so ops on it are keyed like ops on any cached shape, and
+//! the import is dropped when [`MemoKernel::finish`] evicts its solids.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use crate::*;
 
@@ -68,7 +75,22 @@ pub struct MemoKernel<K: Kernel> {
     valid: RefCell<HashMap<ShapeId, bool>>,
     meshes: RefCell<HashMap<(ShapeId, u64, u64), Mesh>>,
     polylines: RefCell<HashMap<(ShapeId, u64, u64), Vec<Vec<Vec3>>>>,
+    /// STEP imports by key, with the entries of their solids.
+    steps: HashMap<Vec<u8>, (StepImport, Vec<EntryId>)>,
     stats: MemoStats,
+}
+
+/// A 128-bit content hash of `bytes`, plus their length.
+fn content_key(bytes: &[u8]) -> [u8; 24] {
+    let mut out = [0u8; 24];
+    for (k, salt) in [0u8, 1].into_iter().enumerate() {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        salt.hash(&mut h);
+        bytes.hash(&mut h);
+        out[8 * k..8 * k + 8].copy_from_slice(&h.finish().to_le_bytes());
+    }
+    out[16..].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+    out
 }
 
 /// Builds a structural key.
@@ -211,6 +233,7 @@ impl<K: Kernel> MemoKernel<K> {
             valid: RefCell::default(),
             meshes: RefCell::default(),
             polylines: RefCell::default(),
+            steps: HashMap::new(),
             stats: MemoStats::default(),
         }
     }
@@ -261,6 +284,11 @@ impl<K: Kernel> MemoKernel<K> {
             self.polylines.borrow_mut().retain(|k, _| k.0 != s);
             self.inner.release(s);
         }
+        // an import whose solids were evicted (all at once: they are used
+        // together) goes with them
+        let entries = &self.entries;
+        self.steps
+            .retain(|_, (_, ids)| ids.iter().all(|id| entries.contains_key(id)));
         for e in self.entries.values_mut() {
             e.used = false;
         }
@@ -546,5 +574,76 @@ impl<K: Kernel> Kernel for MemoKernel<K> {
 
     fn write_step(&self, parts: &[(String, ShapeId)]) -> KResult<Vec<u8>> {
         self.inner.write_step(parts)
+    }
+
+    /// Cached by content (see the module docs).
+    fn read_step(&mut self, bytes: &[u8]) -> KResult<StepImport> {
+        let mut k = Key::new("read_step", false);
+        k.bytes(&content_key(bytes));
+        let key = k.0.map(|mut k| {
+            let n = self.seen.entry(k.clone()).or_insert(0);
+            k.extend_from_slice(&n.to_le_bytes());
+            *n += 1;
+            k
+        });
+        let Some(key) = key else {
+            return self.inner.read_step(bytes);
+        };
+        if let Some((imp, ids)) = self.steps.get(&key) {
+            for id in ids {
+                if let Some(e) = self.entries.get_mut(id) {
+                    e.used = true;
+                }
+            }
+            self.stats.hits += 1;
+            return Ok(imp.clone());
+        }
+        let imp = self.inner.read_step(bytes)?;
+        self.stats.misses += 1;
+        let mut ids = Vec::with_capacity(imp.solids.len());
+        for s in &imp.solids {
+            let id = self.next;
+            self.next += 1;
+            self.owner.insert(s.result.shape, id);
+            self.entries.insert(
+                id,
+                Entry {
+                    key: None,
+                    result: s.result.clone(),
+                    used: true,
+                },
+            );
+            ids.push(id);
+        }
+        self.steps.insert(key, (imp.clone(), ids));
+        Ok(imp)
+    }
+
+    fn surfaces(&self, s: ShapeId) -> KResult<Vec<Surface>> {
+        self.inner.surfaces(s)
+    }
+
+    fn curves(&self, s: ShapeId) -> KResult<Vec<Curve>> {
+        self.inner.curves(s)
+    }
+
+    fn section(&self, s: ShapeId, plane: &Plane) -> KResult<Vec<Vec<Seg>>> {
+        self.inner.section(s, plane)
+    }
+
+    fn min_distance(&self, a: ShapeId, b: ShapeId, n: usize) -> KResult<Vec<(f64, Vec3, Vec3)>> {
+        self.inner.min_distance(a, b, n)
+    }
+
+    fn nearest(&self, s: ShapeId, points: &[Vec3]) -> KResult<Vec<(f64, FaceIdx)>> {
+        self.inner.nearest(s, points)
+    }
+
+    fn inertia(&self, s: ShapeId) -> KResult<Inertia> {
+        self.inner.inertia(s)
+    }
+
+    fn face_adjacency(&self, s: ShapeId) -> KResult<Vec<Vec<FaceIdx>>> {
+        self.inner.face_adjacency(s)
     }
 }

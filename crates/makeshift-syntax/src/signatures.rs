@@ -79,6 +79,8 @@ pub static SIGNATURES: &[Signature] = sigs![
     Feature "move": ["by"],
     Feature "rotate": ["by", "axis", "angle"],
     Feature "scale": ["by"],
+    // reference model, no geometric effect (§7.2)
+    Statement "reference": ["solid", "product", "rotate", "move", "tol", "except"],
     // manufacturing intent (§16)
     Statement "require": [],
     Statement "bear": ["on"],

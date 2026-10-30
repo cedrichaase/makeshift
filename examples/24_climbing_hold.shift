@@ -1,0 +1,94 @@
+makeshift 0.1
+
+# Bolt-on climbing jug for a home wall or hangboard, printed in one piece.
+# The flat back sits against the wall and a single M10 bolt, the standard
+# size for climbing holds, goes through it into a T-nut behind the panel.
+# The top is a rounded mound with a deep scoop cut into it: the scoop's
+# far wall leans over the pocket, and that overhang is the lip to hook
+# your fingers behind. Shows: a drafted extrusion filleted at its top rim,
+# a blind cut through a datum plane offset to the side, a helper body
+# holding the bolt's through hole and head recess (M10 is not in the
+# fastener table, §10.2, so its sizes are explicit), and a `load` held
+# by the back face (spec §16.9).
+#
+# About 100 x 90 x 58mm. The scoop is cut across x as a circle in the side
+# view: its rim is above the circle's centre, so the pocket is wider below
+# the rim than at it and the lip overhangs by about 3mm each side. The
+# recess takes a socket head (16mm across, 10mm tall) on a washer, 12mm
+# below the scoop floor, which leaves 10mm of plastic under it.
+
+printer = fdm materials: [petg]
+
+## Width of the footprint along the wall
+param width = 100mm
+## Length of the footprint, up the wall
+param length = 90mm
+## Height of the mound above the wall
+param height = 58mm for: hold.pull
+## Radius of the scoop's circle: the pocket is twice this wide
+param scoop_r = 24mm
+## Height of the scoop's floor above the back; the bolt recess is cut into it
+param floor_h = 22mm
+## Width of the scoop along x; the mound's ends stay closed
+param scoop_w = 46mm
+## Bolt hole for an M10 bolt, with 0.5mm to slide
+param bolt_d = 10.5mm
+## Recess for the bolt's head and a washer (a 20mm washer fits)
+param recess_d = 24mm
+param recess_h = 12mm
+
+# The footprint: a flat back, wide at the bottom of the wall and narrowing
+# up it, with every corner rounded. y runs up the wall.
+sketch footprint on: xy
+  base = polyline
+      points: [
+        (-width / 2, -length / 2),
+        (width / 2, -length / 2),
+        (width / 2, length / 6),
+        (width / 4, length / 2),
+        (-width / 4, length / 2),
+        (-width / 2, length / 6),
+      ]
+      closed: true
+      round: 16
+
+# The scoop's circle in the side view (y up the wall, z away from it),
+# centred over the bolt. Its centre is `scoop_r` above the floor, which puts
+# the widest part of the pocket well below the rim, so the rim overhangs.
+sketch scoop on: yz.offset(scoop_w / 2)
+  pocket = circle at: (0, floor_h + scoop_r) r: scoop_r
+
+# Helper: the bolt's hole and the recess above it. Not exported.
+body bolt
+  cylinder d: bolt_d h: height at: (0, 0, -1mm)
+  cylinder d: recess_d h: recess_h + 6mm at: (0, 0, floor_h - recess_h)
+
+body hold
+  # Drafted, so the sides lean in like a mound, then the top rim rounded
+  # while the solid is still free of the scoop.
+  m = extrude footprint by: height draft: 8deg
+  # A small chamfer on the back's rim, where the first layers would
+  # squash out anyway; it also keeps the wall there above the printer's
+  # minimum.
+  chamfer m.start.edges d: 1mm
+  top = fillet m.end.edges r: 8mm
+
+  # Into the mound from its +x end, against the sketch normal, by the
+  # width of the scoop.
+  s = cut scoop depth: scoop_w
+
+  # Take the knife edge off the lip, where the scoop meets the top: the
+  # bolt cut is still to come, so the edge is one clean curve.
+  fillet edge(s.side(pocket), m.end + top.faces) r: 1.5mm
+
+  subtract bolt
+
+  # A climber's weight, 1 kN with a margin, hangs on the scoop's wall down
+  # the wall; the back is what the bolt holds against the panel.
+  pull = load 1kN on: s.side(pocket) dir: -y held: m.start
+
+export hold
+
+# Back down on the bed. The load runs along the layers, and the scoop's
+# top half is a gentle overhang.
+make hold with: printer

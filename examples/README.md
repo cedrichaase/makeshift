@@ -39,6 +39,7 @@ makeshift fmt --check examples
 | `21_motor_mount` | NEMA 17 motor bracket | the features remedies write (§6.3, §7.1): `gusset` in the inner corner, a `teardrop` boss hole that prints on its side, hex `pocket`s lightening the base, each linked with `for:` |
 | `22_carabiner` | carabiner for 5 kN, in nylon, gate printed in place | a part sized by its strength estimate (§16.9): `load 5kN … held:` on two segments of a rounded `polyline`; `bear` joints where the gate's knuckle and notch take the load; the frame an `offset` of the opening; arcs about the hinge from `intersect` of regions; fillets linked to the load with `for:`; `make … infill: 100` |
 | `23_spring_carabiner` | carabiner for 1 kN whose gate is a printed spring | a leaf that is both hinge and spring, with a `flex … kind: spring` requirement; a `bear` joint at the keylock nose so the leaf shares the pull (§16.9); fillets linked to the spring and to the load |
+| `24_climbing_hold` | bolt-on climbing jug, 100 x 90 x 58mm, in PETG | a drafted extrusion with its top rim filleted; a blind `cut` of a circle sketched on an offset `yz` plane makes the scoop, whose lip overhangs; a helper body `subtract`ed for the M10 hole and head recess (explicit sizes, M10 is not in §10.2); `load 1kN … held:` on the scoop wall and the back (§16.9) with `for:` on the height |
 
 ## What writing the corpus changed in the spec
 

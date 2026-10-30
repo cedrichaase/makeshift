@@ -7,6 +7,12 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- **Corpus example `24_climbing_hold`**: a bolt-on climbing jug, about
+  100 x 90 x 58mm, for an M10 bolt. A drafted mound with a filleted rim and
+  a scoop cut across it whose lip overhangs, a bolt hole with a head and
+  washer recess (explicit dimensions: M10 is not in the fastener table),
+  a `load 1kN … held:` on the scoop wall with the back held, and an FDM
+  `make` in PETG. `check` reports a load factor of 14 and no findings.
 - **The desktop app and CLI build on Linux** (tested on Arch, x86_64).
   Without `OCCT_DIR` the kernel now looks for OCCT under `/usr` on
   non-Apple targets (Arch's `opencascade` package) instead of Homebrew's

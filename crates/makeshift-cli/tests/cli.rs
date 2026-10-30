@@ -64,6 +64,7 @@ fn check_prints_the_intent_report_only_for_intent_files() {
                 "21_motor_mount.shift",
                 "22_carabiner.shift",
                 "23_spring_carabiner.shift",
+                "24_climbing_hold.shift",
             ]
             .iter()
             .any(|e| p.ends_with(e))

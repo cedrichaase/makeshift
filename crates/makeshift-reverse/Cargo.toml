@@ -1,6 +1,6 @@
 [package]
 name = "makeshift-reverse"
-description = "Reverse engineering analysis on plain data: face grouping, frames, symmetry, relations, comparison summary, section loops and SVG/PNG"
+description = "Reverse engineering analysis on plain data: face grouping, frames, symmetry, relations, comparison summary, section loops and SVG/PNG; mesh deviation, face matching and ICP alignment"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

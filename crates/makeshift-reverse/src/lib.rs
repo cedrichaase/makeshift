@@ -11,11 +11,14 @@
 //! panic-free on input-derived data: malformed numbers (NaN, zero vectors)
 //! degrade to "no match" instead of failing.
 
+pub mod decode;
+pub mod features;
 pub mod fmt;
 pub mod frame;
 pub mod group;
 pub mod relations;
 pub mod section;
+pub mod sketchfit;
 pub mod summary;
 pub mod symmetry;
 pub mod types;

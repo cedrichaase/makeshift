@@ -34,6 +34,7 @@ pub mod summary;
 pub mod symmetry;
 pub mod types;
 pub mod vec;
+pub mod view;
 
 #[cfg(test)]
 mod meshutil;

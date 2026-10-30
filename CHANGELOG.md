@@ -12,6 +12,41 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`makeshift inspect FILE`** (reverse engineering, phase 1; concept
+  `docs/design/reverse-engineering.md` §3.3): for a STEP file's solids
+  (`--solid N`) or a `.shift` file's exported bodies (`--body NAME`, `-D`),
+  the STEP header (schema, system, units, products, placements), per solid
+  volume, area, exact bbox, centre of mass, solid/shell/face/edge counts and
+  validity, mirror planes, faces one per line (`--faces`) or grouped by type
+  and parameters with coplanar splits merged (`--group`), and for two
+  solids their relations: shared planes, parallel faces, minimum distance
+  with its points, interference volume, and with `--nudge` the common
+  volume under ±0.04…1 mm moves. `--frame rx,ry,rz` turns the input first
+  (as `rotate by:`); `--frame auto` lists frames that square the faces and
+  uses the best. STEP solids and `.shift` bodies print the same schema;
+  `--json` gives `makeshift.inspect/1`.
+- **`makeshift section FILE --plane xy|xz|yz --at OFFSET`**: the section by
+  a standard plane offset along its normal (as `xz.offset(OFFSET)`), as
+  closed loops of lines and arcs with centres, radii and tangency, in the
+  plane's sketch coordinates (spec §6.2); `--svg`/`--png` draw it, and
+  `--against FILE2` overlays a second input with the difference hatched.
+  `--json` gives `makeshift.section/1`. Outputs are byte-identical across
+  runs and only written where asked.
+- **`makeshift compare MODEL --ref REF.step [--solid N] [--ref-frame
+  rx,ry,rz] [--ref-move x,y,z]`** (`--summary`, the phase 1 form):
+  reference and model volume, area, size, face counts by type (coplanar
+  splits merged), validity and shells, with deltas, plus the common volume
+  and both differences (model − reference, reference − model). `--json`
+  gives `makeshift.compare/1`. `--deviation`, `--faces` and `--tol` report
+  `unsupported` (phase 2).
+- **Reading STEP in the kernel** (ADR 0008, decision D2):
+  `Kernel::read_step` reads AP203/AP214/AP242 bytes (50 MB cap, malformed
+  or truncated input is an error, never a crash) into solids in mm with
+  their product names, placements and the header as written;
+  `MemoKernel` caches it by content. Analysis queries `surfaces`, `curves`,
+  `section`, `min_distance`, `nearest`, `inertia`, `face_adjacency`,
+  `shell_count`. The kernel-free analysis is the new crate
+  `makeshift-reverse`.
 - **`makeshift measure FILE [--json] [-D name=value]...`**: prints, for each
   exported body, the exact B-rep volume, surface area, bounding box (OCCT
   optimal box) and size, solid and face counts and validity, with three
@@ -29,7 +64,9 @@ yet, so changes are grouped by date until 0.1.0.
   tight bbox in a rotated frame, planar sections, clearance between two
   solids) used to read the STEP reference for example 25. A stopgap until
   makeshift can inspect STEP itself; `docs/research/reverse-engineering-step.md`
-  logs the job and lists the tooling it lacked.
+  logs the job and lists the tooling it lacked. Retired again on
+  2026-10-30 by `inspect`, `section` and `compare`: only its README is
+  left, mapping each probe to the command that replaces it.
 - **Corpus example `24_climbing_hold`**: a bolt-on climbing jug, about
   100 x 90 x 58mm, for an M10 bolt. A drafted mound with a filleted rim and
   a scoop cut across it whose lip overhangs, a bolt hole with a head and

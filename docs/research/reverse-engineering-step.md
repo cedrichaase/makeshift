@@ -14,6 +14,11 @@ a number is quoted.
 Both sides in the same print poses. "Reference" is the STEP rotated into
 the pose and measured with `tools/step-probe/bin/bbox` (the clamp at
 +90°, the cap at −120° about Y); "model" is `makeshift measure`.
+(2026-10-30: `makeshift inspect --frame 0,90,0` / `0,-120,0` and
+`compare --summary` reproduce the volumes, areas and face counts; the
+reference sizes come out 32.128 × 22.000 × 29.906 and 29.274 × 22.000 ×
+20.750, equal to the model's: the probe's box had a triangulation margin.
+See `reverse-engineering-benchmarks.md`.)
 
 | | clamp, reference / model | cap, reference / model |
 |---|---|---|
@@ -255,6 +260,11 @@ face dumps of the model's STEP export and the reference line by line.
 `build.sh` and a README. They are enough to repeat this job on another
 model. They are a stopgap: their jobs belong in `makeshift` itself (4.1),
 where `makeshift-kernel` already links OCCT.
+
+(2026-10-30: retired. `makeshift inspect`, `section` and `compare` do
+their jobs; `tools/step-probe/README.md` maps each probe to its command,
+and `docs/research/reverse-engineering-benchmarks.md` shows the commands
+reproducing the "Result" table.)
 
 ## 4. Tooling that would have helped
 

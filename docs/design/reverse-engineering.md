@@ -969,6 +969,29 @@ ground truth for fidelity *and* intent.
 Phases 1 and 2 are the MVP: after them an agent never needs a probe and
 never compares by hand.
 
+**Phase 1 status (implemented 2026-10-30, branch `re-phase1`).** K, T1,
+T2 and T3 as above; `tools/step-probe/` is retired to a README that maps
+each probe to its command. On the light mount's STEP (local only),
+`inspect --frame 0,90,0` / `0,-120,0` and `compare --summary` reproduce
+the "Result" table's volumes, areas and face counts and the 0.0394 mm
+clearance (`inspect --nudge`, printed as 0.039); the sizes come out as the
+model's (22.000, not 22.006: the probe's box had a triangulation margin).
+Benchmarks: `docs/research/reverse-engineering-benchmarks.md`. Deviations
+from §3:
+- `section --against` takes the second input's selection as
+  `--against-solid M` / `--against-body B` (not a positional `--solid`).
+- `compare`: `--solid N` picks the reference's solid; a STEP model takes
+  `--model-solid N`; `--ref-move x,y,z` (mm) follows `--ref-frame`.
+- `inspect` relations cover the first two solids (min distance,
+  interference, nudges); shared planes and parallel faces cover all.
+- Face indices are the kernel's, 0-based.
+- `--frame auto` scores frames by squared planar area, as specified. On
+  the light mount that ranks the file's own frame (0.636: the rear face
+  and sides are square in it) above the tube frame (0, −30°, 0) (0.603,
+  but 47 of 61 planes square against 21), which is listed second. Whether
+  to weigh plane counts or the dominant concave cylinder is an open
+  question (§8.3).
+
 ---
 
 ## 8. Risks, open questions, decisions

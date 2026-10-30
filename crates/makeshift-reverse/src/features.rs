@@ -1116,3 +1116,325 @@ impl Features {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decode::faces::{cyl, plane, solid};
+    use crate::testutil::box_solid;
+    use crate::types::Face;
+
+    fn with(mut s: Solid, extra: Vec<Face>, adj: &[(u32, u32)]) -> Solid {
+        s.faces.extend(extra);
+        for &(a, b) in adj {
+            for f in s.faces.iter_mut() {
+                if f.index == a && !f.neighbours.contains(&b) {
+                    f.neighbours.push(b);
+                }
+                if f.index == b && !f.neighbours.contains(&a) {
+                    f.neighbours.push(a);
+                }
+            }
+        }
+        s
+    }
+
+    fn of(f: &Features, kind: FeatureKind) -> Vec<&Feature> {
+        f.candidates.iter().filter(|c| c.kind == kind).collect()
+    }
+
+    #[test]
+    fn prism_along_y_with_a_through_hole() {
+        // Box faces 0..5 (-x +x -y +y -z +z), hole 6 along y.
+        let s = with(
+            box_solid("b", [-10.0, -11.0, 0.0], [10.0, 11.0, 10.0]),
+            vec![cyl(
+                6,
+                [0.0, 0.0, 5.0],
+                [0.0, 1.0, 0.0],
+                2.0,
+                TAU,
+                true,
+                [-2.0, -11.0, 3.0],
+                [2.0, 11.0, 7.0],
+                2.0 * PI * 2.0 * 22.0,
+            )],
+            &[(6, 2), (6, 3)],
+        );
+        let f = features(&s);
+        let text = f.render_text();
+        let prisms = of(&f, FeatureKind::Prism);
+        assert_eq!(prisms[0].score, 1.0, "{text}");
+        assert!(
+            prisms[0]
+                .text
+                .starts_with("extrude along y, 22.000 mm, symmetric about y = 0.000"),
+            "{text}"
+        );
+        match &prisms[0].data {
+            FeatureData::Prism { caps, sides, .. } => {
+                assert_eq!(caps, &(vec![2], vec![3]));
+                assert_eq!(sides, &vec![0, 1, 4, 5, 6]);
+            }
+            d => panic!("{d:?}"),
+        }
+        // Along x and z the hole is not a side.
+        assert!(prisms[1..].iter().all(|p| p.score < 1.0), "{text}");
+        assert_eq!(f.candidates[0].kind, FeatureKind::Prism);
+        let holes = of(&f, FeatureKind::Hole);
+        assert_eq!(holes.len(), 1);
+        assert_eq!(
+            holes[0].text,
+            "hole D 4.000, through, depth 22.000, axis y at (x, z) = (0.000, 5.000)"
+        );
+        assert!(f.plain_faces.is_empty(), "{text}");
+        // Mirror planes x = 0 and y = 0 come from symmetry.rs.
+        assert!(of(&f, FeatureKind::Mirror).len() >= 2, "{text}");
+        assert_eq!(features(&s), f);
+        let json = f.to_json().render();
+        assert!(json.contains("\"kind\": \"prism\"") && json.contains("\"through\": true"));
+    }
+
+    #[test]
+    fn blind_hole_has_a_floor() {
+        let s = with(
+            box_solid("b", [-20.0, -15.0, 0.0], [20.0, 15.0, 5.0]),
+            vec![
+                cyl(
+                    6,
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    1.5,
+                    TAU,
+                    true,
+                    [-1.5, -1.5, 2.0],
+                    [1.5, 1.5, 5.0],
+                    28.0,
+                ),
+                plane(
+                    7,
+                    [0.0, 0.0, 2.0],
+                    [0.0, 0.0, 1.0],
+                    [-1.5, -1.5, 2.0],
+                    [1.5, 1.5, 2.0],
+                ),
+            ],
+            &[(6, 5), (6, 7)],
+        );
+        let f = features(&s);
+        let holes = of(&f, FeatureKind::Hole);
+        assert_eq!(
+            holes[0].text,
+            "hole D 3.000, blind, depth 3.000, axis z at (x, y) = (0.000, 0.000)"
+        );
+        assert_eq!(holes[0].faces, vec![6, 7]);
+    }
+
+    #[test]
+    fn partial_cylinder_is_a_bore() {
+        let s = with(
+            box_solid("b", [-10.0, -11.0, 0.0], [0.0, 11.0, 10.0]),
+            vec![cyl(
+                6,
+                [0.0, 0.0, 5.0],
+                [0.0, 1.0, 0.0],
+                4.0,
+                PI,
+                true,
+                [-4.0, -11.0, 1.0],
+                [0.0, 11.0, 9.0],
+                100.0,
+            )],
+            &[(6, 2), (6, 3), (6, 1)],
+        );
+        let f = features(&s);
+        let bores = of(&f, FeatureKind::Bore);
+        assert_eq!(bores.len(), 1, "{}", f.render_text());
+        assert!(
+            bores[0]
+                .text
+                .starts_with("bore R 4.000, sweep 180.000deg, through")
+        );
+    }
+
+    #[test]
+    fn hole_grid_is_a_pattern() {
+        let mut extra = Vec::new();
+        let mut adj = Vec::new();
+        let mut i = 6;
+        for x in [-10.0, 10.0] {
+            for y in [-7.5, 7.5] {
+                extra.push(cyl(
+                    i,
+                    [x, y, 0.0],
+                    [0.0, 0.0, -1.0],
+                    1.5,
+                    TAU,
+                    true,
+                    [x - 1.5, y - 1.5, 0.0],
+                    [x + 1.5, y + 1.5, 5.0],
+                    47.0,
+                ));
+                adj.push((i, 4));
+                adj.push((i, 5));
+                i += 1;
+            }
+        }
+        let s = with(
+            box_solid("b", [-20.0, -15.0, 0.0], [20.0, 15.0, 5.0]),
+            extra,
+            &adj,
+        );
+        let f = features(&s);
+        let text = f.render_text();
+        let p = of(&f, FeatureKind::Pattern);
+        assert_eq!(p.len(), 1, "{text}");
+        assert_eq!(
+            p[0].text,
+            "pattern of 4 x hole D 3.000: 2 x 15.000 along y, 2 x 20.000 along x"
+        );
+        assert_eq!(p[0].faces, vec![6, 7, 8, 9]);
+        assert_eq!(of(&f, FeatureKind::Hole).len(), 4);
+        // Three in a row, one missing from the grid: a line, no grid.
+        let mut s3 = s.clone();
+        s3.faces.retain(|f| f.index != 9);
+        let f3 = features(&s3);
+        let p3 = of(&f3, FeatureKind::Pattern);
+        assert!(p3.is_empty(), "{}", f3.render_text());
+    }
+
+    #[test]
+    fn four_r1_rounds_are_one_family() {
+        // A 20 x 20 x 10 block with its four vertical edges rounded R1.
+        let mut faces = vec![
+            plane(
+                0,
+                [-10.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0],
+                [-10.0, -9.0, 0.0],
+                [-10.0, 9.0, 10.0],
+            ),
+            plane(
+                1,
+                [10.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [10.0, -9.0, 0.0],
+                [10.0, 9.0, 10.0],
+            ),
+            plane(
+                2,
+                [0.0, -10.0, 0.0],
+                [0.0, -1.0, 0.0],
+                [-9.0, -10.0, 0.0],
+                [9.0, -10.0, 10.0],
+            ),
+            plane(
+                3,
+                [0.0, 10.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [-9.0, 10.0, 0.0],
+                [9.0, 10.0, 10.0],
+            ),
+            plane(
+                4,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0],
+                [-10.0, -10.0, 0.0],
+                [10.0, 10.0, 0.0],
+            ),
+            plane(
+                5,
+                [0.0, 0.0, 10.0],
+                [0.0, 0.0, 1.0],
+                [-10.0, -10.0, 10.0],
+                [10.0, 10.0, 10.0],
+            ),
+        ];
+        let mut adj = Vec::new();
+        let corners = [
+            (-9.0, -9.0, 0, 2),
+            (9.0, -9.0, 1, 2),
+            (9.0, 9.0, 1, 3),
+            (-9.0, 9.0, 0, 3),
+        ];
+        for (k, (x, y, fx, fy)) in corners.iter().enumerate() {
+            let i = 6 + k as u32;
+            faces.push(cyl(
+                i,
+                [*x, *y, 0.0],
+                [0.0, 0.0, 1.0],
+                1.0,
+                PI / 2.0,
+                false,
+                [x - 1.0, y - 1.0, 0.0],
+                [x + 1.0, y + 1.0, 10.0],
+                15.7,
+            ));
+            adj.extend([(i, *fx), (i, *fy), (i, 4), (i, 5)]);
+        }
+        let s = solid("b", faces, &adj);
+        let f = features(&s);
+        let text = f.render_text();
+        let r = of(&f, FeatureKind::Round);
+        assert_eq!(r.len(), 1, "{text}");
+        assert_eq!(
+            r[0].text,
+            "R 1.000 round on 4 faces, between faces 0/2, 0/3, 1/2, 1/3"
+        );
+        assert_eq!(r[0].faces, vec![6, 7, 8, 9]);
+        assert!(of(&f, FeatureKind::Fillet).is_empty());
+        // The rounds are prism sides along z, not holes or bores.
+        assert!(of(&f, FeatureKind::Bore).is_empty());
+        assert_eq!(of(&f, FeatureKind::Prism)[0].score, 1.0);
+        let json = f.to_json().render();
+        assert!(json.contains("\"convex\": true"));
+    }
+
+    #[test]
+    fn chamfer_with_equal_setback() {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let s = with(
+            box_solid("b", [-10.0, -10.0, -10.0], [10.0, 10.0, 10.0]),
+            vec![plane(
+                6,
+                [9.5, 0.0, 9.5],
+                [h, 0.0, h],
+                [9.0, -10.0, 9.0],
+                [10.0, 10.0, 10.0],
+            )],
+            &[(6, 1), (6, 5), (6, 2), (6, 3)],
+        );
+        let mut s = s;
+        // `plane` sizes the face from its box; set the true area.
+        s.faces[6].area = 20.0 * 2f64.sqrt();
+        let f = features(&s);
+        let c = of(&f, FeatureKind::Chamfer);
+        assert_eq!(c.len(), 1, "{}", f.render_text());
+        assert_eq!(
+            c[0].text,
+            "chamfer 1.000 setback (width 1.414) on 1 faces, between faces 1/5"
+        );
+    }
+
+    #[test]
+    fn empty_and_degenerate_solids() {
+        let mut s = box_solid("b", [0.0; 3], [1.0; 3]);
+        s.faces.clear();
+        let f = features(&s);
+        assert!(f.candidates.is_empty() && f.plain_faces.is_empty());
+        let mut s = box_solid("b", [0.0; 3], [1.0; 3]);
+        s.faces.push(cyl(
+            6,
+            [f64::NAN; 3],
+            [0.0; 3],
+            f64::NAN,
+            f64::NAN,
+            true,
+            [0.0; 3],
+            [0.0; 3],
+            f64::NAN,
+        ));
+        let f = features(&s);
+        assert_eq!(f.plain_faces, vec![6]);
+    }
+}

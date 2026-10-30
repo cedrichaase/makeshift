@@ -49,13 +49,15 @@ pub struct Select {
 pub enum FrameArg {
     Given(Frame),
     Auto,
+    /// The frame of a `reference` statement ([`apply_ref_frame`]).
+    Ref,
 }
 
 impl FrameArg {
     pub fn parse(s: &str) -> CliResult<FrameArg> {
         match s.trim() {
             "auto" => Ok(FrameArg::Auto),
-            "ref" => usage("unsupported: --frame ref (needs the reference statement, phase 2)"),
+            "ref" => Ok(FrameArg::Ref),
             t => Frame::parse(t)
                 .map(FrameArg::Given)
                 .map_err(CliError::Usage),
@@ -598,4 +600,152 @@ pub fn frame_text(f: &Frame) -> String {
 pub fn frame_json(f: &Frame) -> makeshift_reverse::Json {
     use makeshift_reverse::Json;
     Json::Arr(vec![Json::num(f.rx), Json::num(f.ry), Json::num(f.rz)])
+}
+
+/// Where `--frame ref` takes its `reference` statement from for a STEP
+/// input: `--ref-of MODEL.shift` and, when the model has several, the body
+/// (`--ref-body NAME`).
+#[derive(Debug, Clone, Default)]
+pub struct RefOf {
+    pub model: Option<PathBuf>,
+    pub body: Option<String>,
+}
+
+/// `--frame ref` (concept §3.6, spec §7.2): put `loaded` in the frame its
+/// `reference` statement compares in.
+/// - a `.shift` input: each body is replaced by its state at its (first)
+///   `reference` statement, the modelling frame the reference is turned
+///   into;
+/// - a STEP input: the solid the statement of `--ref-of MODEL.shift` names
+///   (unless `--solid` chose one) is turned by its `rotate:` and moved by
+///   its `move:`, as `compare` does.
+///
+/// Returns a note per item saying which statement was used.
+pub fn apply_ref_frame(
+    kernel: &mut OcctKernel,
+    loaded: &mut Loaded,
+    solid_given: bool,
+    ref_of: &RefOf,
+    overrides: &[(String, String)],
+    reporter: &mut Reporter,
+) -> CliResult<Vec<String>> {
+    let mut notes = Vec::new();
+    if let Some(shift) = &loaded.shift {
+        if ref_of.model.is_some() {
+            return usage("`--ref-of` is for a STEP input; a .shift input uses its own statements");
+        }
+        for item in &mut loaded.items {
+            let decls: Vec<&makeshift_eval::ReferenceDecl> = shift
+                .outcome
+                .references
+                .iter()
+                .filter(|d| Some(d.body) == item.body)
+                .collect();
+            let Some(d) = decls.first() else {
+                return io(format!(
+                    "{}: body `{}` has no `reference` statement (--frame ref)",
+                    loaded.name, item.label
+                ));
+            };
+            item.shape = d.shape;
+            notes.push(format!(
+                "{}: `{}` at its reference statement, line {}{}",
+                loaded.name,
+                item.label,
+                d.line,
+                if decls.len() > 1 {
+                    format!(" (the first of {})", decls.len())
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        return Ok(notes);
+    }
+    let Some(model) = &ref_of.model else {
+        return usage(
+            "`--frame ref` on a STEP file needs the model whose `reference` statement places it: `--ref-of MODEL.shift [--ref-body NAME]`",
+        );
+    };
+    let src = std::fs::read_to_string(model)
+        .map_err(|e| CliError::Io(format!("{}: {e}", model.display())))?;
+    let opts = Options {
+        overrides: overrides.to_vec(),
+        base_dir: Some(crate::base_dir(model)),
+        profile_dir: crate::user_profiles(),
+        ..Default::default()
+    };
+    let mname = model.display().to_string();
+    let outcome = match evaluate(kernel, &src, &opts) {
+        Ok(o) => o,
+        Err(f) => {
+            reporter.eval_diagnostics(&mname, &src, &f.diagnostics);
+            return Err(CliError::Failed);
+        }
+    };
+    let decls: Vec<&makeshift_eval::ReferenceDecl> = outcome
+        .references
+        .iter()
+        .filter(|d| ref_of.body.as_ref().is_none_or(|b| *b == d.body_name))
+        .collect();
+    let d = match decls.as_slice() {
+        [one] => *one,
+        [] => {
+            return io(format!(
+                "{mname}: no `reference` statement{}",
+                ref_of
+                    .body
+                    .as_ref()
+                    .map(|b| format!(" in body `{b}`"))
+                    .unwrap_or_default()
+            ));
+        }
+        many => {
+            return usage(format!(
+                "{mname} has {} `reference` statements; choose with `--ref-body NAME` ({})",
+                many.len(),
+                many.iter()
+                    .map(|d| format!("{} at line {}", d.body_name, d.line))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    };
+    if !solid_given {
+        let keep: Vec<Item> = loaded
+            .items
+            .iter()
+            .filter(|i| match (&d.product, d.solid) {
+                (Some(p), _) => i.product.as_deref() == Some(p.as_str()),
+                (None, n) => i.index == n.unwrap_or(1),
+            })
+            .cloned()
+            .collect();
+        if keep.is_empty() {
+            return io(format!(
+                "{}: no solid {} (the reference statement at {mname}:{})",
+                loaded.name,
+                d.product
+                    .as_ref()
+                    .map(|p| format!("of product \"{p}\""))
+                    .unwrap_or_else(|| d.solid.unwrap_or(1).to_string()),
+                d.line
+            ));
+        }
+        loaded.items = keep;
+    }
+    let frame = Frame {
+        rx: d.rotate[0].to_degrees(),
+        ry: d.rotate[1].to_degrees(),
+        rz: d.rotate[2].to_degrees(),
+    };
+    for item in &mut loaded.items {
+        let s = rotate(kernel, item.shape, &frame)?;
+        item.shape = translate(kernel, s, d.move_by)?;
+        notes.push(format!(
+            "{}: {} placed by the reference statement of `{}` ({mname}:{})",
+            loaded.name, item.label, d.body_name, d.line
+        ));
+    }
+    Ok(notes)
 }

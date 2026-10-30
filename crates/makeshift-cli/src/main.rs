@@ -211,6 +211,16 @@ fn uses_intent(parse: &makeshift_syntax::Parse) -> bool {
     })
 }
 
+/// Whether a file has a `reference` statement (spec §7.2).
+fn uses_references(parse: &makeshift_syntax::Parse) -> bool {
+    use makeshift_syntax::ast::{self, AstNode};
+    parse.syntax().descendants().any(|n| {
+        ast::Command::cast(n)
+            .and_then(|c| c.head())
+            .is_some_and(|h| h.text() == "reference")
+    })
+}
+
 /// Evaluates an intent file and prints its report on standard output.
 /// Returns the numbers of errors and warnings.
 fn intent_report(input: &Input, name: &str, src: &str, reporter: &mut Reporter) -> (usize, usize) {
@@ -408,7 +418,8 @@ fn fmt(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
 }
 
 fn check(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
-    let (_, files) = inputs(args, &[])?;
+    let (flags, files) = inputs(args, &["--references"])?;
+    let references = flags.iter().any(|f| f == "--references");
     let mut errors = 0;
     let mut warnings = 0;
     let mut bad_files = 0;
@@ -438,6 +449,16 @@ fn check(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
             reporter.problems(&name, &src, &problems);
             if !problems.iter().any(|p| p.is_error()) && uses_intent(&parse) {
                 let (e, w) = intent_report(input, &name, &src, reporter);
+                file_errors += e;
+                warnings += w;
+            }
+            if references && file_errors == 0 && uses_references(&parse) {
+                let path = match input {
+                    Input::File(p) => p.clone(),
+                    Input::Stdin => PathBuf::from("<stdin>"),
+                };
+                let (e, w) =
+                    compare::check_references(&path, &name, &src, input.base_dir(), reporter);
                 file_errors += e;
                 warnings += w;
             }

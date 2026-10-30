@@ -759,8 +759,22 @@ fn describe(
             for (line, t) in &n.needs {
                 text.push_str(&format!(" (name it: `{}` at line {line})", t.trim_end()));
             }
-            if let Some((op, _)) = n.made_by {
-                text.push_str(&format!(", made by `{op}`"));
+            if let Some((op, line)) = n.made_by {
+                let stmt = m
+                    .shift
+                    .as_ref()
+                    .and_then(|s| s.src.lines().nth(line.saturating_sub(1) as usize))
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .map(|l| {
+                        if l.chars().count() > 60 {
+                            format!("{}…", l.chars().take(59).collect::<String>())
+                        } else {
+                            l.to_string()
+                        }
+                    })
+                    .unwrap_or_else(|| op.to_string());
+                text.push_str(&format!(", made by `{stmt}`"));
             }
             if n.final_faces.is_empty() {
                 text.push_str(", removed after the statement");
@@ -906,4 +920,111 @@ pub fn to_json(o: &Outcome, m: &Loaded) -> Json {
         ("faces", Json::opt(o.faces.as_ref().map(FaceMatch::to_json))),
         ("pass", Json::Bool(o.pass())),
     ])
+}
+
+/// `check --references` for one file (concept §3.6): every `reference`
+/// whose file is there is compared (summary and deviation) and fails on its
+/// `tol:`; a missing file is a warning. Returns (errors, warnings).
+pub fn check_references(
+    path: &Path,
+    name: &str,
+    src: &str,
+    base_dir: PathBuf,
+    reporter: &mut Reporter,
+) -> (usize, usize) {
+    let mut kernel = OcctKernel::new();
+    let opts = makeshift_eval::Options {
+        base_dir: Some(base_dir),
+        profile_dir: crate::user_profiles(),
+        ..Default::default()
+    };
+    let outcome = match evaluate(&mut kernel, src, &opts) {
+        Ok(o) => o,
+        Err(f) => {
+            reporter.eval_diagnostics(name, src, &f.diagnostics);
+            let e = f.diagnostics.iter().filter(|d| d.is_error()).count();
+            return (e.max(1), 0);
+        }
+    };
+    let decls = outcome.references.clone();
+    let m = Loaded {
+        name: name.to_string(),
+        header: None,
+        total: 0,
+        warnings: Vec::new(),
+        items: Vec::new(),
+        shift: Some(ShiftModel {
+            src: src.to_string(),
+            outcome,
+        }),
+    };
+    let none = Overrides {
+        reference: None,
+        ref_sel: Select::default(),
+        frame: None,
+        move_by: None,
+        tol: None,
+    };
+    let want = Want {
+        deviation: true,
+        ..Default::default()
+    };
+    let mut refs = BTreeMap::new();
+    let (mut errors, mut warnings) = (0, 0);
+    let mut out = String::new();
+    for (i, d) in decls.iter().enumerate() {
+        let job = statement_job(i, d, &none);
+        let present = d.path.as_ref().is_some_and(|p| p.exists());
+        if !present {
+            warnings += 1;
+            reporter.note(&format!(
+                "warning: {name}:{}: reference file \"{}\" not found; body `{}` not compared",
+                d.line, d.file, d.body_name
+            ));
+            continue;
+        }
+        match run_job(&mut kernel, &m, path, job, &want, &mut refs, &[], reporter) {
+            Ok(o) => {
+                let dev = o.deviation.as_ref();
+                let worst = dev.map_or(0.0, |d| {
+                    d.model_to_ref.counted_max.max(d.ref_to_model.counted_max)
+                });
+                out.push_str(&format!(
+                    "{name}:{}: `{}` vs {}: volume {} ({}), max deviation {} (tol {}mm): {}\n",
+                    d.line,
+                    d.body_name,
+                    o.ref_label,
+                    f3(o.summary.volume.model),
+                    signed_delta(o.summary.volume.delta),
+                    f3(worst),
+                    f3(d.tol),
+                    if o.pass() { "PASS" } else { "FAIL" }
+                ));
+                if !o.pass() {
+                    errors += 1;
+                    if let Some(dv) = dev {
+                        for l in dv.render_text().lines() {
+                            out.push_str(&format!("  {l}\n"));
+                        }
+                    }
+                }
+            }
+            Err(CliError::Io(msg) | CliError::Usage(msg)) => {
+                errors += 1;
+                reporter.plain_error(&format!("{name}:{}: {msg}", d.line));
+            }
+            Err(CliError::Failed) => errors += 1,
+        }
+    }
+    print!("{out}");
+    (errors, warnings)
+}
+
+fn signed_delta(v: f64) -> String {
+    let s = f3(v);
+    if s.starts_with('-') || s == "0.000" {
+        s
+    } else {
+        format!("+{s}")
+    }
 }

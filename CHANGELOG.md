@@ -12,6 +12,7 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`reference` statement** (spec §7.2, ADR 0008): `reference "<file>" solid: product: rotate: move: tol: except:` in a body block parses and formats (labels in that order). It has no geometric effect and evaluation never reads the file; tools that use it follow.
 - **`makeshift measure FILE [--json] [-D name=value]...`**: prints, for each
   exported body, the exact B-rep volume, surface area, bounding box (OCCT
   optimal box) and size, solid and face counts and validity, with three

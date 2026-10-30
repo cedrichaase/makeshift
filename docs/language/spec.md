@@ -59,8 +59,9 @@ below define each piece.
    each thing, labels say what they mean, and errors carry source spans and
    suggestions.
 7. **Pure and deterministic.** No I/O beyond declared exports, fonts and
-   the drawings `svg` imports (§6.3, 2026-10-14). The same text and files
-   give the same geometry.
+   the drawings `svg` imports (§6.3, 2026-10-14), and the reference files
+   tools compare against (§7.2, 2026-10-30), which never affect geometry.
+   The same text and files give the same geometry.
 
 ---
 
@@ -719,6 +720,47 @@ body tray
   once `use` exists (§15.5); they are built in instead, so remedies can
   write them without deciding `use`. Their names stay if a library comes.
 - `loft` and `sweep` come later (v0.2).
+
+### 7.2 References to a model (`reference`) (2026-10-30, ADR 0008)
+
+```
+body bracket
+  base = extrude outline by: 6mm
+  reference "bracket.step" solid: 1 rotate: (90deg, 0, 0) move: (0, 0, 12) tol: 0.05mm
+```
+
+`reference "<file>"` records that a body is meant to reproduce a solid of
+a model file made elsewhere (a STEP file), for tools to compare against
+(`compare`, `align`, the viewport ghost). It is a statement inside a body
+block and has **no geometric effect**. Evaluation records it and never
+reads the file, so the same text gives the same geometry whether or not
+the file exists (§1.7). Outside a body block it is an error, reported by
+the evaluator (the parser accepts it as any command).
+
+| Label | Meaning |
+|---|---|
+| subject | the file, relative to the document, as for `svg` (§6.3) |
+| `solid:` | which solid of the file, counted from 1 in the file's own order |
+| `product:` | the solid by the product name in the file; instead of `solid:`, not with it |
+| `rotate:` | `(rx, ry, rz)` angles; the reference is turned about the origin, x then y then z, as `rotate by:` (§7.1) |
+| `move:` | `(x, y, z)` offset, applied after `rotate:` |
+| `tol:` | length within which body and reference count as the same; default `0.05mm` |
+| `except:` | faces of the body (§8) that are known to differ, which tools leave out of their verdict |
+
+- Without `solid:` and `product:`, `solid: 1` is meant.
+- Tools compare the body's state **at the statement** (§7), in the
+  modelling frame: the reference is first turned into that frame by
+  `rotate:` then `move:`. A rigid `rotate` / `move` of the body after the
+  statement carries the reference along for display (it is not compared
+  again in a different frame).
+- A body may hold several `reference` statements (several solids of one
+  file, or several files); each is compared with the state at its own
+  line.
+- A missing file is silent in evaluation, a warning in
+  `check --references`, and an error in `compare`.
+- Labels are sorted into the order `solid:` `product:` `rotate:` `move:`
+  `tol:` `except:` (§12.5). Rename follows the face references in
+  `except:`.
 
 ---
 

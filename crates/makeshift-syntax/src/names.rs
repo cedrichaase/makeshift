@@ -1393,6 +1393,15 @@ mod tests {
     }
 
     #[test]
+    fn rename_follows_into_reference_except() {
+        let src = "body b\n  $top = box size: (1, 1, 1)\n  reference \"x.step\" solid: 1 except: [top.top]\n";
+        assert_eq!(
+            rn(src, "base").unwrap(),
+            "body b\n  base = box size: (1, 1, 1)\n  reference \"x.step\" solid: 1 except: [base.top]\n"
+        );
+    }
+
+    #[test]
     fn sketch_entities_unqualified_and_qualified() {
         let src = "sketch profile on: xz\n  $foot = rect size: (4, 2)\nbody b\n  l = extrude profile by: 3\n  fillet edge(l.side(foot.top), l.side(profile.foot.right)) r: 1\n";
         let out = rn(src, "base").unwrap();

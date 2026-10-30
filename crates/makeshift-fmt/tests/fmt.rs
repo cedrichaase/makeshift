@@ -468,3 +468,18 @@ fn refuses_syntax_errors() {
         }
     }
 }
+
+// ------------------------------------------------------ reference §7.2 --
+
+#[test]
+fn reference_labels_in_signature_order() {
+    check(
+        "body b\n  box size: (1, 1, 1)\n  reference \"x.step\" except: [b.top] tol: 0.1mm move: (1, 2, 3) rotate: (0, 0, 90deg) product: \"Mount\" solid: 2\n",
+        "body b\n  box size: (1, 1, 1)\n  reference \"x.step\"\n      solid: 2\n      product: \"Mount\"\n      rotate: (0, 0, 90deg)\n      move: (1, 2, 3)\n      tol: 0.1mm\n      except: [b.top]\n",
+    );
+    // several references in one body, and a plain one
+    check(
+        "body b\n  box size: (1,1,1)\n  reference   \"a.step\"\n  reference \"b.step\" tol: 0.2mm solid: 1\n",
+        "body b\n  box size: (1, 1, 1)\n  reference \"a.step\"\n  reference \"b.step\" solid: 1 tol: 0.2mm\n",
+    );
+}

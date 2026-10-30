@@ -25,7 +25,7 @@ pub mod vec;
 mod testutil;
 
 pub use fmt::Json;
-pub use frame::{FrameCandidate, FrameSource, propose_frames};
+pub use frame::{FrameCandidate, FrameSource, propose_frames, propose_frames_solids};
 pub use group::{FaceGroup, MergedFace, PlaneAngle, group_faces, merged_faces};
 pub use relations::{Nudge, ParallelPair, Relations, SharedPlane, relations};
 pub use section::{

@@ -153,35 +153,13 @@ fn signed(v: f64) -> String {
 }
 
 impl CompareSummary {
-    /// The summary table, close to the concept's illustration.
+    /// The summary table, close to the concept's illustration. Columns are
+    /// as wide as their widest cell.
     pub fn render_text(&self) -> String {
-        let mut out = String::new();
-        out.push_str(&format!(
-            "{}  vs  {}\n",
-            self.model_label, self.reference_label
-        ));
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}{:>20}\n",
-            "", "reference", "model", "delta"
-        ));
         let pct = |r: &Row| match r.percent {
             Some(p) => format!(" ({} %)", signed(p)),
             None => String::new(),
         };
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}{:>20}\n",
-            "volume mm3",
-            f3(self.volume.reference),
-            f3(self.volume.model),
-            format!("{}{}", signed(self.volume.delta), pct(&self.volume))
-        ));
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}{:>20}\n",
-            "area mm2",
-            f3(self.area.reference),
-            f3(self.area.model),
-            signed(self.area.delta)
-        ));
         let sz = |f: &dyn Fn(&Row) -> f64| {
             self.size
                 .iter()
@@ -189,34 +167,84 @@ impl CompareSummary {
                 .collect::<Vec<_>>()
                 .join(" x ")
         };
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}{:>20}\n",
-            "size mm",
-            sz(&|r| r.reference),
-            sz(&|r| r.model),
-            self.size
-                .iter()
-                .map(|r| signed(r.delta))
-                .collect::<Vec<_>>()
-                .join(" ")
-        ));
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}\n",
-            "faces",
-            self.faces_reference.text(),
-            self.faces_model.text()
-        ));
-        let v = |b: bool| if b { "valid" } else { "INVALID" };
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}\n",
-            "validity",
-            v(self.valid_reference),
-            v(self.valid_model)
-        ));
-        out.push_str(&format!(
-            "  {:<13}{:>14}{:>14}\n",
-            "shells", self.shells_reference, self.shells_model
-        ));
+        let v = |b: bool| if b { "valid" } else { "INVALID" }.to_string();
+        let rows: Vec<[String; 4]> = vec![
+            [
+                String::new(),
+                "reference".into(),
+                "model".into(),
+                "delta".into(),
+            ],
+            [
+                "volume mm3".into(),
+                f3(self.volume.reference),
+                f3(self.volume.model),
+                format!("{}{}", signed(self.volume.delta), pct(&self.volume)),
+            ],
+            [
+                "area mm2".into(),
+                f3(self.area.reference),
+                f3(self.area.model),
+                format!("{}{}", signed(self.area.delta), pct(&self.area)),
+            ],
+            [
+                "size mm".into(),
+                sz(&|r| r.reference),
+                sz(&|r| r.model),
+                self.size
+                    .iter()
+                    .map(|r| signed(r.delta))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ],
+            [
+                "faces".into(),
+                self.faces_reference.text(),
+                self.faces_model.text(),
+                {
+                    let d = self.faces_model.total() as i64 - self.faces_reference.total() as i64;
+                    if d > 0 {
+                        format!("+{d}")
+                    } else {
+                        d.to_string()
+                    }
+                },
+            ],
+            [
+                "validity".into(),
+                v(self.valid_reference),
+                v(self.valid_model),
+                String::new(),
+            ],
+            [
+                "shells".into(),
+                self.shells_reference.to_string(),
+                self.shells_model.to_string(),
+                String::new(),
+            ],
+        ];
+        let mut w = [0usize; 4];
+        for r in &rows {
+            for (i, c) in r.iter().enumerate() {
+                w[i] = w[i].max(c.chars().count());
+            }
+        }
+        let mut out = format!("{}  vs  {}\n", self.model_label, self.reference_label);
+        for r in &rows {
+            let line = format!(
+                "  {:<w0$}  {:>w1$}  {:>w2$}  {:>w3$}",
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                w0 = w[0],
+                w1 = w[1],
+                w2 = w[2],
+                w3 = w[3]
+            );
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
         if let (Some(c), Some(a), Some(b)) =
             (self.common, self.model_minus_ref, self.ref_minus_model)
         {

@@ -105,7 +105,7 @@ fn axis_of(s: &Surface) -> Option<(Vec3, String)> {
 }
 
 /// Cluster undirected directions greedily by area (largest first).
-fn directions(faces: &[Face]) -> Vec<Dir> {
+fn directions(faces: &[Face], name: &dyn Fn(u32) -> String) -> Vec<Dir> {
     struct Item {
         v: Vec3,
         area: f64,
@@ -159,9 +159,9 @@ fn directions(faces: &[Face]) -> Vec<Dir> {
             None => {
                 best_area.push(it.area);
                 let desc = if it.axis {
-                    format!("{} on face {}", it.desc, it.index)
+                    format!("{} on {}", it.desc, name(it.index))
                 } else {
-                    format!("plane normal {} on face {}", v3c(it.v), it.index)
+                    format!("plane normal {} on {}", v3c(it.v), name(it.index))
                 };
                 dirs.push(Dir {
                     v: it.v,
@@ -278,7 +278,8 @@ fn round_frame(f: Frame) -> Frame {
 fn best_frame(base: &Mat3, only_about_z: bool) -> Option<Frame> {
     let mut best: Option<(f64, Frame)> = None;
     for g in cube_rotations() {
-        if only_about_z && (g[2][2] - 1.0).abs() > 1e-9 {
+        // an axis is undirected: it may land on +z or -z
+        if only_about_z && (g[2][2].abs() - 1.0).abs() > 1e-9 {
             continue;
         }
         let m = mat_mul(&g, base);
@@ -329,7 +330,47 @@ fn score_frame(faces: &[Face], frame: &Frame) -> (f64, usize, usize) {
 /// axis-driven before plane-driven, then smallest total angle, then evidence
 /// text). Always contains the identity frame unless a better frame equals it.
 pub fn propose_frames(faces: &[Face]) -> Vec<FrameCandidate> {
-    let dirs = directions(faces);
+    propose_named(faces, &|i| format!("face {i}"))
+}
+
+/// [`propose_frames`] over the faces of several solids together; evidence
+/// names faces as `<label> face <index>`.
+pub fn propose_frames_solids(solids: &[crate::types::Solid]) -> Vec<FrameCandidate> {
+    let mut faces = Vec::new();
+    let mut starts: Vec<(u32, &str)> = Vec::new();
+    for s in solids {
+        let base = faces.len() as u32;
+        starts.push((base, s.label.as_str()));
+        faces.extend(s.faces.iter().enumerate().map(|(i, f)| {
+            let mut f = f.clone();
+            f.index = base + i as u32;
+            f.neighbours.clear();
+            f
+        }));
+    }
+    let name = |i: u32| {
+        let k = starts.partition_point(|(b, _)| *b <= i).saturating_sub(1);
+        match starts.get(k) {
+            Some((b, label)) => {
+                let local = solids
+                    .get(k)
+                    .and_then(|s| s.faces.get((i - b) as usize))
+                    .map(|f| f.index)
+                    .unwrap_or(i - b);
+                if solids.len() == 1 {
+                    format!("face {local}")
+                } else {
+                    format!("{label} face {local}")
+                }
+            }
+            None => format!("face {i}"),
+        }
+    };
+    propose_named(&faces, &name)
+}
+
+fn propose_named(faces: &[Face], name: &dyn Fn(u32) -> String) -> Vec<FrameCandidate> {
+    let dirs = directions(faces, name);
     let axis_dirs: Vec<&Dir> = dirs.iter().filter(|d| d.axis).take(6).collect();
     let plane_dirs: Vec<&Dir> = dirs.iter().filter(|d| !d.axis).take(6).collect();
     let mut cands: Vec<FrameCandidate> = Vec::new();
@@ -582,6 +623,38 @@ mod tests {
             "{}",
             c[0].evidence
         );
+    }
+
+    #[test]
+    fn a_tilted_bore_takes_the_smallest_turn() {
+        // A box with a bore along z, turned by -30deg about y: the bore's
+        // axis (undirected) may land on -z, so the smallest turn is 30deg
+        // rather than 210deg.
+        let mut base = box_solid("b", [-15.0, -10.0, -5.0], [15.0, 10.0, 5.0]);
+        base.faces.push(Face {
+            index: 6,
+            surface: Surface::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, -1.0],
+                radius: 1.7,
+                sweep: std::f64::consts::TAU,
+                concave: true,
+            },
+            area: 100.0,
+            centroid: [0.0, 0.0, 0.0],
+            bbox: ([-1.7, -1.7, -5.0], [1.7, 1.7, 5.0]),
+            neighbours: vec![],
+        });
+        let s = rotate_solid(
+            &base,
+            Frame {
+                rx: 0.0,
+                ry: -30.0,
+                rz: 0.0,
+            },
+        );
+        let c = propose_frames(&s.faces);
+        assert_eq!(c[0].frame.to_string(), "0,30,0", "{:?}", c[0]);
     }
 
     #[test]

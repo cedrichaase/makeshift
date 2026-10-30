@@ -1,0 +1,12 @@
+[package]
+name = "makeshift-reverse"
+description = "Reverse engineering analysis on plain data: face grouping, frames, symmetry, relations, comparison summary, section loops and SVG/PNG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Kernel- and evaluator-independent: the CLI hands it plain face tables and
+# section loops (concept docs/design/reverse-engineering.md section 4.1).
+# JSON is written by hand so key order is fixed.
+[dependencies]
+resvg = { version = "0.48", default-features = false }

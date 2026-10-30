@@ -1,0 +1,36 @@
+//! Reverse-engineering analysis on plain data (concept
+//! `docs/design/reverse-engineering.md` section 4.1).
+//!
+//! Kernel- and evaluator-independent: the CLI converts kernel face tables and
+//! section loops into the types of [`types`] and gets grouped faces, frame
+//! proposals, mirror planes, solid relations, comparison summaries and section
+//! analysis/SVG/PNG back, as data plus text and JSON renderers.
+//!
+//! Everything is deterministic (no hash iteration, no RNG, fixed number
+//! formatting: three decimals, six for unit vectors, never `-0.000`) and
+//! panic-free on input-derived data: malformed numbers (NaN, zero vectors)
+//! degrade to "no match" instead of failing.
+
+pub mod fmt;
+pub mod frame;
+pub mod group;
+pub mod relations;
+pub mod section;
+pub mod summary;
+pub mod symmetry;
+pub mod types;
+pub mod vec;
+
+#[cfg(test)]
+mod testutil;
+
+pub use fmt::Json;
+pub use frame::{FrameCandidate, FrameSource, propose_frames};
+pub use group::{FaceGroup, MergedFace, PlaneAngle, group_faces, merged_faces};
+pub use relations::{Nudge, ParallelPair, Relations, SharedPlane, relations};
+pub use section::{
+    LoopInfo, LoopRole, SegInfo, SegKind, SvgOptions, analyse_loops, section_png, section_svg,
+};
+pub use summary::{CompareSummary, TypeCounts, compare_summary};
+pub use symmetry::{MirrorPlane, mirror_planes};
+pub use types::{Face, Frame, Seg, Solid, Surface, SurfaceKind, Vec2, Vec3};

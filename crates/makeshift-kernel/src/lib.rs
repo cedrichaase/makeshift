@@ -12,13 +12,21 @@
 //! - [`occt::OcctKernel`] is the OCCT implementation (C++ facade in `cpp/`).
 //! - [`memo::MemoKernel`] wraps a kernel and reuses op results across
 //!   evaluations (the app's persistent kernel, ADR 0002).
+//! - Reverse engineering (ADR 0008): [`Kernel::read_step`] reads a STEP
+//!   reference from bytes, and [`Kernel::surfaces`], [`Kernel::curves`],
+//!   [`Kernel::section`], [`Kernel::min_distance`], [`Kernel::nearest`],
+//!   [`Kernel::inertia`] and [`Kernel::face_adjacency`] analyse any shape.
+//!   The kernel-independent parts (STEP header, section loops) are in
+//!   [`step`] and [`loops`].
 
 pub mod export;
 mod ffi;
+pub mod loops;
 pub mod memo;
 pub mod mesh;
 pub mod naming;
 pub mod occt;
+pub mod step;
 
 pub use memo::{MemoKernel, MemoStats};
 pub use mesh::Mesh;
@@ -333,6 +341,137 @@ impl std::error::Error for KernelError {}
 
 pub type KResult<T> = Result<T, KernelError>;
 
+/// What [`Kernel::read_step`] read: the solids, the header, and what was
+/// wrong with them.
+#[derive(Clone, Debug)]
+pub struct StepImport {
+    pub solids: Vec<ImportedSolid>,
+    pub header: StepHeader,
+    /// Things worth telling the user that didn't stop the import, e.g. an
+    /// invalid solid (BRepCheck) or a shape without solids.
+    pub warnings: Vec<String>,
+}
+
+/// One solid of a STEP file.
+#[derive(Clone, Debug)]
+pub struct ImportedSolid {
+    /// The solid, with an empty history and no named faces (an import has
+    /// no input shapes, like [`Kernel::make_box`]).
+    pub result: OpResult,
+    /// The name of the product the solid belongs to (the innermost one in
+    /// an assembly), if the file names one.
+    pub product: Option<String>,
+    /// Whether a non-identity placement (assembly or representation
+    /// transform) was applied to the solid.
+    pub placed: bool,
+}
+
+/// The header of a STEP file, as written (empty when missing).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepHeader {
+    /// `FILE_SCHEMA`, e.g. `AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }`.
+    pub schema: String,
+    /// `FILE_NAME`'s originating system.
+    pub originating_system: String,
+    /// The length unit of the shape representations, e.g. `mm` (several,
+    /// comma separated, if they differ). The solids are in mm regardless.
+    pub units: String,
+    /// `FILE_NAME`'s name.
+    pub file_name: String,
+    /// `FILE_NAME`'s time stamp.
+    pub file_date: String,
+}
+
+/// The parameters of one face's surface ([`Kernel::surfaces`]). Angles are
+/// in radians. `concave` means the material is outside the surface (a
+/// bore, an inside fillet); convex surfaces are bosses and rounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Surface {
+    /// `origin` is the point of the plane nearest the world origin;
+    /// `normal` points out of the material.
+    Plane { origin: Vec3, normal: Vec3 },
+    /// `origin` is the point of the axis nearest the world origin; `axis`
+    /// is a unit vector whose first nonzero component is positive. `sweep`
+    /// is the face's angular extent (2π for a full cylinder).
+    Cylinder {
+        origin: Vec3,
+        axis: Vec3,
+        radius: f64,
+        sweep: f64,
+        concave: bool,
+    },
+    /// `axis` points from the apex into the cone (the way it opens).
+    Cone {
+        apex: Vec3,
+        axis: Vec3,
+        half_angle: f64,
+        concave: bool,
+    },
+    Sphere {
+        center: Vec3,
+        radius: f64,
+        concave: bool,
+    },
+    /// `axis` canonicalised as for [`Surface::Cylinder`].
+    Torus {
+        center: Vec3,
+        axis: Vec3,
+        major: f64,
+        minor: f64,
+        concave: bool,
+    },
+    /// B-spline, Bézier, revolution, extrusion, offset, …: OCCT's
+    /// `GeomAbs_SurfaceType` code.
+    Other { kind: i32 },
+}
+
+/// The parameters of one edge's curve ([`Kernel::curves`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve {
+    Line {
+        p0: Vec3,
+        p1: Vec3,
+    },
+    /// A circle or arc: it runs counter-clockwise about `axis` (the
+    /// circle's own axis, not canonicalised) for `sweep` radians.
+    Circle {
+        center: Vec3,
+        axis: Vec3,
+        radius: f64,
+        sweep: f64,
+    },
+    /// Any other curve: OCCT's `GeomAbs_CurveType` code, or -1 for a
+    /// degenerated edge (the apex of a cone).
+    Other {
+        kind: i32,
+    },
+}
+
+/// Volume properties ([`Kernel::inertia`]), for a density of 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inertia {
+    /// The volume in mm³.
+    pub mass: f64,
+    /// The centre of mass.
+    pub center: Vec3,
+    /// Principal axes of inertia through `center`, unit vectors whose first
+    /// nonzero component is positive, in the order of `moments`.
+    pub axes: [Vec3; 3],
+    /// Principal moments of inertia (mm⁵), ascending.
+    pub moments: [f64; 3],
+}
+
+/// Largest STEP file [`Kernel::read_step`] accepts.
+pub const STEP_SIZE_LIMIT: usize = 50 * 1024 * 1024;
+
+/// The error of a [`Kernel`] method this kernel doesn't have.
+pub fn unsupported(op: &'static str, what: &str) -> KernelError {
+    KernelError {
+        op,
+        message: format!("unsupported: {what}"),
+    }
+}
+
 /// The geometry kernel interface. No kernel types leak past it.
 pub trait Kernel {
     /// Axis-aligned box with its minimum corner at `origin`.
@@ -458,4 +597,84 @@ pub trait Kernel {
     /// shape)`, as bytes. The same shapes give byte-identical output: the
     /// header carries fixed values instead of a time stamp or user name.
     fn write_step(&self, parts: &[(String, ShapeId)]) -> KResult<Vec<u8>>;
+
+    // --- reverse engineering (ADR 0008): reading and analysing references
+
+    /// Parse a STEP file (AP203/AP214/AP242) from bytes. One entry per
+    /// solid, in file order (assemblies and compounds exploded, placements
+    /// applied), converted to millimetres. Each solid is checked
+    /// (BRepCheck); an invalid one is a warning, not an error. The bytes
+    /// are untrusted: files over [`STEP_SIZE_LIMIT`] are refused, malformed
+    /// ones give an error, and [`Kernel::cancelled`] stops the import.
+    fn read_step(&mut self, bytes: &[u8]) -> KResult<StepImport> {
+        let _ = bytes;
+        Err(unsupported("read_step", "STEP import"))
+    }
+    /// Surface parameters, one per face in [`Kernel::faces`] order.
+    fn surfaces(&self, s: ShapeId) -> KResult<Vec<Surface>> {
+        let _ = s;
+        Err(unsupported("surfaces", "surfaces"))
+    }
+    /// Curve parameters, one per edge in [`Kernel::edges`] order.
+    fn curves(&self, s: ShapeId) -> KResult<Vec<Curve>> {
+        let _ = s;
+        Err(unsupported("curves", "curves"))
+    }
+    /// The planar section of `s` by `plane`, as closed loops in the plane's
+    /// `(u, v)` frame (`u = plane.u_axis`, `v = normal × u_axis`).
+    ///
+    /// Lines are [`Seg::Line`] and circular arcs [`Seg::Arc`] with tag `""`;
+    /// any other curve is sampled into short lines tagged `"sampled"`.
+    /// Loops are sorted by descending enclosed area (ties by start point);
+    /// each starts at its lexicographically smallest point. Outer loops run
+    /// counter-clockwise, holes (loops inside an odd number of others)
+    /// clockwise. A chain that doesn't close (not expected for a valid
+    /// solid) comes last, as found, with its first segment tagged `"open"`.
+    fn section(&self, s: ShapeId, plane: &Plane) -> KResult<Vec<Vec<Seg>>> {
+        let _ = (s, plane);
+        Err(unsupported("section", "section"))
+    }
+    /// The minimum distance between `a` and `b`, as up to `n` pairs of
+    /// closest points `(distance, on a, on b)`, sorted by distance, then by
+    /// the points' coordinates.
+    fn min_distance(&self, a: ShapeId, b: ShapeId, n: usize) -> KResult<Vec<(f64, Vec3, Vec3)>> {
+        let _ = (a, b, n);
+        Err(unsupported("min_distance", "min_distance"))
+    }
+    /// For each point: the exact (unsigned) distance to the boundary of `s`
+    /// and the face it reaches (ties go to the lower face index).
+    fn nearest(&self, s: ShapeId, points: &[Vec3]) -> KResult<Vec<(f64, FaceIdx)>> {
+        let _ = (s, points);
+        Err(unsupported("nearest", "nearest"))
+    }
+    /// Volume, centre of mass and principal axes.
+    fn inertia(&self, s: ShapeId) -> KResult<Inertia> {
+        let _ = s;
+        Err(unsupported("inertia", "inertia"))
+    }
+    /// For each face, the sorted faces that share an edge with it.
+    fn face_adjacency(&self, s: ShapeId) -> KResult<Vec<Vec<FaceIdx>>> {
+        let _ = s;
+        Err(unsupported("face_adjacency", "face_adjacency"))
+    }
+    /// The number of distinct shells (closed or open) in `s`.
+    fn shell_count(&self, s: ShapeId) -> KResult<u32> {
+        let _ = s;
+        Err(unsupported("shell_count", "shell_count"))
+    }
+}
+
+/// A unit vector whose first nonzero component (beyond 1e-12) is positive.
+pub(crate) fn canonical_dir(v: Vec3) -> Vec3 {
+    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if n < 1e-300 {
+        return [0.0; 3];
+    }
+    let mut d = [v[0] / n, v[1] / n, v[2] / n];
+    if let Some(&c) = d.iter().find(|c| c.abs() > 1e-12)
+        && c < 0.0
+    {
+        d = [-d[0], -d[1], -d[2]];
+    }
+    d.map(|c| if c == 0.0 { 0.0 } else { c })
 }

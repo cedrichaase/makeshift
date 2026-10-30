@@ -748,6 +748,10 @@ impl Kernel for OcctKernel {
         Ok(ffi::solid_count(self.get(s, "solid_count")?))
     }
 
+    fn shell_count(&self, s: ShapeId) -> KResult<u32> {
+        Ok(ffi::shell_count(self.get(s, "shell_count")?))
+    }
+
     fn volume(&self, s: ShapeId) -> KResult<f64> {
         Ok(ffi::volume(self.get(s, "volume")?))
     }
@@ -832,5 +836,278 @@ impl Kernel for OcctKernel {
         }
         let names: Vec<String> = parts.iter().map(|(n, _)| n.clone()).collect();
         ffi::write_step(&list, &names).map_err(err("step"))
+    }
+
+    fn read_step(&mut self, bytes: &[u8]) -> KResult<StepImport> {
+        const OP: &str = "read_step";
+        if bytes.len() > STEP_SIZE_LIMIT {
+            return Err(KernelError {
+                op: OP,
+                message: format!(
+                    "STEP file too large: {} bytes (limit {} MB)",
+                    bytes.len(),
+                    STEP_SIZE_LIMIT >> 20
+                ),
+            });
+        }
+        let cancelled = || KernelError {
+            op: OP,
+            message: "cancelled".into(),
+        };
+        if self.cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let mut header = crate::step::parse_header(bytes);
+        let mut info = ffi::StepReadInfo::default();
+        let mut shapes = ffi::read_step(bytes, &self.cancel, &mut info).map_err(err(OP))?;
+        header.units = info
+            .units
+            .split(',')
+            .filter(|u| !u.is_empty())
+            .map(crate::step::unit_name)
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut warnings = info.warnings;
+        let n = ffi::shape_vec_len(&shapes) as usize;
+        let mut solids: Vec<ImportedSolid> = Vec::with_capacity(n);
+        for i in 0..n {
+            if self.cancel.is_cancelled() {
+                for s in std::mem::take(&mut solids) {
+                    self.release(s.result.shape);
+                }
+                return Err(cancelled());
+            }
+            let sh = ffi::shape_vec_take(shapes.pin_mut(), i as u32).map_err(err(OP))?;
+            if !ffi::is_valid(&sh) {
+                warnings.push(format!("solid {} is not valid (BRepCheck failed)", i + 1));
+            }
+            let product = info
+                .has_product
+                .get(i)
+                .copied()
+                .unwrap_or(false)
+                .then(|| info.products.get(i).cloned())
+                .flatten();
+            solids.push(ImportedSolid {
+                result: OpResult {
+                    shape: self.insert(sh),
+                    history: History::default(),
+                    named: vec![],
+                },
+                product,
+                placed: info.placed.get(i).copied().unwrap_or(false),
+            });
+        }
+        if solids.is_empty() {
+            return Err(KernelError {
+                op: OP,
+                message: match warnings.first() {
+                    Some(w) => format!("STEP import: the file has no solids ({w})"),
+                    None => "STEP import: the file has no solids".into(),
+                },
+            });
+        }
+        Ok(StepImport {
+            solids,
+            header,
+            warnings,
+        })
+    }
+
+    fn surfaces(&self, s: ShapeId) -> KResult<Vec<Surface>> {
+        let raw = ffi::surfaces(self.get(s, "surfaces")?).map_err(err("surfaces"))?;
+        Ok(raw.into_iter().map(surface).collect())
+    }
+
+    fn curves(&self, s: ShapeId) -> KResult<Vec<Curve>> {
+        let raw = ffi::curves(self.get(s, "curves")?).map_err(err("curves"))?;
+        Ok(raw
+            .into_iter()
+            .map(|c| match c.kind {
+                0 => Curve::Line {
+                    p0: nz(a3(c.p0)),
+                    p1: nz(a3(c.p1)),
+                },
+                1 => Curve::Circle {
+                    center: nz(a3(c.center)),
+                    axis: nz(unit(a3(c.axis))),
+                    radius: c.radius,
+                    sweep: c.sweep,
+                },
+                k => Curve::Other { kind: k },
+            })
+            .collect())
+    }
+
+    fn section(&self, s: ShapeId, plane: &Plane) -> KResult<Vec<Vec<Seg>>> {
+        let n = unit(plane.normal);
+        let u0 = plane.u_axis;
+        let u = unit(sub(u0, scale(n, dot(n, u0))));
+        if dot(n, n) < 0.5 || dot(u, u) < 0.5 {
+            return Err(KernelError {
+                op: "section",
+                message: "section: the plane's normal and u axis must be independent".into(),
+            });
+        }
+        let v = cross(n, u);
+        let mut out = ffi::SectionOut::default();
+        ffi::section(self.get(s, "section")?, v3(plane.origin), v3(n), &mut out)
+            .map_err(err("section"))?;
+        let to2 = |p: ffi::V3| {
+            let d = sub(a3(p), plane.origin);
+            [dot(d, u), dot(d, v)]
+        };
+        let vertices: Vec<Vec2> = out.vertices.iter().map(|&p| to2(p)).collect();
+        let idx = |i: i32| (i >= 0).then_some(i as usize);
+        let mut pieces = Vec::with_capacity(out.kinds.len());
+        for (k, &kind) in out.kinds.iter().enumerate() {
+            let (lo, hi) = (out.offsets[k] as usize, out.offsets[k + 1] as usize);
+            pieces.push(crate::loops::Piece {
+                kind: match kind {
+                    0 => crate::loops::PieceKind::Line,
+                    1 => crate::loops::PieceKind::Arc,
+                    _ => crate::loops::PieceKind::Sampled,
+                },
+                points: out.points[lo..hi].iter().map(|&p| to2(p)).collect(),
+                v0: idx(out.v0[k]),
+                v1: idx(out.v1[k]),
+            });
+        }
+        Ok(crate::loops::chain(&vertices, &pieces))
+    }
+
+    fn min_distance(&self, a: ShapeId, b: ShapeId, n: usize) -> KResult<Vec<(f64, Vec3, Vec3)>> {
+        let raw = ffi::min_distance(self.get(a, "min_distance")?, self.get(b, "min_distance")?)
+            .map_err(err("min_distance"))?;
+        let mut v: Vec<(f64, Vec3, Vec3)> =
+            raw.into_iter().map(|p| (p.d, a3(p.a), a3(p.b))).collect();
+        let key = |x: &(f64, Vec3, Vec3)| [x.0, x.1[0], x.1[1], x.1[2], x.2[0], x.2[1], x.2[2]];
+        v.sort_by(|x, y| {
+            key(x)
+                .iter()
+                .zip(key(y).iter())
+                .map(|(p, q)| p.total_cmp(q))
+                .find(|o| o.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        v.dedup_by(|x, y| key(x) == key(y));
+        v.truncate(n);
+        Ok(v)
+    }
+
+    fn nearest(&self, s: ShapeId, points: &[Vec3]) -> KResult<Vec<(f64, FaceIdx)>> {
+        let pts: Vec<ffi::V3> = points.iter().map(|&p| v3(p)).collect();
+        let raw = ffi::nearest(self.get(s, "nearest")?, &pts).map_err(err("nearest"))?;
+        raw.into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                if r.ok {
+                    Ok((r.d, r.face))
+                } else {
+                    Err(KernelError {
+                        op: "nearest",
+                        message: format!("nearest: no distance found for point {i}"),
+                    })
+                }
+            })
+            .collect()
+    }
+
+    fn inertia(&self, s: ShapeId) -> KResult<Inertia> {
+        let r = ffi::inertia(self.get(s, "inertia")?).map_err(err("inertia"))?;
+        let mut pairs = [(r.m1, r.a1), (r.m2, r.a2), (r.m3, r.a3)];
+        pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
+        Ok(Inertia {
+            mass: r.mass,
+            center: nz(a3(r.center)),
+            axes: pairs.map(|(_, a)| canonical_dir(a3(a))),
+            moments: pairs.map(|(m, _)| m),
+        })
+    }
+
+    fn face_adjacency(&self, s: ShapeId) -> KResult<Vec<Vec<FaceIdx>>> {
+        let mut offsets = Vec::new();
+        let flat = ffi::face_adjacency(self.get(s, "face_adjacency")?, &mut offsets)
+            .map_err(err("face_adjacency"))?;
+        Ok(offsets
+            .windows(2)
+            .map(|w| flat[w[0] as usize..w[1] as usize].to_vec())
+            .collect())
+    }
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn scale(a: Vec3, k: f64) -> Vec3 {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: Vec3) -> Vec3 {
+    let n = dot(a, a).sqrt();
+    if n < 1e-300 {
+        [0.0; 3]
+    } else {
+        scale(a, 1.0 / n)
+    }
+}
+/// The point of the line through `p` along unit `d` nearest the origin.
+fn foot(p: Vec3, d: Vec3) -> Vec3 {
+    sub(p, scale(d, dot(p, d)))
+}
+
+/// No negative zeros in results (they would print as `-0`).
+fn nz(v: Vec3) -> Vec3 {
+    v.map(|c| if c == 0.0 { 0.0 } else { c })
+}
+
+fn surface(s: ffi::SurfaceOut) -> Surface {
+    let (a, b) = (nz(a3(s.a)), a3(s.b));
+    match s.kind {
+        0 => {
+            let n = nz(unit(b));
+            Surface::Plane {
+                origin: nz(scale(n, dot(a, n))),
+                normal: n,
+            }
+        }
+        1 => {
+            let axis = canonical_dir(b);
+            Surface::Cylinder {
+                origin: nz(foot(a, axis)),
+                axis,
+                radius: s.r1,
+                sweep: s.sweep,
+                concave: s.concave,
+            }
+        }
+        2 => Surface::Cone {
+            apex: a,
+            axis: nz(unit(b)),
+            half_angle: s.r1,
+            concave: s.concave,
+        },
+        3 => Surface::Sphere {
+            center: a,
+            radius: s.r1,
+            concave: s.concave,
+        },
+        4 => Surface::Torus {
+            center: a,
+            axis: canonical_dir(b),
+            major: s.r1,
+            minor: s.r2,
+            concave: s.concave,
+        },
+        k => Surface::Other { kind: k },
     }
 }

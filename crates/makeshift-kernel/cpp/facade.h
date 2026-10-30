@@ -93,6 +93,7 @@ rust::Vec<FaceInfo> face_infos(const Shape& s, FaceInfoCache& cache);
 rust::Vec<EdgeInfo> edge_infos(const Shape& s);
 rust::Vec<uint32_t> face_edges(const Shape& s, uint32_t face);
 uint32_t solid_count(const Shape& s);
+uint32_t shell_count(const Shape& s);
 double volume(const Shape& s);
 double surface_area(const Shape& s);
 bool is_valid(const Shape& s);
@@ -103,5 +104,34 @@ rust::Vec<double> face_distances(const Shape& s, rust::Slice<const uint32_t> fac
 std::unique_ptr<Shape> revolve_faces(const Shape& s, rust::Slice<const uint32_t> faces, V3 axis_origin,
                                      V3 axis_dir, double angle, rust::Vec<NamedFaces>& named);
 rust::Vec<uint8_t> write_step(const ShapeList& list, rust::Slice<const rust::String> names);
+
+// STEP import and analysis queries (reverse engineering, ADR 0008)
+struct StepReadInfo;
+struct SurfaceOut;
+struct CurveOut;
+struct SectionOut;
+struct DistPair;
+struct Nearest;
+struct InertiaOut;
+
+// Shapes owned by the facade until Rust takes them one by one.
+class ShapeVec {
+ public:
+  ShapeVec();
+  ~ShapeVec();
+  std::vector<std::unique_ptr<Shape>> items;
+};
+uint32_t shape_vec_len(const ShapeVec& v);
+std::unique_ptr<Shape> shape_vec_take(ShapeVec& v, uint32_t i);
+
+std::unique_ptr<ShapeVec> read_step(rust::Slice<const uint8_t> bytes, const Cancel& cancel,
+                                    StepReadInfo& info);
+rust::Vec<SurfaceOut> surfaces(const Shape& s);
+rust::Vec<CurveOut> curves(const Shape& s);
+void section(const Shape& s, V3 origin, V3 normal, SectionOut& out);
+rust::Vec<DistPair> min_distance(const Shape& a, const Shape& b);
+rust::Vec<Nearest> nearest(const Shape& s, rust::Slice<const V3> points);
+InertiaOut inertia(const Shape& s);
+rust::Vec<uint32_t> face_adjacency(const Shape& s, rust::Vec<uint32_t>& offsets);
 
 }  // namespace makeshift

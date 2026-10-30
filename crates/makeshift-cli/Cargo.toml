@@ -16,5 +16,6 @@ makeshift-eval = { path = "../makeshift-eval" }
 makeshift-make = { path = "../makeshift-make" }
 makeshift-kernel = { path = "../makeshift-kernel" }
 makeshift-freehand = { path = "../makeshift-freehand" }
+makeshift-reverse = { path = "../makeshift-reverse" }
 codespan-reporting = "0.13"
 serde_json = "1"

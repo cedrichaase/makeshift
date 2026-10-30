@@ -117,7 +117,7 @@ For item 1:
 ## Consequences
 
 - `tools/step-probe/` can be retired once `inspect`, `section` and
-  `compare` reproduce its numbers.
+  `compare` reproduce its numbers. (Done 2026-10-30, phase 1.)
 - Removing the `reference` statement later would break files that use
   it; that is why it needs the user. Because it has no geometric
   effect, it could at worst be made a no-op with a deprecation warning.

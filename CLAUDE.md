@@ -25,7 +25,7 @@ Read before changing behaviour:
 | `app/` | Tauri 2 + TypeScript/Vite + CodeMirror 6 + three.js. `app/src-tauri` is a **standalone crate**, not in the root workspace; it renders with `makeshift-eval` (`model.rs`, macOS only) |
 | `examples/*.shift` | the corpus: golden tests, and they must always parse and be fmt-clean |
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
-| `docs/design/` | interaction concept: what the viewport does vs. what stays in code, desktop and iPad (`interaction.md`); reverse-engineering tool suite concept, from a STEP reference to a parametric `.shift` (`reverse-engineering.md`, ADR 0008 proposed) |
+| `docs/design/` | interaction concept: what the viewport does vs. what stays in code, desktop and iPad (`interaction.md`); reverse-engineering tool suite concept, from a STEP reference to a parametric `.shift` (`reverse-engineering.md`, ADR 0008 accepted) |
 | `docs/research/` | kernel comparison and spike, fasteners, evaluator notes, UI spike |
 | `tools/step-probe/` | stand-alone OCCT probes for reading a STEP reference (face dump, bbox in a rotated frame, sections, clearance); a stopgap until makeshift inspects STEP itself, see `docs/research/reverse-engineering-step.md` |
 | `tools/shiftcheck.py` | original Python checker, superseded by `makeshift check`; kept for reference |

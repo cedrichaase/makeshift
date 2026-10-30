@@ -11,6 +11,20 @@ yet, so changes are grouped by date until 0.1.0.
   exported body, the exact B-rep volume, surface area, bounding box (OCCT
   optimal box) and size, solid and face counts and validity, with three
   decimals; `--json` gives a stable array. New `Kernel::surface_area`.
+- **Corpus example `25_rear_light_clamp`**: a screwless two-part mount
+  for a clip-on bike rear light on a 13.5mm tube, re-modelled from a STEP
+  reference and within 0.03 % of its volumes and 0.01mm of its extents.
+  The clamp carries an undercut slot for the light's clip, cut by a helper
+  body built in the slot's own frame and rotated into place; the cap's
+  flanges snap into pockets on the clamp's sides. The clip's dimensions
+  are `clip_*` params to check with calipers. Both parts are in print
+  poses; there is no `make` (the reference's sharp tips and 16mm bridge
+  break the FDM rules). No existing example changed.
+- **`tools/step-probe/`**: small stand-alone OCCT programs (face dump,
+  tight bbox in a rotated frame, planar sections, clearance between two
+  solids) used to read the STEP reference for example 25. A stopgap until
+  makeshift can inspect STEP itself; `docs/research/reverse-engineering-step.md`
+  logs the job and lists the tooling it lacked.
 - **Corpus example `24_climbing_hold`**: a bolt-on climbing jug, about
   100 x 90 x 58mm, for an M10 bolt. A drafted mound with a filleted rim and
   a scoop cut across it whose lip overhangs, a bolt hole with a head and

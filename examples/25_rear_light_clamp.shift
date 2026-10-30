@@ -16,13 +16,16 @@ makeshift 0.1
 # 16mm bridge), and the cap lies on its flat outer face with its bore and
 # flanges up. Shows: a side profile from computed corners, a helper body
 # rotated into place, arcs chained to lines in a sketch, macros building
-# each side of a mirrored joint in a helper body of its own, and two print
-# poses.
+# each side of a mirrored joint, and two print poses. The model matches the
+# reference to 0.03 % in volume and 0.01mm in extents;
+# docs/research/reverse-engineering-step.md compares them and logs how the
+# model was derived.
 
 ## Tube diameter; both half bores are this size
 param tube_d = 13.5mm
 ## Angle between the tube and the light's rear face
 param tube_angle = 30deg
+## Width of both parts, across the tube (along y)
 param width = 22mm
 ## Wall of the cap outside the bore
 param cap_wall = 4mm
@@ -54,11 +57,15 @@ param clip_r = 2mm
 param flange_t = 1.5mm
 ## Length of the flanges, from the cap's split face
 param flange_len = 10mm
+## Width of the flanges, along the tube
 param flange_w = 10mm
 ## Position of the flanges along the tube, from the middle of the cap
 param latch_z = 2.23mm
+## How far each hook stands off its flange
 param hook_h = 1mm
+## Length of each hook, from its catch to the tip of its ramp
 param hook_len = 2mm
+## Width of each hook, along the tube
 param hook_w = 4mm
 ## Clearance around the flanges and hooks in their pockets and slots
 param snap_fit = 0.1mm
@@ -173,14 +180,17 @@ def socket s: number
         round: 1mm
   extrude slot by: -s * (hook_h + 0.5mm)
 
-# One flange of the cap with its hook, on the side `s`. It starts 3mm inside
-# the cap, so that its rounded root corners are hidden in the cap's material.
-def flange s: number
-  sketch fl on: xz.offset(-s * width / 2)
-    rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
-  extrude fl by: s * flange_t
+# The cap's flanges, on +y and -y. Each starts 3mm inside the cap, so that
+# its rounded corners there are hidden in the cap's material.
+sketch flange_pos on: xz.offset(-width / 2)
+  rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
 
-  # The lead-in on the inside of the tip
+sketch flange_neg on: xz.offset(width / 2)
+  rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
+
+# The tip of one flange, on the side `s`: a lead-in on its inside, and the
+# hook, a 30deg ramp towards the tip and a square catch
+def flange_tip s: number
   sketch lead on: xy
     polyline
         points: [
@@ -192,7 +202,6 @@ def flange s: number
         closed: true
   cut lead depth: through
 
-  # The hook, a 30deg ramp towards the tip and a square catch
   sketch hook on: xy.offset(latch_z - hook_w / 2)
     polyline
         points: [
@@ -204,20 +213,14 @@ def flange s: number
         closed: true
   extrude hook by: hook_w
 
-# Helpers: the pockets and slots on each side, and the cap's flanges. A body
-# of two mirrored halves would be two disjoint solids (a warning), so each
-# side is its own body. Not exported.
+# Helpers: the pockets and slots on each side. A body of two mirrored halves
+# would be two disjoint solids (a warning), so each side is its own body.
+# Not exported.
 body sockets_pos
   socket s: 1
 
 body sockets_neg
   socket s: -1
-
-body latch_pos
-  flange s: 1
-
-body latch_neg
-  flange s: -1
 
 body clamp
   c = extrude clamp_side by: width symmetric: true
@@ -243,11 +246,12 @@ body cap
   ends = k.side(cap_top) + k.side(cap_bottom)
   fillet ends.edges.except(edge(ends, k.side(cap_split))) r: 1mm
   subtract tube
-  join latch_pos
-  join latch_neg
+  fp = extrude flange_pos by: flange_t
+  fn = extrude flange_neg by: -flange_t
+  flange_tip s: 1
+  flange_tip s: -1
   # The flanges' roots
-  root = cap.edges.parallel(z).near((0, width / 2 - flange_t, latch_z))
-  fillet root + cap.edges.parallel(z).near((0, flange_t - width / 2, latch_z)) r: 1mm
+  fillet edge(k.side(cap_split), fp.end + fn.end) r: 1mm
 
   # Print pose: on the flat outer face, beside the clamp
   rotate by: (0, -90deg, 0)

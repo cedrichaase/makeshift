@@ -1,3 +1,4 @@
+// faces FILE [ROT_Y_DEG [x]]: per-solid summary and one line per face, after rotating about world Y
 #include <STEPControl_Reader.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopExp.hxx>
@@ -40,8 +41,9 @@ void rep(const char*n,const TopoDS_Shape&s){
   else if(t==4){gp_Torus c=sa.Torus();gp_Pnt o=c.Location();gp_Dir ax=c.Axis().Direction();printf("R=%.3f r=%.3f axis=(%.3f %.3f %.3f) loc=(%.3f %.3f %.3f) ",c.MajorRadius(),c.MinorRadius(),ax.X(),ax.Y(),ax.Z(),o.X(),o.Y(),o.Z());}
   printf("bb=[%.2f %.2f %.2f]-[%.2f %.2f %.2f]\n",x0,y0,z0,x1,y1,z1);}
 }
-int main(int c,char**v){STEPControl_Reader r;if(r.ReadFile(v[1])!=IFSelect_RetDone)return 1;r.TransferRoots();TopoDS_Shape s=r.OneShape();{gp_Trsf t;t.SetRotation(gp_Ax1(gp_Pnt(0,0,0),gp_Dir(0,1,0)),-30*M_PI/180);s=BRepBuilderAPI_Transform(s,t,true).Shape();}
- rep("whole",s);int k=0;for(TopExp_Explorer ex(s,TopAbs_SOLID);ex.More();ex.Next()){char n[20];sprintf(n,"solid%d",++k);if(c<3)rep(n,ex.Current());}
+int main(int c,char**v){STEPControl_Reader r;if(r.ReadFile(v[1])!=IFSelect_RetDone)return 1;r.TransferRoots();TopoDS_Shape s=r.OneShape();
+ double rot=c>2?atof(v[2]):0;if(rot!=0){gp_Trsf t;t.SetRotation(gp_Ax1(gp_Pnt(0,0,0),gp_Dir(0,1,0)),rot*M_PI/180);s=BRepBuilderAPI_Transform(s,t,true).Shape();}
+ rep("whole",s);int k=0;for(TopExp_Explorer ex(s,TopAbs_SOLID);ex.More();ex.Next()){char n[20];sprintf(n,"solid%d",++k);if(c<4)rep(n,ex.Current());}
  if(k==2){TopExp_Explorer e1(s,TopAbs_SOLID);TopoDS_Shape a=e1.Current();e1.Next();TopoDS_Shape b=e1.Current();
   BRepExtrema_DistShapeShape d(a,b);d.Perform();printf("## min dist between solids %.5f\n",d.Value());
   BRepAlgoAPI_Common cm(a,b);GProp_GProps p;BRepGProp::VolumeProperties(cm.Shape(),p);printf("## common volume %.5f\n",p.Mass());}

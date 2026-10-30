@@ -270,10 +270,7 @@ pub fn compare(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             ("schema", Json::str("makeshift.compare/2")),
             ("model", Json::str(m.name.clone())),
             ("pass", Json::Bool(pass)),
-            (
-                "comparisons",
-                Json::Arr(outs.iter().map(|o| to_json(o, &m)).collect()),
-            ),
+            ("comparisons", Json::Arr(outs.iter().map(to_json).collect())),
         ]);
         print!("{}", j.render());
     } else {
@@ -872,8 +869,7 @@ pub fn render_text(o: &Outcome) -> String {
     out
 }
 
-pub fn to_json(o: &Outcome, m: &Loaded) -> Json {
-    let _ = m;
+pub fn to_json(o: &Outcome) -> Json {
     Json::obj(vec![
         ("body", Json::str(o.job.label.clone())),
         (

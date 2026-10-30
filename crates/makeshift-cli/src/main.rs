@@ -3,16 +3,16 @@
 //! ```text
 //! makeshift fmt [--check] [--stdout] FILES...
 //! makeshift fmt --suggest-refs [--write] FILES...
-//! makeshift check FILES...
+//! makeshift check [--references] FILES...
 //! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
 //! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! makeshift measure FILE [--json] [-D name=value]...
 //! makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
-//! makeshift inspect FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz] [--faces | --group] [--nudge] [--json] [-D name=value]...
+//! makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz [--ref-of MODEL.shift [--ref-body NAME]]] [--faces | --group] [--nudge] [--json] [-D name=value]...
 //! makeshift section FILE [--solid N | --body NAME] [--frame ..] --plane xy|xz|yz --at OFFSET [--against FILE2 ..] [--svg OUT] [--png OUT [--width PX]] [--json]
-//! makeshift compare MODEL [--body NAME] --ref REF.step [--solid N] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--json]
+//! makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--deviation [--tol L] [--except REF]...] [--faces] [--heatmap OUT.3mf] [--json]
 //! ```
 
 mod check;
@@ -47,13 +47,16 @@ Usage:
       Evaluate each file and, for every fragile pick (`face_near`,
       `edge_near`, spec §8), propose the most stable reference that names
       the same faces or edges. With --write, apply them and format.
-  makeshift check FILES...
+  makeshift check [--references] FILES...
       Report syntax errors and undefined names. A file that uses
       manufacturing intent (requirements, a target, `make`, `for:`, spec
       §16) is also evaluated, and for each body its derived material (or
       stock) and settings, the process's design rules (minimum wall,
       overhangs, plate thickness) and every requirement's status are
-      printed.
+      printed. With --references, every `reference` statement (spec §7.2)
+      whose file is there is compared as `compare --deviation` does and
+      fails beyond its `tol:`; a missing file is a warning. Without it,
+      reference files are never read.
   makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
       Evaluate FILE and list what its literals probably mean, best first:
       rewrites that state the relationship (a rect flush with another one,
@@ -98,7 +101,8 @@ Usage:
       each `make`'s derived material (or stock) and settings into it as
       labels instead, so a new material table or profile can't change
       them; the result is verified by evaluation.
-  makeshift inspect FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz]
+  makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
+                    [--ref-of MODEL.shift [--ref-body NAME]]
                     [--faces | --group] [--nudge] [--json] [-D name=value]...
       What a STEP file's solids (or a .shift file's exported bodies, or
       --body NAME) are made of: the STEP header, per solid volume, area,
@@ -109,9 +113,12 @@ Usage:
       interference volume, and with --nudge the common volume when the
       second moves by +-0.04..1 mm along x and z). --frame turns the input
       first, as `rotate by: (rx, ry, rz)` in degrees; --frame auto proposes
-      frames that square the faces and uses the best. STEP solids and .shift
-      bodies print in the same schema, so the outputs diff.
-  makeshift section FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz]
+      frames that square the faces and uses the best; --frame ref takes a
+      .shift file's bodies as they are at their `reference` statement, and
+      a STEP file's solid placed as the statement of --ref-of MODEL.shift
+      (--ref-body NAME when it has several) places it. STEP solids and
+      .shift bodies print in the same schema, so the outputs diff.
+  makeshift section FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     --plane xy|xz|yz --at OFFSET [--against FILE2
                     [--against-solid M | --against-body B] [--against-frame ..]]
                     [--svg OUT.svg] [--png OUT.png [--width PX]] [--json]
@@ -119,15 +126,31 @@ Usage:
       its normal (as `xz.offset(OFFSET)`), as closed loops of lines and
       arcs in the plane's sketch coordinates (spec §6.2): outer loops
       counter-clockwise, holes after. --svg / --png draw it (with --against,
-      both sections and their difference hatched). Nothing is written
-      unless an output path is given.
-  makeshift compare MODEL [--body NAME] --ref REF.step [--solid N]
-                    [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--json]
-      Compare a body (or a STEP solid, --model-solid N) with a reference
-      solid turned by --ref-frame (as `rotate by:`) and then moved by
-      --ref-move: volume, area, size, face counts by type (coplanar splits
-      merged), validity, and the common volume with model-ref and
-      ref-model. Phase 1 prints the summary only (exit 0).
+      both sections and their difference hatched). --frame ref, with
+      --ref-of/--ref-body (and --against-ref-of/--against-ref-body), as for
+      inspect. Nothing is written unless an output path is given.
+  makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]]
+                    [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary]
+                    [--deviation [--tol L] [--except REF]...] [--faces]
+                    [--heatmap OUT.3mf] [--json] [-D name=value]...
+      Compare each body that has a `reference` statement (spec §7.2; --body
+      picks one) with the solid it names: the body as it is at the
+      statement against the solid turned by `rotate:` and moved by `move:`.
+      --ref, --solid, --ref-frame (as `rotate by:`), --ref-move and --tol
+      override the statement; without a statement, --ref is needed and the
+      final body (or a STEP solid, --model-solid N) is compared. Prints
+      volume, area, size, face counts by type (coplanar splits merged),
+      validity, and the common volume with model-ref and ref-model.
+      --deviation also samples both surfaces, prints the signed distances
+      both ways (histogram, p50/p95/p99, max re-measured exactly) and the
+      regions over the tolerance (--tol, else the statement's `tol:`, else
+      0.05mm) by face: the model face as a stable reference with the line
+      that made it, and the reference face. It fails (exit 1) when a region
+      outside the excepted faces (the statement's `except:`, --except with
+      a face reference or a face index) is over the tolerance. --faces
+      matches faces by type and parameters. --heatmap writes the model's
+      mesh coloured by deviation (blue -tol, white, red +tol) as a separate
+      debug 3MF, never into an export. --json gives makeshift.compare/2.
 
 Machine and service profiles (`fdm via: \"creality/k1\"`, `service via:
 \"generic/sls-pa12\"`) are looked up in profiles/

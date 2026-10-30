@@ -127,7 +127,7 @@ relations                                    (world frame)
 | cap faces | 46 (27 P, 15 C, 4 B-spline) | same | 46 (27, 15, 4), 118 edges |
 | cap size | 29.277 × 22.006 × 20.753 | same | 29.274 × 22.000 × 20.750 |
 | min distance (log 1.1.6) | 0.0394 | `inspect --nudge` | 0.039 (points 0.034 apart in x, 0.020 in z: 0.0394) |
-| split faces 1 mm apart | x = −15.25 / −14.25 | `inspect` relations | `d = 14.250 / 15.250, 1.000 apart` (world frame, normal ±(0.866, 0, 0.5)) |
+| split faces 1 mm apart | x = −15.25 / −14.25 (tube frame) | `inspect --frame 0,-30,0` relations | `solid 1 face 0 x = -14.250 / solid 2 face 26 x = -15.250, 1.000 apart (opposed)`; min distance there 0.039 between (-10.350, 9.400, -22.663) and (-10.311, 9.400, -22.663) |
 | shared top plane | n (0.143, 0, 0.990), d 0 | `inspect` relations | same, solid 1 face 7 / solid 2 face 31 |
 | model side | 11030.94 / 4335.60; 4208.04 / 2540.98; 78 and 50 faces | `inspect examples/25…shift` | 11030.942 / 4335.596; 4208.044 / 2540.982; 78 and 50 (46 merged) |
 

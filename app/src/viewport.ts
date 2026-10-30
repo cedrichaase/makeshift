@@ -53,7 +53,7 @@ import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
 import { dragEdit } from "./face-push";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
-import { WheelClassifier } from "./wheel";
+import { WheelClassifier, notchZoomFactor, pinchZoomFactor } from "./wheel";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import { facePrism } from "./prism";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
@@ -1062,9 +1062,9 @@ export class Viewport {
       timeStamp: e.timeStamp,
     });
     if (e.ctrlKey) {
-      this.rig.zoom(Math.exp(dy * 0.01), ndc); // trackpad pinch (Chromium/WebKitGTK)
+      this.rig.zoom(pinchZoomFactor(dy), ndc); // trackpad pinch (Chromium/WebKitGTK)
     } else if (kind.kind === "mouse") {
-      this.rig.zoom(Math.exp(kind.notches * 0.15), ndc); // about 16% per notch
+      this.rig.zoom(notchZoomFactor(kind.notches), ndc); // about 8% per notch
     } else if (e.shiftKey) {
       this.rig.pan(-dx, -dy, this.renderer.domElement.clientHeight);
     } else {

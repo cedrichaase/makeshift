@@ -6,6 +6,11 @@ yet, so changes are grouped by date until 0.1.0.
 
 ## [Unreleased]
 
+### Changed
+- Viewport zoom is finer: a mouse-wheel notch zooms about 8% (was 16%) and a
+  trackpad pinch half as far per event. Touch pinch is unchanged (it tracks
+  the fingers 1:1).
+
 ### Added
 - **`makeshift measure FILE [--json] [-D name=value]...`**: prints, for each
   exported body, the exact B-rep volume, surface area, bounding box (OCCT

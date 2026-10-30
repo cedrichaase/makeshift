@@ -19,6 +19,15 @@
 export const MAC_NOTCH_PX = 4.000244140625;
 const STREAM_GAP_MS = 250;
 
+/** Zoom exponent per mouse-wheel notch (was 0.15, ×1.16; now ×1.08). */
+export const ZOOM_PER_NOTCH = 0.08;
+/** Zoom exponent per pixel of a ctrl+wheel trackpad pinch (was 0.01). */
+export const ZOOM_PER_PINCH_PX = 0.005;
+
+/** Camera zoom factor (< 1 zooms in) for a wheel notch count or pinch delta. */
+export const notchZoomFactor = (notches: number): number => Math.exp(notches * ZOOM_PER_NOTCH);
+export const pinchZoomFactor = (dy: number): number => Math.exp(dy * ZOOM_PER_PINCH_PX);
+
 export interface WheelSample {
   deltaX: number;
   deltaY: number;

@@ -10,16 +10,23 @@
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
 //! makeshift measure FILE [--json] [-D name=value]...
 //! makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
+//! makeshift inspect FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz] [--faces | --group] [--nudge] [--json] [-D name=value]...
+//! makeshift section FILE [--solid N | --body NAME] [--frame ..] --plane xy|xz|yz --at OFFSET [--against FILE2 ..] [--svg OUT] [--png OUT [--width PX]] [--json]
+//! makeshift compare MODEL [--body NAME] --ref REF.step [--solid N] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--json]
 //! ```
 
 mod check;
+mod compare;
 mod freehand;
+mod inspect;
 mod intents;
 mod make;
 mod measure;
+mod reference;
 mod remedies;
 mod render;
 mod report;
+mod section;
 mod suggest;
 
 use std::io::{IsTerminal, Read, Write};
@@ -91,6 +98,36 @@ Usage:
       each `make`'s derived material (or stock) and settings into it as
       labels instead, so a new material table or profile can't change
       them; the result is verified by evaluation.
+  makeshift inspect FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz]
+                    [--faces | --group] [--nudge] [--json] [-D name=value]...
+      What a STEP file's solids (or a .shift file's exported bodies, or
+      --body NAME) are made of: the STEP header, per solid volume, area,
+      bbox, centre of mass, counts and validity, and mirror planes; faces
+      one per line (--faces) or grouped by type and parameters with
+      coplanar splits merged (--group); with two or more, relations of the
+      first two (shared planes, parallel faces, minimum distance,
+      interference volume, and with --nudge the common volume when the
+      second moves by +-0.04..1 mm along x and z). --frame turns the input
+      first, as `rotate by: (rx, ry, rz)` in degrees; --frame auto proposes
+      frames that square the faces and uses the best. STEP solids and .shift
+      bodies print in the same schema, so the outputs diff.
+  makeshift section FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz]
+                    --plane xy|xz|yz --at OFFSET [--against FILE2
+                    [--against-solid M | --against-body B] [--against-frame ..]]
+                    [--svg OUT.svg] [--png OUT.png [--width PX]] [--json]
+      The section by the plane `xy`, `xz` or `yz` offset by OFFSET mm along
+      its normal (as `xz.offset(OFFSET)`), as closed loops of lines and
+      arcs in the plane's sketch coordinates (spec §6.2): outer loops
+      counter-clockwise, holes after. --svg / --png draw it (with --against,
+      both sections and their difference hatched). Nothing is written
+      unless an output path is given.
+  makeshift compare MODEL [--body NAME] --ref REF.step [--solid N]
+                    [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--json]
+      Compare a body (or a STEP solid, --model-solid N) with a reference
+      solid turned by --ref-frame (as `rotate by:`) and then moved by
+      --ref-move: volume, area, size, face counts by type (coplanar splits
+      merged), validity, and the common volume with model-ref and
+      ref-model. Phase 1 prints the summary only (exit 0).
 
 Machine and service profiles (`fdm via: \"creality/k1\"`, `service via:
 \"generic/sls-pa12\"`) are looked up in profiles/
@@ -116,6 +153,25 @@ fn main() -> ExitCode {
         "render" => render::render(rest, &mut reporter),
         "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
+        "inspect" | "section" | "compare" => {
+            let r = match cmd.as_str() {
+                "inspect" => inspect::inspect(rest, &mut reporter),
+                "section" => section::section(rest, &mut reporter),
+                _ => compare::compare(rest, &mut reporter),
+            };
+            return match r {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) | Err(reference::CliError::Failed) => ExitCode::from(1),
+                Err(reference::CliError::Usage(m)) => {
+                    eprintln!("error: {m}\n\n{USAGE}");
+                    ExitCode::from(2)
+                }
+                Err(reference::CliError::Io(m)) => {
+                    eprintln!("error: {m}");
+                    ExitCode::from(2)
+                }
+            };
+        }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;

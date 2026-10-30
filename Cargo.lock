@@ -319,6 +319,7 @@ dependencies = [
  "makeshift-freehand",
  "makeshift-kernel",
  "makeshift-make",
+ "makeshift-reverse",
  "makeshift-syntax",
  "serde_json",
 ]

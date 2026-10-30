@@ -755,3 +755,25 @@ fn coaster() {
     bbox(r.mesh("plaque"), [38.0, -22.0, 0.0], [82.0, 22.0, 3.2]);
     assert_eq!(r.k.solid_count(r.body("plaque")).unwrap(), 1);
 }
+
+#[test]
+fn rear_light_clamp() {
+    let r = render("25_rear_light_clamp.shift", &[]);
+    // Re-modelled from a reference of 11028.3 and 4207.9 mm3; the model is
+    // within 0.03 % of it. The extents are the reference's in the same
+    // print poses, to 0.01 mm.
+    close(r.volume("clamp"), 11028.3, 3e-4);
+    close(r.volume("cap"), 4207.9, 1e-4);
+    close(r.volume("clamp"), 11030.94, 1e-5);
+    close(r.volume("cap"), 4208.04, 1e-5);
+    bbox(r.mesh("clamp"), [-17.74, -11.0, 0.0], [14.39, 11.0, 29.91]);
+    bbox(r.mesh("cap"), [-16.80, -43.0, 0.0], [12.48, -21.0, 20.75]);
+    // The tube, the clip's slot and the snap joint are helper bodies: only
+    // the two parts are exported, each one solid
+    let mut exported: Vec<&str> = r.meshes.iter().map(|(n, _)| n.as_str()).collect();
+    exported.sort();
+    assert_eq!(exported, ["cap", "clamp"]);
+    for b in ["clamp", "cap"] {
+        assert_eq!(r.k.solid_count(r.body(b)).unwrap(), 1, "{b}");
+    }
+}

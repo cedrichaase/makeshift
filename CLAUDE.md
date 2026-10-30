@@ -27,6 +27,7 @@ Read before changing behaviour:
 | `docs/decisions/` | ADRs. Add one for any decision that is hard to reverse |
 | `docs/design/` | interaction concept: what the viewport does vs. what stays in code, desktop and iPad (`interaction.md`) |
 | `docs/research/` | kernel comparison and spike, fasteners, evaluator notes, UI spike |
+| `tools/step-probe/` | stand-alone OCCT probes for reading a STEP reference (face dump, bbox in a rotated frame, sections, clearance); a stopgap until makeshift inspects STEP itself, see `docs/research/reverse-engineering-step.md` |
 | `tools/shiftcheck.py` | original Python checker, superseded by `makeshift check`; kept for reference |
 
 ## Commands

@@ -1,0 +1,265 @@
+makeshift 0.1
+
+# Rear-light clamp for a 13.5mm tube, in two printed parts and without
+# screws. Re-modelled from a STEP reference of a mount for a Sigma NYTE
+# CLIP light. The clamp's rear face carries an undercut slot that the
+# light's clip slides into from the top. The cap is the other half of the
+# bore. Its two flanges slide into pockets on the clamp's sides, and their
+# hooks snap into slots in the pocket floors.
+#
+# Modelled in the tube's frame: the tube runs along z through the origin,
+# x points from the cap towards the light, and z = 0 is the middle of the
+# cap. The light's rear face is turned by `tube_angle` about y, so its
+# slot is cut by a helper body built in the slot's own frame and then
+# rotated into place. Both parts end in their print poses, side by side:
+# the clamp lies on its rear face (the lips on the bed and the slot floor a
+# 16mm bridge), and the cap lies on its flat outer face with its bore and
+# flanges up. Shows: a side profile from computed corners, a helper body
+# rotated into place, arcs chained to lines in a sketch, macros building
+# each side of a mirrored joint, and two print poses. The model matches the
+# reference to 0.03 % in volume and 0.01mm in extents;
+# docs/research/reverse-engineering-step.md compares them and logs how the
+# model was derived.
+
+## Tube diameter; both half bores are this size
+param tube_d = 13.5mm
+## Angle between the tube and the light's rear face
+param tube_angle = 30deg
+## Width of both parts, across the tube (along y)
+param width = 22mm
+## Wall of the cap outside the bore
+param cap_wall = 4mm
+## Length of the cap's flat outer face along the tube
+param cap_len = 25mm
+## Gap between the two halves. The cap can close this far onto the tube
+param gap = 1mm
+## Height of the light's rear face
+param rail_h = 30mm
+
+# The light's clip. Sigma publishes no dimensions, so these are measured
+# from the reference model. Check them with calipers against your light.
+## Width of the undercut channel behind the lips
+param clip_slot_w = 16mm
+## Depth of the channel floor below the rear face
+param clip_slot_d = 4.7mm
+## Thickness of the lips the clip hooks behind
+param clip_lip_t = 1.2mm
+## Gap between the lips
+param clip_opening = 8.5mm
+## Length of the entry window at the top, where the lips stop
+param clip_window = 5.325mm
+## Radius of the window's corners
+param clip_r = 2mm
+
+# The snap joint. Each flange is pushed into a pocket in the clamp's side.
+# Its hook rides up the pocket floor and drops into a slot.
+## Thickness of the cap's flanges
+param flange_t = 1.5mm
+## Length of the flanges, from the cap's split face
+param flange_len = 10mm
+## Width of the flanges, along the tube
+param flange_w = 10mm
+## Position of the flanges along the tube, from the middle of the cap
+param latch_z = 2.23mm
+## How far each hook stands off its flange
+param hook_h = 1mm
+## Length of each hook, from its catch to the tip of its ramp
+param hook_len = 2mm
+## Width of each hook, along the tube
+param hook_w = 4mm
+## Clearance around the flanges and hooks in their pockets and slots
+param snap_fit = 0.1mm
+## Play of each hook against its slot's wall when the cap is open by `gap`
+param snap_play = 0.04mm
+
+cap_x = tube_d / 2 + cap_wall  # the cap's outer face is at x = -cap_x
+cap_round = 6.5mm
+# The light's top rear corner, from the tube axis, and the slope of the top
+# face, which runs from there to the top of the cap's outer face
+rail_x = tube_d / 2 + 8.5mm
+rail_z = 22.892mm
+top_slope = (rail_z - cap_len / 2) / (rail_x + cap_x)
+# The bottom of the cap is tilted from square to the tube by `cap_tilt`.
+# The clamp's foot is tilted from square to the rear face by `foot_tilt`
+cap_tilt = 1.274deg
+foot_tilt = 6.883deg
+bot_slope = tan(cap_tilt)
+foot_slope = tan(tube_angle - foot_tilt)
+
+def top_z x: length = cap_len / 2 + (x + cap_x) * top_slope
+def bot_z x: length = -cap_len / 2 + (x + cap_x) * bot_slope
+
+# Corners of the rear face, and where the foot meets the cap's bottom line
+rail_top = (rail_x, rail_z)
+rail_bottom = (rail_x + rail_h * sin(tube_angle), rail_z - rail_h * cos(tube_angle))
+foot_dz = rail_bottom.y - foot_slope * rail_bottom.x + cap_len / 2 - cap_x * bot_slope
+foot_x = foot_dz / (bot_slope - foot_slope)
+foot_corner = (foot_x, bot_z(x: foot_x))
+
+# Side profiles (u = x, v = z), extruded across the width
+sketch clamp_side on: xz
+  top = line from: (gap, top_z(x: gap)) to: rail_top
+  rear = line from: top.end to: rail_bottom
+  foot = line from: rear.end to: foot_corner
+  base = line from: foot.end to: (gap, bot_z(x: gap))
+  split = line from: base.end to: top.start
+
+sketch cap_side on: xz
+  cap_top = line from: (0, top_z(x: 0)) to: (-cap_x, cap_len / 2)
+  outer = line from: cap_top.end to: (-cap_x, -cap_len / 2)
+  cap_bottom = line from: outer.end to: (0, bot_z(x: 0))
+  cap_split = line from: cap_bottom.end to: cap_top.start
+
+# Helper: the tube, which both halves are cut by. Not exported.
+body tube
+  cylinder d: tube_d h: 80mm at: (0, 0, -40mm)
+  rotate by: (0, 0, 90deg)
+
+# Helper: the clip's slot, built in its own frame (x out of the rear face,
+# z up it, origin at its top rear corner) and turned into the tube's frame.
+# Not exported. First the T-shaped channel and the gap between the lips,
+# along the whole face.
+body channel
+  sketch tee on: xy.offset(-rail_h - 3mm)
+    rect at: (-clip_slot_d, 0) size: (clip_slot_d - clip_lip_t, clip_slot_w) anchor: left
+    rect at: (-clip_lip_t - 0.5mm, 0) size: (clip_lip_t + 1.5mm, clip_opening) anchor: left
+  t = extrude tee by: rail_h + 7mm
+
+  # Then the entry window at the top, where the lips stop, seen from
+  # behind (u = y, v = z). Its corners are `clip_r`, and the lips' corners
+  # meet them in an S of two tangent arcs.
+  wo = clip_opening / 2
+  wc = clip_slot_w / 2
+  dy = wc - wo - 2 * clip_r
+  dz = sqrt(4 * clip_r * clip_r - dy * dy)
+  z2 = clip_r - clip_window
+  z1 = z2 - dz
+  a = atan2(dz, dy)
+  sketch window on: yz.offset(-clip_lip_t)
+    l1 = line from: (wo, -rail_h - 3mm) to: (wo, z1)
+    arc r: clip_r at: (wo + clip_r, z1) start: a end: 180deg
+    arc r: clip_r at: (wc - clip_r, z2) start: a + 180deg end: 360deg
+    l2 = line from: (wc, z2) to: (wc, 3mm)
+    l3 = line from: l2.end to: (-wc, 3mm)
+    l4 = line from: l3.end to: (-wc, z2)
+    arc r: clip_r at: (clip_r - wc, z2) start: 180deg end: 360deg - a
+    arc r: clip_r at: (-wo - clip_r, z1) start: 0deg end: 180deg - a
+    l5 = line from: (-wo, z1) to: (-wo, l1.start.y)
+    l6 = line from: l5.end to: l1.start
+  extrude window by: clip_lip_t + 1mm
+
+  # Moving the lower end 1mm further out changes nothing on the clamp, but
+  # `push` merges the coplanar faces the window left on the channel's
+  # walls, so the slot's walls come out as single faces.
+  push t.start by: 1mm
+  rotate by: (0, -tube_angle, 0)
+  move by: (rail_x, 0, rail_z)
+
+# The hooks sit behind a 20deg lead-in at the flange's tip, then 1mm of
+# flat: the catch is where the clamp's slot begins.
+lead_in = 0.75mm / tan(20deg)
+hook_catch = flange_len - lead_in - 1mm - hook_len
+
+# One pocket and its slot for the hook, on the side `s` of the clamp (s is
+# 1 for +y and -1 for -y). A pocket runs from the clamp's split face to
+# `gap` past the flange's tip.
+def socket s: number
+  sketch pocket on: xz.offset(-s * (width / 2 - flange_t - snap_fit))
+    rect
+        at: (gap + flange_len, latch_z)
+        size: (flange_len + 3mm, flange_w + 1mm)
+        anchor: right
+        round: 2mm
+  extrude pocket by: -s * (flange_t + snap_fit + 1mm)
+
+  sketch slot on: xz.offset(-s * (width / 2 - flange_t - snap_fit - hook_h))
+    rect
+        at: (hook_catch - snap_play + gap, latch_z)
+        size: (hook_len + gap, hook_w + 4mm)
+        anchor: left
+        round: 1mm
+  extrude slot by: -s * (hook_h + 0.5mm)
+
+# The cap's flanges, on +y and -y. Each starts 3mm inside the cap, so that
+# its rounded corners there are hidden in the cap's material.
+sketch flange_pos on: xz.offset(-width / 2)
+  rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
+
+sketch flange_neg on: xz.offset(width / 2)
+  rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
+
+# The tip of one flange, on the side `s`: a lead-in on its inside, and the
+# hook, a 30deg ramp towards the tip and a square catch
+def flange_tip s: number
+  sketch lead on: xy
+    polyline
+        points: [
+          (flange_len - lead_in, s * (width / 2 - flange_t)),
+          (flange_len + 1mm, s * (width / 2 - flange_t + (lead_in + 1mm) * tan(20deg))),
+          (flange_len + 1mm, s * (width / 2 - flange_t - 1mm)),
+          (flange_len - lead_in, s * (width / 2 - flange_t - 1mm)),
+        ]
+        closed: true
+  cut lead depth: through
+
+  sketch hook on: xy.offset(latch_z - hook_w / 2)
+    polyline
+        points: [
+          (hook_catch, s * (width / 2 - flange_t)),
+          (hook_catch, s * (width / 2 - flange_t - hook_h)),
+          (hook_catch + hook_len - hook_h / tan(30deg), s * (width / 2 - flange_t - hook_h)),
+          (hook_catch + hook_len, s * (width / 2 - flange_t)),
+        ]
+        closed: true
+  extrude hook by: hook_w
+
+# Helpers: the pockets and slots on each side. A body of two mirrored halves
+# would be two disjoint solids (a warning), so each side is its own body.
+# Not exported.
+body sockets_pos
+  socket s: 1
+
+body sockets_neg
+  socket s: -1
+
+body clamp
+  c = extrude clamp_side by: width symmetric: true
+  # Rounded before anything is cut into the top: filleting these edges after
+  # the 0.5mm fillet along the slot floor leaves an invalid solid
+  fillet edge(c.side(top), c.start + c.end) r: 1mm
+  bend = fillet edge(c.side(foot), c.side(base)) r: 2mm
+  subtract channel
+  fillet edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end) r: 1mm
+  fillet c.side(rear).edges r: 0.5mm
+
+  subtract sockets_pos
+  subtract sockets_neg
+  subtract tube
+
+  # Print pose: on the rear face
+  rotate by: (0, 90deg + tube_angle, 0)
+  move by: (0, 0, rail_x * cos(tube_angle) + rail_z * sin(tube_angle))
+
+body cap
+  k = extrude cap_side by: width symmetric: true
+  fillet edge(k.side(outer), k.start + k.end) r: cap_round
+  ends = k.side(cap_top) + k.side(cap_bottom)
+  fillet ends.edges.except(edge(ends, k.side(cap_split))) r: 1mm
+  subtract tube
+  fp = extrude flange_pos by: flange_t
+  fn = extrude flange_neg by: -flange_t
+  flange_tip s: 1
+  flange_tip s: -1
+  # The flanges' roots
+  fillet edge(k.side(cap_split), fp.end + fn.end) r: 1mm
+
+  # Print pose: on the flat outer face, beside the clamp
+  rotate by: (0, -90deg, 0)
+  move by: (0, -width - 10mm, cap_x)
+
+# Both parts on one plate. There is no `make`: this is the geometry of a
+# reference model, whose tips are sharper than an FDM printer's rules allow
+# (a split face meets the rounded top at 0.06mm) and whose slot floor bridges
+# 16mm. Print the clamp as posed here with support under the slot floor,
+# in PETG.
+export [clamp, cap] file: "rear_light_clamp.3mf"

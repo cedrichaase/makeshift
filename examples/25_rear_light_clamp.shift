@@ -15,10 +15,9 @@ makeshift 0.1
 # the clamp lies on its rear face (the lips on the bed and the slot floor a
 # 16mm bridge), and the cap lies on its flat outer face with its bore and
 # flanges up. Shows: a side profile from computed corners, a helper body
-# rotated into place, arcs chained to lines in a sketch, helper bodies
-# mirrored and subtracted or joined, and two print poses.
-
-printer = fdm materials: [petg]
+# rotated into place, arcs chained to lines in a sketch, macros building
+# each side of a mirrored joint in a helper body of its own, and two print
+# poses.
 
 ## Tube diameter; both half bores are this size
 param tube_d = 13.5mm
@@ -115,10 +114,7 @@ body tube
 # along the whole face.
 body channel
   sketch tee on: xy.offset(-rail_h - 3mm)
-    rect
-        at: (-clip_slot_d, 0)
-        size: (clip_slot_d - clip_lip_t, clip_slot_w)
-        anchor: left
+    rect at: (-clip_slot_d, 0) size: (clip_slot_d - clip_lip_t, clip_slot_w) anchor: left
     rect at: (-clip_lip_t - 0.5mm, 0) size: (clip_lip_t + 1.5mm, clip_opening) anchor: left
   t = extrude tee by: rail_h + 7mm
 
@@ -134,13 +130,13 @@ body channel
   a = atan2(dz, dy)
   sketch window on: yz.offset(-clip_lip_t)
     l1 = line from: (wo, -rail_h - 3mm) to: (wo, z1)
-    arc at: (wo + clip_r, z1) r: clip_r start: a end: 180deg
-    arc at: (wc - clip_r, z2) r: clip_r start: a + 180deg end: 360deg
+    arc r: clip_r at: (wo + clip_r, z1) start: a end: 180deg
+    arc r: clip_r at: (wc - clip_r, z2) start: a + 180deg end: 360deg
     l2 = line from: (wc, z2) to: (wc, 3mm)
     l3 = line from: l2.end to: (-wc, 3mm)
     l4 = line from: l3.end to: (-wc, z2)
-    arc at: (clip_r - wc, z2) r: clip_r start: 180deg end: 360deg - a
-    arc at: (-wo - clip_r, z1) r: clip_r start: 0deg end: 180deg - a
+    arc r: clip_r at: (clip_r - wc, z2) start: 180deg end: 360deg - a
+    arc r: clip_r at: (-wo - clip_r, z1) start: 0deg end: 180deg - a
     l5 = line from: (-wo, z1) to: (-wo, l1.start.y)
     l6 = line from: l5.end to: l1.start
   extrude window by: clip_lip_t + 1mm
@@ -157,41 +153,41 @@ body channel
 lead_in = 0.75mm / tan(20deg)
 hook_catch = flange_len - lead_in - 1mm - hook_len
 
-# Helper: the pockets for the flanges and the slots for the hooks. Each
-# pocket runs from the clamp's split face to `gap` past the flange's tip.
-body sockets
-  sketch pocket on: xz.offset(-(width / 2 - flange_t - snap_fit))
+# One pocket and its slot for the hook, on the side `s` of the clamp (s is
+# 1 for +y and -1 for -y). A pocket runs from the clamp's split face to
+# `gap` past the flange's tip.
+def socket s: number
+  sketch pocket on: xz.offset(-s * (width / 2 - flange_t - snap_fit))
     rect
         at: (gap + flange_len, latch_z)
         size: (flange_len + 3mm, flange_w + 1mm)
         anchor: right
         round: 2mm
-  extrude pocket by: -(flange_t + snap_fit + 1mm)
+  extrude pocket by: -s * (flange_t + snap_fit + 1mm)
 
-  sketch slot on: xz.offset(-(width / 2 - flange_t - snap_fit - hook_h))
+  sketch slot on: xz.offset(-s * (width / 2 - flange_t - snap_fit - hook_h))
     rect
         at: (hook_catch - snap_play + gap, latch_z)
         size: (hook_len + gap, hook_w + 4mm)
         anchor: left
         round: 1mm
-  extrude slot by: -(hook_h + 0.5mm)
-  mirror plane: xz
+  extrude slot by: -s * (hook_h + 0.5mm)
 
-# Helper: the cap's two flanges with their hooks. Not exported.
-body latch
-  sketch fl on: xz.offset(-width / 2)
-    plate = rect at: (0, latch_z) size: (flange_len, flange_w) anchor: left
-  f = extrude fl by: flange_t
-  fillet edge(f.side(plate.right), f.side(plate.top) + f.side(plate.bottom)) r: 2mm
+# One flange of the cap with its hook, on the side `s`. It starts 3mm inside
+# the cap, so that its rounded root corners are hidden in the cap's material.
+def flange s: number
+  sketch fl on: xz.offset(-s * width / 2)
+    rect at: (-3mm, latch_z) size: (flange_len + 3mm, flange_w) anchor: left round: 2mm
+  extrude fl by: s * flange_t
 
   # The lead-in on the inside of the tip
   sketch lead on: xy
     polyline
         points: [
-          (flange_len - lead_in, width / 2 - flange_t),
-          (flange_len + 1mm, width / 2 - flange_t + (lead_in + 1mm) * tan(20deg)),
-          (flange_len + 1mm, width / 2 - flange_t - 1mm),
-          (flange_len - lead_in, width / 2 - flange_t - 1mm),
+          (flange_len - lead_in, s * (width / 2 - flange_t)),
+          (flange_len + 1mm, s * (width / 2 - flange_t + (lead_in + 1mm) * tan(20deg))),
+          (flange_len + 1mm, s * (width / 2 - flange_t - 1mm)),
+          (flange_len - lead_in, s * (width / 2 - flange_t - 1mm)),
         ]
         closed: true
   cut lead depth: through
@@ -200,28 +196,41 @@ body latch
   sketch hook on: xy.offset(latch_z - hook_w / 2)
     polyline
         points: [
-          (hook_catch, width / 2 - flange_t),
-          (hook_catch, width / 2 - flange_t - hook_h),
-          (hook_catch + hook_len - hook_h / tan(30deg), width / 2 - flange_t - hook_h),
-          (hook_catch + hook_len, width / 2 - flange_t),
+          (hook_catch, s * (width / 2 - flange_t)),
+          (hook_catch, s * (width / 2 - flange_t - hook_h)),
+          (hook_catch + hook_len - hook_h / tan(30deg), s * (width / 2 - flange_t - hook_h)),
+          (hook_catch + hook_len, s * (width / 2 - flange_t)),
         ]
         closed: true
   extrude hook by: hook_w
-  mirror plane: xz
+
+# Helpers: the pockets and slots on each side, and the cap's flanges. A body
+# of two mirrored halves would be two disjoint solids (a warning), so each
+# side is its own body. Not exported.
+body sockets_pos
+  socket s: 1
+
+body sockets_neg
+  socket s: -1
+
+body latch_pos
+  flange s: 1
+
+body latch_neg
+  flange s: -1
 
 body clamp
   c = extrude clamp_side by: width symmetric: true
+  # Rounded before anything is cut into the top: filleting these edges after
+  # the 0.5mm fillet along the slot floor leaves an invalid solid
+  fillet edge(c.side(top), c.start + c.end) r: 1mm
   bend = fillet edge(c.side(foot), c.side(base)) r: 2mm
   subtract channel
-
-  slot_floor = clamp.faces.where(normal: (cos(tube_angle), 0, sin(tube_angle)))
-  fillet edge(c.side(top), slot_floor.except(c.side(rear))) r: 0.5mm
-  sides = clamp.faces.where(normal: y) + clamp.faces.where(normal: -y)
-  fillet edge(c.side(top), sides) + edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end)
-      r: 1mm
+  fillet edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end) r: 1mm
   fillet c.side(rear).edges r: 0.5mm
 
-  subtract sockets
+  subtract sockets_pos
+  subtract sockets_neg
   subtract tube
 
   # Print pose: on the rear face
@@ -234,7 +243,8 @@ body cap
   ends = k.side(cap_top) + k.side(cap_bottom)
   fillet ends.edges.except(edge(ends, k.side(cap_split))) r: 1mm
   subtract tube
-  join latch
+  join latch_pos
+  join latch_neg
   # The flanges' roots
   root = cap.edges.parallel(z).near((0, width / 2 - flange_t, latch_z))
   fillet root + cap.edges.parallel(z).near((0, flange_t - width / 2, latch_z)) r: 1mm
@@ -243,8 +253,9 @@ body cap
   rotate by: (0, -90deg, 0)
   move by: (0, -width - 10mm, cap_x)
 
-# Both parts on one plate; each `make` also writes its part with slicer settings
+# Both parts on one plate. There is no `make`: this is the geometry of a
+# reference model, whose tips are sharper than an FDM printer's rules allow
+# (a split face meets the rounded top at 0.06mm) and whose slot floor bridges
+# 16mm. Print the clamp as posed here with support under the slot floor,
+# in PETG.
 export [clamp, cap] file: "rear_light_clamp.3mf"
-
-make clamp with: printer
-make cap with: printer

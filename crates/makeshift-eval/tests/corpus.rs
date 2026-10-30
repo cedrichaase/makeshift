@@ -755,3 +755,16 @@ fn coaster() {
     bbox(r.mesh("plaque"), [38.0, -22.0, 0.0], [82.0, 22.0, 3.2]);
     assert_eq!(r.k.solid_count(r.body("plaque")).unwrap(), 1);
 }
+
+#[test]
+fn rear_light_clamp() {
+    let r = render("25_rear_light_clamp.shift", &[]);
+    // Re-modelled from a reference of 11028 and 4208 mm3 in 83 and 46 faces;
+    // the extents are the reference's in the same print poses
+    close(r.volume("clamp"), 11028.3, 0.01);
+    close(r.volume("cap"), 4207.9, 0.002);
+    close(r.volume("clamp"), 11030.3, 1e-4);
+    close(r.volume("cap"), 4208.04, 1e-4);
+    bbox(r.mesh("clamp"), [-17.74, -11.0, 0.0], [14.39, 11.0, 29.91]);
+    bbox(r.mesh("cap"), [-16.80, -43.0, 0.0], [12.48, -21.0, 20.75]);
+}

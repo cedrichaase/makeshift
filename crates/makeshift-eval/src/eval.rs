@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use makeshift_kernel::naming::Timeline;
-use makeshift_kernel::{Kernel, ShapeId, Vec2, Vec3};
+use makeshift_kernel::{Kernel, ShapeId, Transform, Vec2, Vec3};
 use makeshift_syntax::ast::{self, AstNode, Expr, Stmt};
 use makeshift_syntax::signatures::{SignatureKind, signature};
 use makeshift_syntax::{LineIndex, SyntaxKind, SyntaxNode, TextRange, did_you_mean};
@@ -314,6 +314,10 @@ pub(crate) struct Evaluator<'a> {
     pub link_errors: Vec<Diagnostic>,
     /// The intent report, built at the end of the run.
     pub intent: makeshift_make::Report,
+    /// `reference` statements (§7.2), in evaluation order.
+    pub(crate) references: Vec<crate::reference::ReferenceRec>,
+    /// The transforms of each `move` / `rotate` step, by (body, step).
+    pub(crate) rigid_steps: std::collections::BTreeMap<(usize, usize), Vec<Transform>>,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -584,6 +588,8 @@ impl<'a> Evaluator<'a> {
             links: Vec::new(),
             link_errors: Vec::new(),
             intent: Default::default(),
+            references: Vec::new(),
+            rigid_steps: Default::default(),
         }
     }
 
@@ -1787,6 +1793,7 @@ impl<'a> Evaluator<'a> {
                 return self.bear(args);
             }
             "make" => return self.make(args),
+            "reference" => return self.reference(args),
             _ => {}
         }
         match sig.map(|s| s.kind) {

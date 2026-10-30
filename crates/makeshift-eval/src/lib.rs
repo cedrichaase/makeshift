@@ -26,6 +26,7 @@ mod offset;
 pub mod pin;
 mod pocket;
 pub mod provenance;
+pub mod reference;
 pub mod refwriter;
 pub mod remedy;
 pub mod render;
@@ -45,6 +46,7 @@ pub use eval::{
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;
+pub use reference::{AfterStep, ExceptRef, ReferenceDecl};
 use std::collections::{BTreeMap, HashMap};
 
 /// One evaluated body.
@@ -102,6 +104,10 @@ pub struct Outcome {
     /// The `make` statements (spec §16.3), in source order: what `render`
     /// writes for them.
     pub makes: Vec<manufacture::MakeReq>,
+    /// The `reference` statements (spec §7.2), in evaluation order: what
+    /// `compare` and `check --references` compare. Recorded only; no file
+    /// was read.
+    pub references: Vec<reference::ReferenceDecl>,
 }
 
 /// Whether a reference is a face or an edge set.
@@ -369,6 +375,7 @@ fn run(
         });
     }
     let makes = ev.make_reqs();
+    let references = ev.reference_decls();
     Ok((
         Outcome {
             refs: ev.final_refs(),
@@ -395,6 +402,7 @@ fn run(
             profile_dir: opts.profile_dir.clone(),
             intent: std::mem::take(&mut ev.intent),
             makes,
+            references,
         },
         std::mem::take(&mut ev.probe_results),
     ))

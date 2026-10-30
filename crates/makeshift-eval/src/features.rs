@@ -1772,7 +1772,7 @@ impl Evaluator<'_> {
         if ts.is_empty() {
             ts.push(Transform::Translate([0.0; 3]));
         }
-        for t in ts {
+        for &t in &ts {
             let res = self
                 .k
                 .transform(cur, t)
@@ -1780,7 +1780,9 @@ impl Evaluator<'_> {
             cur = res.shape;
             c.unary(res);
         }
-        self.commit(body, c, op, args, vec![])
+        let v = self.commit(body, c, op, args, vec![])?;
+        self.note_rigid(body, ts);
+        Ok(v)
     }
 
     /// `scale by: k` or `by: (kx, ky, kz)`, about the world origin like

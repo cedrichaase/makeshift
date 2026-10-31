@@ -966,7 +966,7 @@ ground truth for fidelity *and* intent.
 | **1. Read** | K (read STEP, surfaces, curves, section, distances, inertia); T1 `inspect` (no decode/features); T2 `section` (text, SVG, PNG, overlay); T3 `compare --summary` with `--ref`/`--ref-frame` flags | the probes retire; an agent can do log 1.1 and the "Result" table alone | `inspect` and `compare --summary` reproduce every number in the log's "Result" table; step-probe README points to the commands |
 | **2. Locate** | T4 deviation and `--faces`; T5 `reference` statement (if D1 = C) and `check --references`; T6 `align`; T7 `explain`; T8 failure diagnostics; T9 lint and tool-body warning | "where is it wrong" in the model's own references; alignment in one call; golden tests as a statement | the 0.1 mm pocket shift of log 2.8 is reported as a region on the socket faces; example 25's golden test becomes `check --references` (where the STEP is available) |
 | **3. Draft and repair** | T10 decode; T11 features; T12 `section --sketch`; T13 `propose`; T14 failure remedies; T15 app ghost, heatmap, section view, inspect-on-hover; T16 `render --png` | a draft in minutes; failures with verified fixes; the person in the app sees what the agent sees | `propose` on the synthetic benchmark gives a draft within 1 % volume for 2.5D examples; `remedies` finds the log 2.1 fix |
-| **4. Intent** | T17 `intents --reference`; T18 `flex`; agent guide (a SKILL.md: the loop of §2 with the commands) | "clean parametric" becomes checkable | on the synthetic benchmark, the cleaned file recovers ≥ 80 % of the original params by value (names are the author's) |
+| **4. Intent** | T17 `intents --reference`; T18 `flex`; agent guide (a SKILL.md: the loop of §2 with the commands) | "clean parametric" becomes checkable | on the synthetic benchmark, the cleaned file recovers ≥ 80 % of the original params by value (names are the author's) — **measured 47 % (2026-10-31), not met**, see the status below |
 | **5. Beyond STEP** | T19 mesh references; T20 `serve`; iPad ghost (D6) | scans and downloaded STLs; fast agent sessions | |
 
 Phases 1 and 2 are the MVP: after them an agent never needs a probe and
@@ -1164,6 +1164,63 @@ CLI's `compare --heatmap` and `render --png --ghost --heatmap` now share
   placement against the body, colours and legend, the clipping plane on
   both, Alt-hover rows, and that a render after a cancelled one still
   shows the ghost.
+
+**Phase 4 status: complete, acceptance not met (2026-10-31, branch
+`re-phase4`).** Done: **T17** (`intents --reference`, detectors in
+`makeshift_eval::cleanup`, verification in the CLI), **T18** (`flex`) and
+the agent guide (`.claude/skills/reverse-engineering/SKILL.md`). The D4
+measurement is in §8.1. Acceptance: on the 2.5D set of the phase 3b
+benchmark, unturned, `propose` then `intents --reference --apply all`
+recovers **22 of 47 params by value (47 %)**, against a target of 80 %;
+the drafts alone recover 21 %. Only 25 of the 47 values occur as a
+literal anywhere in the drafts: the rest are sums and clearances, extents
+across slabs, and features `propose` does not draft (benchmarks, phase 4).
+Reaching the target is a `propose` question (more features recognised),
+listed under phase 5 below. Deviations from §3.14:
+- Two detectors beyond the table: `feature-size` (a round value used once
+  as a feature's size, e.g. `extrude by:`, `cylinder d:`, a radius as a
+  diameter `d1 / 2`, becomes a param) and `rect` / `circle` (a closed run
+  of lines and arcs that is an axis-aligned, possibly rounded rectangle,
+  or arcs of one circle; `propose` writes them as lines and arcs, so their
+  sizes never appear as literals).
+- `repeated-literal` counts places, not statements: a sketch is one place
+  (as `propose`'s params), a body statement another; an unround
+  coordinate repeated across slab sketches is not offered (it repeats
+  because the profile does), and `measured` takes only sizes. A value
+  that is already a param's is `derived` (`= the param`).
+- `derived` writes expressions (half, twice, sum, difference of params)
+  only for sizes and plane offsets, never for coordinates; a literal equal
+  to a param is replaced anywhere.
+- `round-within-tol` rounds to 0.05 mm (0.5° for angles) and rewrites
+  every occurrence of the value at once (outlines stay closed); a value
+  that does not verify is left (the `measured` alternative is in the same
+  group). There is no separate "marked" state.
+- Verification: a body already over its `tol:` gets only exact rewrites
+  (its max deviation would not see a change elsewhere); a body without a
+  `reference` statement likewise. "Exact" is ADR 0003's (same meshes).
+- `symmetric` handles one construct: a body whose leading extrudes are, in
+  pairs, mirror images about their common base plane (or symmetric about
+  it), rewritten as the first of each pair and `mirror plane:`. Mirrored
+  sketch entities, mirrored bodies and other statements are not detected
+  (no existing construct states them as cleanly). On the bracket draft it
+  is found but not offered (the body is over its `tol:`).
+- `--apply all` (not in §3.14) applies the best verified candidate, looks
+  again and repeats (at most 60 rounds, failed candidates skipped);
+  `--json` gives `makeshift.intents-reference/1` with a `not_offered` list
+  saying why each other candidate failed.
+- `flex`: a run breaks when the file no longer evaluates or an exported
+  body changes its **solid count** or validity against the unchanged file
+  (not "one solid": the name tag's letters are 9 by design); a value
+  outside a limit the evaluator checks is `out-of-range`, not a break.
+  Corpus: 114 params, 227 runs, 5 breaks in 5 examples (benchmarks).
+
+**Phase 5 (follow-up, not started).** T19 mesh references (STL, 3MF; §3.15),
+T20 `serve` (§3.15), the iPad ghost (D6: after OCCT 8 on iOS). From phase
+4: `propose` recognising more features (cylinders and their diameters, a
+body's extent as one extrude with cuts, slots, patterns with pitch), which
+is what the 80 % acceptance needs; the unturned benchmark only (a turned
+reference gives unround positions that the cleanup rounds or marks
+measured, not measured here).
 
 ---
 

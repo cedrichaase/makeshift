@@ -543,3 +543,64 @@ the frame that squares them (the unit tests), and example 25 turned by
 (`many_small_square_faces_beat_one_big_one`) models the light mount's
 case.
 
+### c) `inspect --decode --features` (T10, T11)
+
+Synthetic (the CLI tests in `crates/makeshift-cli/tests/phase3.rs`): the
+spacer's export decodes to 9 values, all round (R 1.7 at the 0.1 mm step,
+R 3.5 at 0.5 mm, the 5 mm width), and its features are a prism along z
+(5 mm), a revolve, three mirrors and a through hole D 3.4; the `.shift`
+body gives the same. Example 03's side profile is a prism along y, 24 mm.
+
+The light mount in the tube frame (0.6 s):
+
+```
+$ makeshift inspect light.stp --frame 0,-30,0 --decode --features
+solid 1 (product "Rücklichthalter")    in frame (0, -30deg, 0)
+  …
+  features: 7 candidates
+     1. round    0.800  R 1.000 round on 8 faces, between faces 3/7, 3/10, 3/52, 7/50, 7/56, 7/59, 10/50, 50/52
+     2. round    0.800  R 2.000 round on 3 faces, between faces 10/52, 65/77, 68/75
+     3. round    0.800  R 0.500 round on 15 faces, between faces 3/60, 7/54, 7/57, 7/60, 50/54, …
+     4. fillet   0.800  R 1.000 fillet on 8 faces, between faces 12/18, 12/27, 16/18, 16/27, …
+     5. fillet   0.800  R 2.000 fillet on 6 faces, between faces 4/36, 6/36, 30/37, 33/37, 56/82, 59/81
+     6. bore     0.700  bore R 6.750, sweep 162.961deg, through, depth 31.734, axis z at (x, y) = (-15.250, 0.000)
+     7. prism    0.697  extrude along y, 22.000 mm, symmetric about y = 0.000; profile = section at y = 0.000; caps faces 50 / 3, 42 side faces
+  plain faces: 5, 14, 24, 32, 39, 47, 51, 53, 55, 56, 58, 59, 61, 65, 68, 74
+solid 2 (product "Rücklichthalter")    in frame (0, -30deg, 0)
+  features: 5 candidates
+     1. mirror   0.950  mirror about y = 0.000 (frame axis)
+     2. round    0.800  R 2.000 round on 4 faces, between faces 16/23, 16/25, 19/22, 19/24
+     3. round    0.800  R 1.000 round on 6 faces, between faces 29/33, 29/43, 29/45, 31/33, 31/43, 31/45
+     4. fillet   0.800  R 1.000 fillet on 2 faces, between faces 11/27, 13/26
+     5. bore     0.700  bore R 6.750, sweep 180.000deg, through, depth 29.208, axis z at (x, y) = (-15.250, 0.000)
+
+decode: 146 values (91 round, 29 derived, 9 relation, 0 noise, 17 unround)
+  #35           6.750  round     R 6.750 concave cylinder (solid 1 face 8)  -- round: 6.750 (step 0.05 mm)
+  #44           8.500  round     gap along y between y = -4.250 and y = 4.250 (solid 1 faces 65, 68)  -- round: 8.500 (step 0.5 mm)
+  #47          16.800  round     width along y between y = -8.400 and y = 8.400 (solid 1 faces 14, 24)  -- round: 16.800 (step 0.1 mm)
+  #55          -4.250  derived   plane x = -4.250 (solid 1 faces 36, 37)  -- 6.750 - 2.500 (#35 - #34)
+  #70         -15.250  derived   R 6.750 cylinder axis along z: x = -15.250 (solid 1 face 8)  -- 1.000 + 14.250 (#14 + #52)
+  #87        1.274deg  unround   plane normal 1.274deg from z about y (solid 1 face 10)  -- measured
+  #88       21.787deg  unround   plane normal 21.787deg from z about y (solid 1 face 7)  -- measured
+  #89       23.117deg  unround   plane normal 23.117deg from z about y (solid 1 face 52)  -- measured
+  #103          6.750  relation  R 6.750 concave cylinder (solid 2 face 30)  -- equal to #35 (6.750)
+  #104          4.939  unround   gap along x between x = -15.250 and x = -10.311 (solid 2 faces 2, 8, 26, 27)  -- measured
+  #105          1.500  round     width along y between y = 9.500 and y = 11.000 (solid 2 faces 11, 33)  -- round: 1.500 (step 0.5 mm)
+  #143       1.274deg  relation  plane normal 1.274deg from z about y (solid 2 face 29)  -- equal to #87 (1.274deg)
+```
+
+Against the concept's expectation (§6): R 6.75 round, its pair on the
+cap a relation; the clamp's prism along y (22 mm, symmetric) and the
+R 0.5 / 1 / 2 families are found; R 6.5 is not listed, because in this
+frame the cap's outer R 6.5 blends are B-spline faces in the export
+(the cap's `other 4`), not cylinders; and the cap gets no prism (its
+flanges and blends leave the side and cap area under the 0.5 threshold).
+`cap_tilt` 1.274° is unround on both parts (a relation on the second).
+`foot_tilt` 6.883° shows as 23.117° (= 30° − 6.883°): decode measures a
+tilt from the nearest axis of the chosen frame, and the foot is tilted
+from the rear face, not from the tube. The positions are relative to
+the STEP's origin (the rear face's top corner), so the tube axis at
+x = −15.250 (rail_x) decodes as the first sum that reproduces it,
+`1 + 14.25`, not as the meant `6.75 + 8.5`; the derived search takes the
+first pair of earlier values (concept: hints only, never applied).
+

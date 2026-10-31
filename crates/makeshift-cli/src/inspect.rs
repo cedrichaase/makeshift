@@ -1,18 +1,24 @@
 //! `makeshift inspect FILE [--solid N | --body NAME] [--frame auto|rx,ry,rz]
-//! [--faces | --group] [--nudge] [--json] [-D name=value]...`
+//! [--faces | --group] [--decode] [--features] [--nudge] [--json]
+//! [-D name=value]...`
 //!
 //! What a STEP reference or a `.shift` body is made of (concept
 //! `docs/design/reverse-engineering.md` §3.3, T1): the STEP header, totals
 //! per solid, a frame proposal, faces flat or grouped (coplanar splits
 //! merged), mirror planes, and relations between solids. STEP solids and
 //! `.shift` bodies print in the same schema, so two outputs diff.
+//! `--decode` (T10, §3.11) classifies every measured value in the frame
+//! as round, derived, relation, noise or unround; `--features` (T11)
+//! lists feature candidates per solid (prisms, revolves, holes and bores,
+//! round and fillet families, chamfers, patterns, mirrors).
 
 use std::path::PathBuf;
 
 use makeshift_kernel::{Kernel, OcctKernel, ShapeId};
 use makeshift_reverse::fmt::{f3, v3c};
 use makeshift_reverse::{
-    Frame, Json, Nudge, Solid, SurfaceKind, frame as rframe, group, relations, symmetry,
+    Frame, Json, Nudge, Solid, SurfaceKind, decode, features, frame as rframe, group, relations,
+    symmetry,
 };
 
 use crate::reference::{self as r, CliResult, FrameArg, Select};
@@ -35,6 +41,8 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
     let mut ref_of = r::RefOf::default();
     let mut faces = Faces::None;
     let mut nudge = false;
+    let mut want_decode = false;
+    let mut want_features = false;
     let mut json = false;
     let mut overrides = Vec::new();
     let mut it = args.iter();
@@ -58,9 +66,8 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             }
             "--nudge" => nudge = true,
             "--json" => json = true,
-            "--decode" | "--features" => {
-                return r::usage(format!("unsupported: `inspect {a}` (phase 3)"));
-            }
+            "--decode" => want_decode = true,
+            "--features" => want_features = true,
             s => {
                 if r::define(s, &mut it, &mut overrides)? {
                     continue;
@@ -165,6 +172,10 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         None
     };
 
+    let decoded = want_decode.then(|| decode::decode(&solids));
+    let feats: Option<Vec<features::Features>> =
+        want_features.then(|| solids.iter().map(features::features).collect());
+
     if json {
         print!(
             "{}",
@@ -175,7 +186,9 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
                 &solids,
                 &solid_counts,
                 &faces,
-                rel.as_ref()
+                rel.as_ref(),
+                decoded.as_ref(),
+                feats.as_deref(),
             )
             .render()
         );
@@ -194,9 +207,22 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         if let Some(c) = &candidates {
             out.push_str(&rframe::render_text(c));
         }
-        for ((item, s), n) in loaded.items.iter().zip(&solids).zip(&solid_counts) {
+        for (i, ((item, s), n)) in loaded
+            .items
+            .iter()
+            .zip(&solids)
+            .zip(&solid_counts)
+            .enumerate()
+        {
             out.push('\n');
             out.push_str(&solid_text(s, item, *n, &chosen, &faces));
+            if let Some(f) = feats.as_ref().and_then(|f| f.get(i)) {
+                out.push_str(&indent(&f.render_text(), "  "));
+            }
+        }
+        if let Some(d) = &decoded {
+            out.push('\n');
+            out.push_str(&d.render_text());
         }
         if let Some(rel) = &rel {
             out.push('\n');
@@ -205,6 +231,10 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         print!("{out}");
     }
     Ok(true)
+}
+
+fn indent(text: &str, by: &str) -> String {
+    text.lines().map(|l| format!("{by}{l}\n")).collect()
 }
 
 /// Faces by surface type, not merged: `83 (plane 34, cylinder 37, torus 4, other 8)`.
@@ -315,13 +345,16 @@ fn to_json(
     solid_counts: &[u32],
     faces: &Faces,
     rel: Option<&relations::Relations>,
+    decoded: Option<&decode::Decode>,
+    feats: Option<&[features::Features]>,
 ) -> Json {
     let solid_json: Vec<Json> = loaded
         .items
         .iter()
         .zip(solids)
         .zip(solid_counts)
-        .map(|((item, s), n)| {
+        .enumerate()
+        .map(|(i, ((item, s), n))| {
             let counts = Json::Obj(
                 raw_counts(s)
                     .iter()
@@ -385,6 +418,9 @@ fn to_json(
                     pairs.push(("face_list", Json::Arr(list)));
                 }
             }
+            if let Some(f) = feats.and_then(|f| f.get(i)) {
+                pairs.push(("features", f.to_json()));
+            }
             Json::obj(pairs)
         })
         .collect();
@@ -409,6 +445,13 @@ fn to_json(
             "relations",
             match rel {
                 Some(rel) => relations::to_json(rel, solids),
+                None => Json::Null,
+            },
+        ),
+        (
+            "decode",
+            match decoded {
+                Some(d) => d.to_json(),
                 None => Json::Null,
             },
         ),

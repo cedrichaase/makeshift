@@ -109,7 +109,8 @@ Usage:
       them; the result is verified by evaluation.
   makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     [--ref-of MODEL.shift [--ref-body NAME]]
-                    [--faces | --group] [--nudge] [--json] [-D name=value]...
+                    [--faces | --group] [--decode] [--features] [--nudge]
+                    [--json] [-D name=value]...
       What a STEP file's solids (or a .shift file's exported bodies, or
       --body NAME) are made of: the STEP header, per solid volume, area,
       bbox, centre of mass, counts and validity, and mirror planes; faces
@@ -122,8 +123,15 @@ Usage:
       frames that square the faces and uses the best; --frame ref takes a
       .shift file's bodies as they are at their `reference` statement, and
       a STEP file's solid placed as the statement of --ref-of MODEL.shift
-      (--ref-body NAME when it has several) places it. STEP solids and
-      .shift bodies print in the same schema, so the outputs diff.
+      (--ref-body NAME when it has several) places it. --decode classifies
+      every measured value in the frame (radii, plane offsets and
+      distances, axis positions, tilt angles) as round, derived (a sum,
+      difference or atan of two others, a hint only), relation (equal or
+      symmetric), noise or unround (measured). --features lists feature
+      candidates per solid with their faces and an evidence score:
+      prisms, revolves, holes and bores, round and fillet families,
+      chamfers, patterns and mirrors. STEP solids and .shift bodies print
+      in the same schema, so the outputs diff.
   makeshift section FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     --plane xy|xz|yz --at OFFSET [--against FILE2
                     [--against-solid M | --against-body B] [--against-frame ..]]

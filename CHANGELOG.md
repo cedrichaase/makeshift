@@ -26,6 +26,20 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`makeshift inspect --decode`** (reverse engineering, phase 3, T10;
+  concept §3.11): every measured value in the chosen frame (radii,
+  distances between parallel planes, plane offsets, axis positions,
+  tilt angles) classified as round (with its step), derived (a sum,
+  difference or `atan` of two earlier values, a hint only), relation
+  (equal to or symmetric with another), noise (within 0.01 mm of another)
+  or unround (measured). JSON: a top-level `decode` object in
+  `makeshift.inspect/1`.
+- **`makeshift inspect --features`** (T11): feature candidates per solid
+  with their faces and an evidence score: prisms (extrude direction,
+  length, symmetry), revolves, holes and bores (through or blind),
+  round and fillet families by radius with the face pairs they join,
+  chamfers, patterns and mirrors; the faces no candidate covers are
+  listed. JSON: a `features` object per solid.
 - **`makeshift inspect FILE`** (reverse engineering, phase 1; concept
   `docs/design/reverse-engineering.md` §3.3): for a STEP file's solids
   (`--solid N`) or a `.shift` file's exported bodies (`--body NAME`, `-D`),

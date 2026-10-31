@@ -44,7 +44,7 @@ import { EdgeTool, type Rendered } from "./edge-tool";
 import { FaceDims } from "./face-dims";
 import { BodyGizmo } from "./body-gizmo";
 import { FeatureMove } from "./feature-move";
-import { planFaceDrag } from "./face-push";
+import { planFaceDrag, planGroupDrag } from "./face-push";
 import { applyChanges as applyTextChanges } from "./edge-ops";
 import { SketchTool } from "./sketch-tool";
 import { selftestLines } from "./selftest-lines";
@@ -110,6 +110,23 @@ async function main(): Promise<void> {
       if (!inTauri || !current) return null;
       const body = current.data.meta.bodies?.find((b) => b.name === face.body);
       const plan = planFaceDrag(editor.view.state, face, valueMm, current.tracker.changes, body);
+      if (typeof plan === "string") return null;
+      return applyTextChanges(editor.view.state.doc.toString(), plan ?? []);
+    },
+    // Several selected faces dragged together (design doc §4.1): one edit, one undo step.
+    commitFaceGroup(members) {
+      if (!current) return false;
+      const bodies = current.data.meta.bodies;
+      const plan = planGroupDrag(editor.view.state, members, current.tracker.changes, (name) => bodies?.find((b) => b.name === name));
+      if (typeof plan === "string") setStatus(plan, true);
+      if (!Array.isArray(plan)) return false;
+      editor.applyChanges(plan);
+      return true;
+    },
+    faceGroupSource(members) {
+      if (!inTauri || !current) return null;
+      const bodies = current.data.meta.bodies;
+      const plan = planGroupDrag(editor.view.state, members, current.tracker.changes, (name) => bodies?.find((b) => b.name === name));
       if (typeof plan === "string") return null;
       return applyTextChanges(editor.view.state.doc.toString(), plan ?? []);
     },

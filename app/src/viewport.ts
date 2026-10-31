@@ -54,7 +54,7 @@ import { color, float } from "three/tsl";
 import { outline } from "three/addons/tsl/display/OutlineNode.js";
 import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
-import { dragEdit } from "./face-push";
+import { PUSH_EDIT, dragEdit, groupTravel, groupValue, planGroup, type GroupPlan } from "./face-push";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
 import { WheelClassifier, notchZoomFactor, pinchZoomFactor } from "./wheel";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
@@ -79,6 +79,16 @@ export interface ViewportCallbacks {
   faceEditSource?(face: FaceInfo, valueMm: number): string | null;
   /** Render a candidate source; `data` is its mesh when it evaluates. */
   renderCandidate?(source: string): Promise<PreviewResult & { data?: MeshData }>;
+  /** Several selected faces released: write all their values in one text edit. */
+  commitFaceGroup?(members: GroupMember[]): boolean;
+  /** Group push/pull preview: the source with every face's value, or null. */
+  faceGroupSource?(members: GroupMember[]): string | null;
+}
+
+/** A face of a group drag and its new value (mm). */
+export interface GroupMember {
+  face: FaceInfo;
+  valueMm: number;
 }
 
 interface Pick {
@@ -118,6 +128,19 @@ interface Drag {
   newest: number | null;
   /** What the ghost shows now, so moves that change nothing don't rebuild it. */
   ghostKey: string;
+  /**
+   * Several selected faces dragged together (design doc §4.1): `value` is
+   * then the travel (mm) and `edit` measures it (`travelFor` = value).
+   */
+  group: GroupDrag | null;
+}
+
+interface GroupDrag {
+  plan: GroupPlan;
+  /** Every face that moves: the planned ones and those sharing their number. */
+  faces: FaceInfo[];
+  /** The travel the selection highlight was last moved to. */
+  shownTravel: number;
 }
 
 type Mode = "none" | "orbit" | "pan" | "pushpull" | "pinch" | "tool";
@@ -180,6 +203,8 @@ export class Viewport {
   private readonly hoverEdges: Mesh;
   private readonly selectEdges: Mesh;
   private hovered: Item | null = null;
+  /** The selection highlight is offset by a group drag (rebuilt when it ends). */
+  private overlayMoved = false;
   /** Faces and edges a reference under the editor's caret resolves to (design doc §3.5). */
   private refFaces: number[] = [];
   private refEdges: number[] = [];
@@ -539,6 +564,7 @@ export class Viewport {
   }
 
   private refreshOverlays(): void {
+    this.overlayMoved = false;
     this.tubeDistance = 0; // set again if any edge highlight is built
     const faces = new Set<number>();
     const edges: number[] = [];
@@ -556,8 +582,24 @@ export class Viewport {
     this.setEdgeOverlay(this.errorEdges, this.errEdges);
   }
 
-  /** Highlight geometry: a copy of the faces' triangles, nudged along their normals. */
-  private setOverlay(target: Mesh, faces: Set<number>): void {
+  /**
+   * A group drag's preview: the selection highlight with each moving face
+   * offset `travel` mm along its own (vertex) normals; a face that is not
+   * draggable stays put.
+   */
+  private moveGroupHighlight(g: GroupDrag, travel: number): void {
+    if (travel === g.shownTravel && (this.overlayMoved || travel === 0)) return;
+    g.shownTravel = travel;
+    const faces = new Set(this.selection.flatMap((it) => (it.kind === "face" ? [it.id] : [])));
+    this.setOverlay(this.selectMesh, faces, { faces: new Set(g.faces.map((f) => f.id)), by: travel });
+    this.overlayMoved = true;
+  }
+
+  /**
+   * Highlight geometry: a copy of the faces' triangles, nudged along their
+   * normals; the `moved` faces further by `moved.by` mm (a group drag).
+   */
+  private setOverlay(target: Mesh, faces: Set<number>, moved?: { faces: Set<number>; by: number }): void {
     target.geometry.dispose();
     const d = this.data;
     if (!faces.size || !d) {
@@ -566,9 +608,9 @@ export class Viewport {
       return;
     }
     const out: number[] = [];
-    const eps = 0.02;
     for (let t = 0; t < d.faceIds.length; t++) {
       if (!faces.has(d.faceIds[t])) continue;
+      const eps = 0.02 + (moved?.faces.has(d.faceIds[t]) ? moved.by : 0);
       for (let k = 0; k < 3; k++) {
         const v = d.indices[t * 3 + k] * 3;
         out.push(
@@ -1017,7 +1059,10 @@ export class Viewport {
     // Fingers never drag faces, only handles (design doc §4.1): a one-finger
     // drag that starts on a face orbits.
     const hit = e.pointerType === "touch" ? null : this.pick(e.clientX, e.clientY, e.pointerType);
-    if (hit?.item.kind === "face" && hit.face && dragEdit(hit.face)) {
+    const group = hit?.item.kind === "face" && hit.face ? this.dragGroup(hit.face) : null;
+    if (hit?.face && group) {
+      this.startDrag(e, hit, hit.face, group);
+    } else if (hit?.item.kind === "face" && hit.face && dragEdit(hit.face)) {
       this.startDrag(e, hit, hit.face);
     } else {
       this.mode = "orbit";
@@ -1165,7 +1210,8 @@ export class Viewport {
     this.hovered = item;
     this.refreshOverlays();
     this.renderer.domElement.style.cursor =
-      this.tool?.cursor?.() ?? (item?.kind === "face" && hit?.face && dragEdit(hit.face) ? "grab" : "default");
+      this.tool?.cursor?.() ??
+      (item?.kind === "face" && hit?.face && (dragEdit(hit.face) || this.dragGroup(hit.face)) ? "grab" : "default");
     this.cb.hoverChanged(item);
     this.requestRender();
   }
@@ -1173,25 +1219,62 @@ export class Viewport {
   // -------------------------------------------------------------------------
   // Push/pull: drag a face along its normal; the release rewrites the text.
 
-  private startDrag(e: PointerEvent, hit: Pick, face: FaceInfo): void {
+  /**
+   * The group a press on `face` drags (design doc §4.1): the selection, when
+   * it has two or more faces, this one among them, and any of them draggable.
+   */
+  private dragGroup(face: FaceInfo): GroupPlan | null {
+    const meta = this.data?.meta;
+    const ids = this.selection.filter((it) => it.kind === "face").map((it) => it.id);
+    if (!meta || ids.length < 2 || !ids.includes(face.id)) return null;
+    const faces = ids.map((id) => meta.faces[id]).filter((f): f is FaceInfo => !!f);
+    return planGroup(faces, face.id, (f) => {
+      const edit = dragEdit(f);
+      if (!edit) return null;
+      const at = this.facePoint(f.id);
+      return at ? this.orientEdit(edit, at.point, at.normal) : edit;
+    });
+  }
+
+  /**
+   * A side swept from a circle: `scale` is for a boss; a hole's wall looks
+   * at the axis, and pulling it out shrinks the hole. `point` and `normal`
+   * are on the face.
+   */
+  private orientEdit(edit: FaceEdit, point: Vector3, normal: Vector3): FaceEdit {
+    if (!edit.radial) return edit;
+    const axis = new Vector3(...edit.radial.axis).normalize();
+    const out = point.clone().sub(new Vector3(...edit.radial.center));
+    out.addScaledVector(axis, -out.dot(axis));
+    return out.dot(normal) < 0 ? { ...edit, scale: -edit.scale } : edit;
+  }
+
+  /** A vertex of a face and its outward normal there (null if it has no triangles). */
+  private facePoint(face: number): { point: Vector3; normal: Vector3 } | null {
+    const d = this.data;
+    if (!d) return null;
+    const t = d.faceIds.indexOf(face);
+    if (t < 0) return null;
+    const v = d.indices[t * 3] * 3;
+    return {
+      point: new Vector3(d.positions[v], d.positions[v + 1], d.positions[v + 2]),
+      normal: new Vector3(d.normals[v], d.normals[v + 1], d.normals[v + 2]),
+    };
+  }
+
+  private startDrag(e: PointerEvent, hit: Pick, face: FaceInfo, group: GroupPlan | null = null): void {
     const prev = this.selection;
     this.mode = "pushpull";
-    this.selection = [hit.item];
+    // One face becomes the selection; a group keeps the selection it is.
+    if (!group) this.selection = [hit.item];
     this.hovered = null;
     this.refreshOverlays();
-    this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
-    let edit = dragEdit(face)!;
+    if (!group) this.cb.selectionChanged(this.selection, { x: e.clientX, y: e.clientY });
     // The outward normal where the face was picked (a curved face turns).
     const normal = this.normalNear(face.id, hit.point);
     if (normal.lengthSq() < 0.5) normal.set(...face.normal).normalize();
-    if (edit.radial) {
-      // A side swept from a circle: `scale` is for a boss; a hole's wall
-      // looks at the axis, and pulling it out shrinks the hole.
-      const axis = new Vector3(...edit.radial.axis).normalize();
-      const out = hit.point.clone().sub(new Vector3(...edit.radial.center));
-      out.addScaledVector(axis, -out.dot(axis));
-      if (out.dot(normal) < 0) edit = { ...edit, scale: -edit.scale };
-    }
+    // A group drag measures the travel itself (value = travel, from 0).
+    const edit = group ? PUSH_EDIT : this.orientEdit(dragEdit(face)!, hit.point, normal);
     const start = edit.value_mm;
     const d: Drag = {
       pointerId: e.pointerId,
@@ -1207,13 +1290,18 @@ export class Viewport {
       candidates: new Map(),
       newest: null,
       ghostKey: "",
+      group: group && { plan: group, faces: [...group.moved.map((m) => m.face), ...group.shared], shownTravel: 0 },
     };
-    const { faceEditSource, renderCandidate } = this.cb;
-    if (faceEditSource && renderCandidate && faceEditSource(face, start) !== null) {
+    const { faceEditSource, faceGroupSource, renderCandidate } = this.cb;
+    const g = d.group;
+    const source = g
+      ? faceGroupSource && ((v: number) => faceGroupSource(this.groupMembers(g, v)))
+      : faceEditSource && ((v: number) => faceEditSource(face, v));
+    if (source && renderCandidate && source(start) !== null) {
       d.loop = new PreviewLoop<number>(
         start,
         (v) => v.toFixed(2),
-        (v) => faceEditSource(face, v),
+        source,
         async (src, v) => {
           const res = await renderCandidate(src);
           if (res.ok && res.data) {
@@ -1237,9 +1325,21 @@ export class Viewport {
     return this.travelAlong(e.clientX, e.clientY, d.anchor, d.normal, d.startY);
   }
 
+  /** Each planned face of a group and its value for the group's travel. */
+  private groupMembers(g: GroupDrag, travel: number): GroupMember[] {
+    return g.plan.moved.map((m) => ({ face: m.face, valueMm: groupValue(m.edit, travel) }));
+  }
+
   private updateDrag(e: PointerEvent): void {
     const d = this.drag!;
-    d.value = pushPullValue(d.edit, this.travelAt(e, d), e.altKey ? 0 : GRID_MM);
+    const grid = e.altKey ? 0 : GRID_MM;
+    d.value = d.group
+      ? groupTravel(
+          d.group.plan.moved.map((m) => m.edit),
+          this.travelAt(e, d),
+          grid,
+        )
+      : pushPullValue(d.edit, this.travelAt(e, d), grid);
     d.loop?.request(d.value);
     this.hudAt = { x: e.clientX, y: e.clientY };
     this.showDrag(d);
@@ -1254,12 +1354,27 @@ export class Viewport {
     const bad = d.loop?.status(d.value) === false;
     const value = bad ? d.loop!.lastGood : d.value;
     const travel = travelFor(edit, value);
-    this.selectMesh.position.copy(d.normal).multiplyScalar(travel);
+    if (d.group) this.moveGroupHighlight(d.group, travel);
+    else this.selectMesh.position.copy(d.normal).multiplyScalar(travel);
     this.showGhost(d, value, travel);
     const delta = value - edit.value_mm;
     // A param's default changes everywhere it is used: say so (design doc §4.1).
     const why = bad ? `  · max ≈ ${formatLiteral(value, 1)} mm: ${d.loop!.lastMessage}` : "";
-    if (!d.face.edit && d.face.push) {
+    if (d.group) {
+      const { plan, faces } = d.group;
+      const params = [...new Set(plan.moved.flatMap((m) => (m.face.edit?.param ? [m.face.edit.param] : [])))];
+      const notes = [
+        params.length ? `edits param ${params.join(", ")}` : "",
+        plan.shared.length ? `${plan.shared.length} follow${plan.shared.length > 1 ? "" : "s"} a shared number` : "",
+        plan.fixed.length ? `${plan.fixed.length} not draggable, left in place` : "",
+      ].filter(Boolean);
+      const sign = value >= 0 ? "+" : "";
+      this.showHud(
+        this.hudAt.x,
+        this.hudAt.y,
+        `${faces.length} faces  ${sign}${formatLiteral(value, 1)} mm${notes.map((n) => `  · ${n}`).join("")}${why}`,
+      );
+    } else if (!d.face.edit && d.face.push) {
       // a new `push` (spec §13): its `by:` is the travel
       this.showHud(this.hudAt.x, this.hudAt.y, `push ${d.face.push.reference}  by ${formatLiteral(value, 1)} mm${why}`);
     } else if (edit.remove && value === 0) {
@@ -1287,11 +1402,13 @@ export class Viewport {
     const out = travel > 0;
     let shown: number | null = moved && d.candidates.has(value) ? value : null;
     let prism = false;
+    // A group sweeps every flat face that moves, each along its own normal.
+    const flat = (d.group?.faces ?? [d.face]).filter((f) => this.facePlanar(f));
     if (moved && shown === null) {
       const sameSide = d.newest !== null && travelFor(d.edit, d.newest) > 0 === out;
-      if (out && this.facePlanar(d.face)) prism = true;
+      if (out && flat.length) prism = true;
       else if (sameSide) shown = d.newest;
-      else prism = this.facePlanar(d.face);
+      else prism = flat.length > 0;
     }
     const key = shown !== null ? `c${shown}` : prism ? `p${travel}` : "";
     if (key === d.ghostKey) return;
@@ -1310,12 +1427,15 @@ export class Viewport {
       this.ghost.add(solid, ...(lines ? [lines] : []));
       this.addGhost(this.data!);
     } else if (prism) {
-      const geo = new BufferGeometry();
-      const pos = facePrism(this.data!, d.face.id, d.normal.clone().multiplyScalar(travel));
-      geo.setAttribute("position", new BufferAttribute(pos, 3));
-      geo.computeVertexNormals();
-      this.ghost.add(new Mesh(geo, out ? this.ghostMat : this.ghostXrayMat));
-      this.ghost.add(new LineSegments(new EdgesGeometry(geo, 25), this.ghostLineMat));
+      for (const f of flat) {
+        const geo = new BufferGeometry();
+        const normal = d.group ? new Vector3(...f.normal).normalize() : d.normal;
+        const pos = facePrism(this.data!, f.id, normal.clone().multiplyScalar(travel));
+        geo.setAttribute("position", new BufferAttribute(pos, 3));
+        geo.computeVertexNormals();
+        this.ghost.add(new Mesh(geo, out ? this.ghostMat : this.ghostXrayMat));
+        this.ghost.add(new LineSegments(new EdgesGeometry(geo, 25), this.ghostLineMat));
+      }
     }
   }
 
@@ -1372,7 +1492,12 @@ export class Viewport {
     const changed = Math.abs(value - d.edit.value_mm) > 1e-9;
     // Keep the preview until the re-rendered mesh replaces it, so the face
     // does not snap back for a frame.
-    if (!changed || !this.cb.commitFaceEdit(d.face, value)) this.resetDragPreview();
+    const committed =
+      changed &&
+      (d.group
+        ? (this.cb.commitFaceGroup?.(this.groupMembers(d.group, value)) ?? false)
+        : this.cb.commitFaceEdit(d.face, value));
+    if (!committed) this.resetDragPreview();
     this.requestRender();
   }
 
@@ -1387,6 +1512,7 @@ export class Viewport {
   resetDragPreview(): void {
     if (this.drag) return;
     this.selectMesh.position.set(0, 0, 0);
+    if (this.overlayMoved) this.refreshOverlays();
     this.clearGhost();
     this.requestRender();
   }

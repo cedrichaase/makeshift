@@ -77,7 +77,10 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   circle's side its `d:` / `r:`, a `line`'s side its two points. Any other
   planar face appends
   `push <ref> by: <d>` to its body; dragging it again edits that push (0
-  removes it). A selected body (double-click anywhere on it) shows
+  removes it). With two or more faces selected, dragging one of them
+  moves them all by the same distance, each along its own normal, in one
+  edit (one undo step); faces that are not draggable stay put, and faces
+  one number drives share that number's change. A selected body (double-click anywhere on it) shows
   a gizmo: arrows and a bed square append or edit a trailing `move by:`,
   rings a trailing `rotate axis: angle:` (15° steps, Alt for 0.1°; the
   rings sit on the world axes through the origin, which `rotate` turns

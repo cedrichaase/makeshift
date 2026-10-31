@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decodeReferenceView } from "./reference-view";
+// written by src-tauri `reference_view.rs` (payload_matches_the_frontend_fixture)
+import fixtureHex from "./fixtures/reference-view.hex?raw";
 
 function payload(meta: object, ghostV: number[], ghostI: number[], faces: number[], heatV: number[], heatI: number[], dev: number[]): ArrayBuffer {
   const json = new TextEncoder().encode(JSON.stringify(meta));
@@ -46,5 +48,23 @@ describe("decodeReferenceView", () => {
     const bad = good.slice(0);
     new DataView(bad).setUint8(0, 65);
     expect(() => decodeReferenceView(bad)).toThrow(/magic/);
+  });
+  it("decodes the Rust encoder's bytes", () => {
+    const hex = fixtureHex.trim();
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+    const v = decodeReferenceView(bytes.buffer);
+    expect(v.meta.ok).toBe(true);
+    expect(v.meta.body).toBe("b");
+    expect(v.meta.bbox).toEqual([[0, 0, 0], [1, 1, 0]]);
+    expect(v.meta.faces[0].kind).toBe("plane");
+    expect(v.meta.faces[0].normal).toEqual([0, 0, 1]);
+    expect(v.meta.notes).toEqual(["n"]);
+    expect(Array.from(v.ghost.positions)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    expect(Array.from(v.ghost.indices)).toEqual([0, 1, 2]);
+    expect(Array.from(v.ghost.faceIds)).toEqual([0]);
+    expect(Array.from(v.heat!.positions)).toEqual([0, 0, 0, 2, 0, 0, 0, 2, 0]);
+    expect(Array.from(v.heat!.indices)).toEqual([0, 1, 2]);
+    expect(Array.from(v.heat!.deviation)).toEqual([0.25, -0.5, 0]);
   });
 });

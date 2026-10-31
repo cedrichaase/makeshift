@@ -1,21 +1,9 @@
 //! The reference ghost, the deviation heatmap and the ghost's face rows
 //! (concept `docs/design/reverse-engineering.md` §3.13, T15).
 //!
-//! UNCOMPILED: this module was written without a cargo run (see the T15
-//! report). Every spot that needs a compiler's opinion is marked
-//! `// UNCOMPILED:`.
-//!
-//! The logic of `place_reference` and `vertex_deviation` is the CLI's
-//! (`makeshift-cli/src/{compare,reference,render_view}.rs`). It should move
-//! to `makeshift-eval` (a `reverse.rs`) so the CLI and the app share it;
-//! the functions here are written with the signatures proposed for that
-//! move:
-//!
-//! ```text
-//! pub fn place_reference(k: &mut dyn Kernel, d: &ReferenceDecl) -> Result<(ShapeId, f64), String>
-//! pub fn vertex_deviation(reference: &Mesh, points: &[[f64; 3]]) -> Result<Vec<f64>, String>
-//! pub fn refine(positions, triangles, max_edge) // heatmap mesh refinement
-//! ```
+//! Placing the reference, the vertex deviation and the refinement are
+//! `makeshift_eval::reverse`'s, shared with the CLI (`compare --heatmap`,
+//! `render --png --ghost --heatmap`).
 //!
 //! Wire format of the `reference_view` payload (little-endian, 4-byte
 //! aligned; keep in sync with `app/src/reference-view.ts`):
@@ -37,9 +25,9 @@
 //!     f32[D]   signed deviation per heat-body vertex (mm, + outside the reference)
 //! ```
 
-use makeshift_eval::{AfterStep, Options, ReferenceDecl};
-use makeshift_kernel::{Kernel, Mesh, ShapeId, Surface, Transform};
-use makeshift_reverse::bvh::Bvh;
+use makeshift_eval::reverse::{self, REFINE_DIVISIONS};
+use makeshift_eval::{Options, ReferenceDecl};
+use makeshift_kernel::{Cancel, Kernel, KernelError, Surface};
 use serde::Serialize;
 
 use crate::model::{self, Engine};
@@ -47,10 +35,8 @@ use crate::model::{self, Engine};
 const MAGIC: &[u8; 4] = b"MSR1";
 /// The ghost's tessellation: as the viewport's.
 const GHOST_LINEAR: f64 = model::LINEAR_MM;
-/// Triangles of the heat body past this are not split further.
+/// The heat body is not refined past this many triangles.
 const REFINE_MAX_TRIS: usize = 400_000;
-const REFINE_PASSES: usize = 8;
-const REFINE_DIVISIONS: f64 = 150.0;
 
 /// One face of the ghost, for the Inspect row. Numbers only; the frontend
 /// words them (`app/src/reference-inspect.ts`).
@@ -90,103 +76,9 @@ pub struct ViewMeta {
     pub notes: Vec<String>,
 }
 
-/// The reference of body `body`'s first `reference` statement, placed as the
-/// statement says and carried by the rigid steps after it.
-///
-/// UNCOMPILED: `Transform` is assumed to be exported by `makeshift_kernel`
-/// (the CLI uses `makeshift_kernel::Transform`); `ReferenceDecl::carried()`
-/// returns `Vec<Transform>`.
-pub fn place_reference(k: &mut dyn Kernel, d: &ReferenceDecl) -> Result<(ShapeId, f64), String> {
-    let Some(path) = d.path.clone() else {
-        return Err(format!("reference \"{}\": a relative file name needs the document saved first", d.file));
-    };
-    let bytes = std::fs::read(&path).map_err(|e| format!("reference file \"{}\": {e}", d.file))?;
-    let imp = k.read_step(&bytes).map_err(|e| format!("reference \"{}\": {}", d.file, e.message))?;
-    let solid = if let Some(p) = &d.product {
-        let mut found = imp.solids.iter().filter(|s| s.product.as_deref() == Some(p.as_str()));
-        match (found.next(), found.next()) {
-            (Some(s), None) => s,
-            (None, _) => return Err(format!("\"{}\" has no product \"{p}\"", d.file)),
-            _ => return Err(format!("\"{}\" has several solids of product \"{p}\"; pick one with `solid:`", d.file)),
-        }
-    } else {
-        let n = d.solid.unwrap_or(1);
-        imp.solids
-            .get(n.saturating_sub(1))
-            .ok_or_else(|| format!("\"{}\": no solid {n}; the file has {}", d.file, imp.solids.len()))?
-    };
-    let mut s = solid.result.shape;
-    let mut apply = |k: &mut dyn Kernel, s: ShapeId, t: Transform| -> Result<ShapeId, String> {
-        k.transform(s, t).map(|r| r.shape).map_err(|e| format!("placing the reference: {}", e.message))
-    };
-    // `rotate:` is radians, about world X then Y then Z through the origin
-    for (i, a) in d.rotate.iter().enumerate() {
-        if *a != 0.0 {
-            let mut axis = [0.0; 3];
-            axis[i] = 1.0;
-            s = apply(k, s, Transform::Rotate { origin: [0.0; 3], axis, angle: *a })?;
-        }
-    }
-    if d.move_by != [0.0; 3] {
-        s = apply(k, s, Transform::Translate(d.move_by))?;
-    }
-    for t in d.carried() {
-        s = apply(k, s, t)?;
-    }
-    Ok((s, d.tol))
-}
-
-/// Signed distance (mm, negative inside the reference) of each point to the
-/// reference mesh.
-pub fn vertex_deviation(reference: &Mesh, points: &[[f64; 3]]) -> Result<Vec<f64>, String> {
-    let rm = makeshift_reverse::Mesh::new(
-        reference.positions.clone(),
-        reference.triangles.clone(),
-        reference.face_of_tri.clone(),
-    )
-    .map_err(|e| format!("mesh: {e}"))?;
-    let bvh = Bvh::new(&rm)?;
-    Ok(points.iter().map(|&p| bvh.signed_nearest(p).map_or(0.0, |n| n.distance)).collect())
-}
-
-/// Split triangles whose longest edge exceeds `max_edge` into four (midpoint
-/// split), so a per-vertex colour does not smear over a whole face. T
-/// junctions are left (same geometry; the midpoint gets its own distance).
-pub fn refine(positions: &mut Vec<[f64; 3]>, triangles: &mut Vec<[u32; 3]>, max_edge: f64) {
-    let len = |p: &Vec<[f64; 3]>, a: u32, b: u32| {
-        let (a, b) = (p[a as usize], p[b as usize]);
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-    };
-    for _ in 0..REFINE_PASSES {
-        let mut next = Vec::with_capacity(triangles.len());
-        let mut split_any = false;
-        for &[a, b, c] in triangles.iter() {
-            let longest = len(positions, a, b).max(len(positions, b, c)).max(len(positions, c, a));
-            if longest <= max_edge || next.len() + 4 > REFINE_MAX_TRIS {
-                next.push([a, b, c]);
-                continue;
-            }
-            split_any = true;
-            let mut mid = |p: &mut Vec<[f64; 3]>, x: u32, y: u32| {
-                let (x, y) = (p[x as usize], p[y as usize]);
-                p.push([(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0, (x[2] + y[2]) / 2.0]);
-                (p.len() - 1) as u32
-            };
-            let (ab, bc, ca) = (mid(positions, a, b), mid(positions, b, c), mid(positions, c, a));
-            next.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
-        }
-        *triangles = next;
-        if !split_any {
-            break;
-        }
-    }
-}
-
 fn row(s: &Surface, area: f64) -> FaceRow {
     let deg = f64::to_degrees;
     let mut r = FaceRow { kind: "other", area, ..Default::default() };
-    // UNCOMPILED: the `Surface` variants beyond the five named ones (the enum
-    // may have an `Other`); the catch-all arm covers them.
     match *s {
         Surface::Plane { origin, normal } => {
             r.kind = "plane";
@@ -218,18 +110,13 @@ fn row(s: &Surface, area: f64) -> FaceRow {
             r.minor = Some(minor);
             r.concave = concave;
         }
-        #[allow(unreachable_patterns)]
-        _ => {}
+        Surface::Other { .. } => {}
     }
     r
 }
 
 /// Build the payload for `body` of `source`. `heat`: also the body's final
 /// mesh with its signed deviation per vertex.
-///
-/// UNCOMPILED: `Outcome::bodies[i].shape` is `Option<ShapeId>` (as
-/// `model::render_with` uses it); `outcome.references[i].body` indexes
-/// `outcome.bodies`.
 pub fn view(k: &mut Engine, source: &str, body: &str, heat: bool) -> Vec<u8> {
     let mut meta = ViewMeta { body: body.to_string(), ..Default::default() };
     let mut parts = Parts::default();
@@ -254,9 +141,12 @@ struct Parts {
 }
 
 fn build(k: &mut Engine, source: &str, body: &str, heat: bool, meta: &mut ViewMeta, p: &mut Parts) -> Result<(), String> {
+    // a cancelled render leaves its token on the kernel; this job is not one
+    k.inner_mut().set_cancel(Cancel::new());
     let opts = Options { ..crate::files::eval_options() };
     let outcome = makeshift_eval::evaluate(k, source, &opts)
         .map_err(|f| f.diagnostics.first().map(|d| d.message.clone()).unwrap_or_else(|| "evaluation failed".into()))?;
+    // every shape of `outcome` was used by this evaluation, so it survives
     k.finish();
     let decls: Vec<&ReferenceDecl> = outcome.references.iter().filter(|d| d.body_name == body).collect();
     let d = *decls.first().ok_or_else(|| format!("body `{body}` has no `reference` statement"))?;
@@ -264,15 +154,11 @@ fn build(k: &mut Engine, source: &str, body: &str, heat: bool, meta: &mut ViewMe
     meta.line = d.line;
     meta.tol = d.tol;
     meta.statements = decls.len();
-    for a in &d.after {
-        if let AfterStep::Other { op, line } = a
-            && matches!(*op, "scale" | "mirror")
-        {
-            meta.notes.push(format!("the reference doesn't follow `{op}` (line {line})"));
-        }
+    for (op, line) in reverse::not_followed(d) {
+        meta.notes.push(format!("the reference doesn't follow `{op}` (line {line})"));
     }
-    let (rs, tol) = place_reference(k, d)?;
-    let fail = |e: makeshift_kernel::KernelError| e.message;
+    let rs = reverse::place_reference(k, d)?;
+    let fail = |e: KernelError| e.to_string();
     meta.bbox = Some(k.bbox(rs).map_err(fail)?);
     let gm = k.mesh_with(rs, GHOST_LINEAR, model::ANGULAR_RAD).map_err(fail)?;
     let areas = k.faces(rs).map_err(fail)?;
@@ -280,16 +166,16 @@ fn build(k: &mut Engine, source: &str, body: &str, heat: bool, meta: &mut ViewMe
     meta.faces = surfaces.iter().zip(areas.iter()).map(|(s, f)| row(s, f.area)).collect();
     p.ghost_pos = gm.positions.iter().flat_map(|v| v.map(|c| c as f32)).collect();
     p.ghost_idx = gm.triangles.iter().flatten().copied().collect();
-    p.ghost_face = gm.face_of_tri.clone();
+    p.ghost_face = gm.face_of_tri;
     if heat {
         let shape = outcome.bodies.get(d.body).and_then(|b| b.shape).ok_or("the body has no shape")?;
         let (lo, hi) = k.bbox(shape).map_err(fail)?;
         let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
-        let lin = (tol / 2.0).clamp(0.01, 0.2);
+        let lin = (d.tol / 2.0).clamp(0.01, 0.2);
         let rm = k.mesh_with(rs, lin, model::ANGULAR_RAD).map_err(fail)?;
         let mut bm = k.mesh_with(shape, lin, model::ANGULAR_RAD).map_err(fail)?;
-        refine(&mut bm.positions, &mut bm.triangles, diag / REFINE_DIVISIONS);
-        let dev = vertex_deviation(&rm, &bm.positions)?;
+        reverse::refine(&mut bm.positions, &mut bm.triangles, &mut Vec::new(), diag / REFINE_DIVISIONS, REFINE_MAX_TRIS);
+        let dev = reverse::vertex_deviation(&rm, &bm.positions)?;
         p.body_pos = bm.positions.iter().flat_map(|v| v.map(|c| c as f32)).collect();
         p.body_idx = bm.triangles.iter().flatten().copied().collect();
         p.dev = dev.iter().map(|&d| d as f32).collect();
@@ -339,4 +225,130 @@ impl Parts {
 pub fn failed(msg: &str) -> Vec<u8> {
     let meta = ViewMeta { message: Some(msg.to_string()), ..Default::default() };
     Parts::default().encode(&meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The payload `app/src/reference-view.test.ts` decodes, as hex: keep
+    /// both sides on these bytes.
+    const FIXTURE: &str = include_str!("../../src/fixtures/reference-view.hex");
+
+    fn tiny() -> Vec<u8> {
+        let meta = ViewMeta {
+            ok: true,
+            body: "b".into(),
+            file: "x.step".into(),
+            line: 3,
+            tol: 0.05,
+            statements: 1,
+            bbox: Some(([0.0, 0.0, 0.0], [1.0, 1.0, 0.0])),
+            faces: vec![FaceRow { kind: "plane", normal: Some([0.0, 0.0, 1.0]), offset: Some(0.0), area: 0.5, ..Default::default() }],
+            notes: vec!["n".into()],
+            ..Default::default()
+        };
+        let parts = Parts {
+            ghost_pos: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            ghost_idx: vec![0, 1, 2],
+            ghost_face: vec![0],
+            body_pos: vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+            body_idx: vec![0, 1, 2],
+            dev: vec![0.25, -0.5, 0.0],
+        };
+        parts.encode(&meta)
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+    }
+
+    #[test]
+    fn payload_layout() {
+        let b = tiny();
+        assert_eq!(&b[..4], b"MSR1");
+        let json_len = u32_at(&b, 4) as usize;
+        let counts: Vec<u32> = (0..5).map(|i| u32_at(&b, 8 + 4 * i)).collect();
+        assert_eq!(counts, [3, 3, 3, 3, 3]);
+        let json: serde_json::Value = serde_json::from_slice(&b[28..28 + json_len]).unwrap();
+        assert_eq!(json["body"], "b");
+        assert_eq!(json["message"], serde_json::Value::Null);
+        assert_eq!(json["faces"][0]["kind"], "plane");
+        assert_eq!(json["faces"][0]["radius"], serde_json::Value::Null);
+        assert_eq!(json["bbox"][1][0], 1.0);
+        let at = 28 + json_len.div_ceil(4) * 4;
+        // ghost 9 f32, indices 3, face ids 1, heat 9 f32, indices 3, deviations 3
+        assert_eq!(b.len(), at + 4 * (9 + 3 + 1 + 9 + 3 + 3));
+        assert_eq!(f32::from_le_bytes(b[at + 12..at + 16].try_into().unwrap()), 1.0);
+        let dev0 = b.len() - 12;
+        assert_eq!(f32::from_le_bytes(b[dev0 + 4..dev0 + 8].try_into().unwrap()), -0.5);
+    }
+
+    #[test]
+    fn payload_matches_the_frontend_fixture() {
+        let hex: String = tiny().iter().map(|x| format!("{x:02x}")).collect();
+        if std::env::var_os("MAKESHIFT_WRITE_FIXTURE").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/fixtures/reference-view.hex");
+            std::fs::write(path, format!("{hex}\n")).unwrap();
+        }
+        assert_eq!(FIXTURE.trim(), hex, "rerun with MAKESHIFT_WRITE_FIXTURE=1 and check the TS test");
+    }
+
+    #[test]
+    fn failure_payload_is_empty_meshes() {
+        let b = failed("no file");
+        let json_len = u32_at(&b, 4) as usize;
+        assert_eq!((0..5).map(|i| u32_at(&b, 8 + 4 * i)).sum::<u32>(), 0);
+        assert_eq!(b.len(), 28 + json_len.div_ceil(4) * 4);
+        let json: serde_json::Value = serde_json::from_slice(&b[28..28 + json_len]).unwrap();
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["message"], "no file");
+    }
+
+    /// End to end on the engine: our own STEP export of a box (D5), drawn
+    /// as the reference of the same box moved after the statement.
+    #[test]
+    fn view_places_and_carries_the_reference() {
+        let dir = std::env::temp_dir().join(format!("makeshift-reference-view-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let step = dir.join("b.step");
+        let base = "body b\n  base = box size: (10, 20, 30)\n";
+        let mut k = model::new_engine();
+        let o = makeshift_eval::evaluate(&mut k, base, &Options::default()).unwrap();
+        let shape = o.bodies[0].shape.unwrap();
+        std::fs::write(&step, k.write_step(&[("b".into(), shape)]).unwrap()).unwrap();
+        let src = format!(
+            "{base}  reference \"{}\" tol: 0.05mm\n  move by: (0, 0, 5)\n  scale by: 1\n",
+            step.display()
+        );
+        let b = view(&mut k, &src, "b", true);
+        let json_len = u32_at(&b, 4) as usize;
+        let meta: serde_json::Value = serde_json::from_slice(&b[28..28 + json_len]).unwrap();
+        assert_eq!(meta["ok"], true, "{meta}");
+        assert_eq!(meta["faces"].as_array().unwrap().len(), 6);
+        assert!(meta["faces"].as_array().unwrap().iter().all(|f| f["kind"] == "plane"));
+        assert_eq!(meta["statements"], 1);
+        assert_eq!(meta["notes"].as_array().unwrap().len(), 1, "{meta}");
+        // carried by the move after the statement
+        let z0 = meta["bbox"][0][2].as_f64().unwrap();
+        let z1 = meta["bbox"][1][2].as_f64().unwrap();
+        assert!((z1 - z0 - 30.0).abs() < 1e-6, "{meta}");
+        let counts: Vec<u32> = (0..5).map(|i| u32_at(&b, 8 + 4 * i)).collect();
+        assert!(counts[0] > 0 && counts[1] % 3 == 0);
+        // the heat body is the same box in the same place: no deviation
+        assert_eq!(counts[2], counts[4]);
+        assert!(counts[2] > 8, "refined: {counts:?}");
+        let dev0 = b.len() - 4 * counts[4] as usize;
+        for c in b[dev0..].chunks(4) {
+            let d = f32::from_le_bytes(c.try_into().unwrap());
+            assert!(d.abs() < 1e-3, "deviation {d}");
+        }
+        // a body without a statement: a message, no meshes
+        let b = view(&mut k, base, "b", false);
+        let json_len = u32_at(&b, 4) as usize;
+        let meta: serde_json::Value = serde_json::from_slice(&b[28..28 + json_len]).unwrap();
+        assert_eq!(meta["ok"], false);
+        assert_eq!(b.len(), 28 + json_len.div_ceil(4) * 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

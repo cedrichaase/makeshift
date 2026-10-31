@@ -241,8 +241,6 @@ fn failed_bytes(msg: &str) -> Vec<u8> {
 /// payload `app/src/reference-view.ts` decodes. Runs on the engine thread, so
 /// the STEP file is read once per content (memo kernel) and the ghost is
 /// meshed by the cached shape. Not a render: it never cancels one.
-///
-/// UNCOMPILED: new in T15.
 #[cfg(not(target_os = "ios"))]
 #[tauri::command]
 async fn reference_view(source: String, body: String, heat: bool) -> Response {

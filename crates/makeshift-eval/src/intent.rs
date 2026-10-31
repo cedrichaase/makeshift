@@ -37,6 +37,10 @@ pub enum Class {
     Exact,
     /// The geometry changes slightly (an approximate drawing made exact).
     NearMiss,
+    /// The geometry changes, but every affected body still matches its
+    /// `reference` within its `tol:` (`makeshift intents --reference`,
+    /// concept §3.14).
+    WithinReference,
 }
 
 impl Class {
@@ -44,6 +48,7 @@ impl Class {
         match self {
             Class::Exact => "exact",
             Class::NearMiss => "near-miss",
+            Class::WithinReference => "within-reference",
         }
     }
 }
@@ -1020,7 +1025,7 @@ fn literal_tuple(lit: &Option<crate::Lit>) -> bool {
 
 /// What a model is, for comparing two evaluations: per body its name and,
 /// if it has material, its volume, bounding box and triangles.
-struct Signature {
+pub struct Signature {
     bodies: Vec<(String, Option<Solid>)>,
 }
 
@@ -1033,7 +1038,7 @@ struct Solid {
 
 const MESH_TOLERANCE: f64 = 0.05;
 
-fn signature(k: &dyn Kernel, o: &Outcome) -> Result<Signature, String> {
+pub fn signature(k: &dyn Kernel, o: &Outcome) -> Result<Signature, String> {
     let mut bodies = Vec::new();
     for b in &o.bodies {
         let solid = match b.shape {
@@ -1064,23 +1069,47 @@ fn signature(k: &dyn Kernel, o: &Outcome) -> Result<Signature, String> {
 }
 
 /// Whether two signatures are the same model.
-fn identical(a: &Signature, b: &Signature) -> bool {
+pub fn identical(a: &Signature, b: &Signature) -> bool {
     a.bodies.len() == b.bodies.len()
-        && a.bodies.iter().zip(&b.bodies).all(|((na, sa), (nb, sb))| {
-            na == nb
-                && match (sa, sb) {
-                    (None, None) => true,
-                    (Some(x), Some(y)) => {
-                        close(x.volume, y.volume, 1e-6 * x.volume.abs().max(1.0))
-                            && (0..3).all(|i| {
-                                close(x.bbox.0[i], y.bbox.0[i], 1e-6)
-                                    && close(x.bbox.1[i], y.bbox.1[i], 1e-6)
-                            })
-                            && x.tris == y.tris
-                    }
-                    _ => false,
-                }
-        })
+        && a.bodies
+            .iter()
+            .zip(&b.bodies)
+            .all(|((na, sa), (nb, sb))| na == nb && same_solid(sa, sb))
+}
+
+/// The bodies of `b` that differ from `a`'s (by name), or `None` when the
+/// two have different bodies.
+pub fn changed_bodies(a: &Signature, b: &Signature) -> Option<Vec<String>> {
+    if a.bodies.len() != b.bodies.len()
+        || a.bodies
+            .iter()
+            .zip(&b.bodies)
+            .any(|((na, _), (nb, _))| na != nb)
+    {
+        return None;
+    }
+    Some(
+        a.bodies
+            .iter()
+            .zip(&b.bodies)
+            .filter(|((_, sa), (_, sb))| !same_solid(sa, sb))
+            .map(|((n, _), _)| n.clone())
+            .collect(),
+    )
+}
+
+fn same_solid(sa: &Option<Solid>, sb: &Option<Solid>) -> bool {
+    match (sa, sb) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            close(x.volume, y.volume, 1e-6 * x.volume.abs().max(1.0))
+                && (0..3).all(|i| {
+                    close(x.bbox.0[i], y.bbox.0[i], 1e-6) && close(x.bbox.1[i], y.bbox.1[i], 1e-6)
+                })
+                && x.tris == y.tris
+        }
+        _ => false,
+    }
 }
 
 fn total_volume(s: &Signature) -> f64 {
@@ -1113,6 +1142,7 @@ fn verify(
         Class::Exact => return None,
         // the drawing still moves, though no body uses it (yet)
         Class::NearMiss if same_model => (Class::NearMiss, None),
+        Class::WithinReference => return None,
         Class::NearMiss => (
             Class::NearMiss,
             Some(total_volume(&sig) - total_volume(base)),

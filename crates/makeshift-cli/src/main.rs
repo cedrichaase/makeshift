@@ -5,6 +5,7 @@
 //! makeshift fmt --suggest-refs [--write] FILES...
 //! makeshift check [--references] FILES...
 //! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
+//! makeshift intents --reference FILE [--json] [--top N] [--apply ID|all] [-D name=value]...
 //! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
@@ -25,6 +26,7 @@ mod explain;
 mod freehand;
 mod inspect;
 mod intents;
+mod intents_ref;
 mod make;
 mod measure;
 mod propose;
@@ -74,6 +76,18 @@ Usage:
       default only rewrites that keep the shape exactly; --near also lists
       shapes drawn by eye made exact (they change the shape slightly).
       --apply ID writes one into FILE.
+  makeshift intents --reference FILE [--json] [--top N] [--apply ID|all] [-D name=value]...
+      Cleanup for a model re-made from a reference (a `propose` draft):
+      a value written in several places or a feature's size as a `param`
+      (repeated-literal, feature-size), a literal that is a param or
+      half, twice, the sum or difference of params (derived), an unround
+      value rounded to 0.05 mm (round-within-tol) or kept as a param marked
+      \"Measured from the reference.\" (measured), mirrored extrudes as one
+      half and `mirror` (symmetric). Each is verified: the bodies stay
+      identical, or every changed body keeps its `reference` statement's
+      max deviation within `tol:` and raises it by at most half of it.
+      --apply all applies the best one, looks again, and repeats. --json
+      gives `makeshift.intents-reference/1`.
   makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
       Evaluate FILE and list rewrites that fix the findings of its `make`
       targets' design rules (a wall too thin, an overhang, a plate that

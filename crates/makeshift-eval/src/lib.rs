@@ -12,6 +12,7 @@
 //! independent error is reported, each a [`Diagnostic`] with a
 //! source span; it never panics on bad input.
 
+pub mod cleanup;
 pub mod diag;
 mod entities;
 mod eval;

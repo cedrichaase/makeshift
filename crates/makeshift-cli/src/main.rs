@@ -12,6 +12,7 @@
 //! makeshift make FILE [--pin] [--out-dir DIR] [-D name=value]...
 //! makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz [--ref-of MODEL.shift [--ref-body NAME]]] [--faces | --group] [--nudge] [--json] [-D name=value]...
 //! makeshift section FILE [--solid N | --body NAME] [--frame ..] --plane xy|xz|yz --at OFFSET [--against FILE2 ..] [--svg OUT] [--png OUT [--width PX]] [--json]
+//! makeshift propose REF.step [--solid N | all] [--frame auto|rx,ry,rz] [--name NAME] [-o DRAFT.shift | --append MODEL.shift] [--json]
 //! makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--deviation [--tol L] [--except REF]...] [--faces] [--heatmap OUT.3mf] [--json]
 //! makeshift align MODEL [--body NAME] [--ref REF.step [--solid N]] [--json] [--apply ID]
 //! makeshift explain MODEL (--line N | --ref EXPR --at LINE) [--json] [--png OUT.png [--view V] [--width PX]]
@@ -26,6 +27,7 @@ mod inspect;
 mod intents;
 mod make;
 mod measure;
+mod propose;
 mod reference;
 mod remedies;
 mod render;
@@ -163,6 +165,21 @@ Usage:
       (sampled) piece is refused as `unsupported` (exit 1). --into FILE
       offers it as a rewrite of FILE (id `sketch@LINE`, before the first
       body; FILE must still evaluate); --apply ID writes it.
+  makeshift propose REF.step [--solid N | all] [--frame auto|rx,ry,rz] [--name NAME]
+                    [-o DRAFT.shift | --append MODEL.shift] [--json]
+      Write a draft .shift from a STEP file (concept §3.12): per solid, a
+      body with a `reference` statement (rotate: the frame, auto by
+      default), its prism along a frame axis as verified sketches and
+      extrudes (one per slab between the planes across the axis), full
+      holes across it as subtracted cylinders, round and fillet families
+      across it as `fillet` statements (largest first, before the cuts)
+      where the reference writer names their edges, params for values in
+      more than one place, and `# TODO` comments with the faces of what it
+      does not express. Each addition is kept only while the draft
+      evaluates. The draft is formatted, evaluated and compared with the
+      reference (volume, common volume, max deviation); the comparison
+      goes to stderr. Without -o or --append the draft goes to stdout.
+      --json gives makeshift.propose/1 with the text and the comparison.
   makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]]
                     [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary]
                     [--deviation [--tol L] [--except REF]...] [--faces]
@@ -254,10 +271,11 @@ fn main() -> ExitCode {
         "render" => render::render(rest, &mut reporter),
         "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
-        "inspect" | "section" | "compare" | "align" | "explain" => {
+        "inspect" | "section" | "propose" | "compare" | "align" | "explain" => {
             let r = match cmd.as_str() {
                 "inspect" => inspect::inspect(rest, &mut reporter),
                 "section" => section::section(rest, &mut reporter),
+                "propose" => propose::propose(rest, &mut reporter),
                 "align" => align::align(rest, &mut reporter),
                 "explain" => explain::explain(rest, &mut reporter),
                 _ => compare::compare(rest, &mut reporter),

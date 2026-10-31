@@ -110,6 +110,7 @@
 #include <Message.hxx>
 #include <Message_Printer.hxx>
 #include <Message_SequenceOfPrinters.hxx>
+#include <atomic>
 #include <csetjmp>
 #include <cstring>
 #include <cstdint>
@@ -158,10 +159,15 @@ auto guarded(const char* what, F&& f) -> decltype(f()) {
 // which then dumps core as it would have).
 #ifndef _WIN32
 thread_local int t_signal_scope = 0;
+// How many threads are inside `catching_signals`. Checked before the
+// thread-local: on macOS the first touch of a thread_local in a thread can
+// allocate (dyld's TLV setup), which a fault elsewhere (say, inside malloc)
+// must not do from the handler. A lock-free atomic is async-signal-safe.
+std::atomic<int> g_signal_scopes{0};
 struct sigaction g_prev_segv, g_prev_bus;
 
 void on_fault(int sig, siginfo_t* info, void* ctx) {
-  if (t_signal_scope > 0) {
+  if (g_signal_scopes.load(std::memory_order_relaxed) > 0 && t_signal_scope > 0) {
     if (sig == SIGBUS) OSD_SIGBUS::NewInstance("SIGBUS inside OCCT")->Jump();
     OSD_SIGSEGV::NewInstance("SIGSEGV inside OCCT")->Jump();
   }
@@ -170,8 +176,13 @@ void on_fault(int sig, siginfo_t* info, void* ctx) {
     prev.sa_sigaction(sig, info, ctx);
   } else if (prev.sa_handler == SIG_DFL || prev.sa_handler == SIG_IGN) {
     // restore the default and return: the faulting instruction runs again
-    // and the process dies of the signal as it would without us
-    sigaction(sig, &prev, nullptr);
+    // and the process dies of the signal as it would without us (an ignored
+    // SIGSEGV would fault forever, so that gets the default too)
+    struct sigaction dfl;
+    std::memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, nullptr);
   } else {
     prev.sa_handler(sig);
   }
@@ -193,8 +204,14 @@ void install_fault_handlers() {
 }
 
 struct SignalScope {
-  SignalScope() { ++t_signal_scope; }
-  ~SignalScope() { --t_signal_scope; }
+  SignalScope() {
+    ++t_signal_scope;
+    g_signal_scopes.fetch_add(1, std::memory_order_relaxed);
+  }
+  ~SignalScope() {
+    g_signal_scopes.fetch_sub(1, std::memory_order_relaxed);
+    --t_signal_scope;
+  }
 };
 
 // Runs `f`; returns "" or, if it died of SIGSEGV/SIGBUS, a description.

@@ -223,6 +223,51 @@ then edges.
     counter to product names (`plate 3`). The facade sets fixed header
     values and rewrites the `PRODUCT` names after the transfer. It also
     replaces the transfer's messenger, which prints statistics to stdout.
+15. *(2026-10-31)* **Some OCCT builds die of SIGSEGV on valid-looking
+    input** (`BRepFilletAPI_MakeFillet::Build` on fillets meeting another
+    rounding; `tests/diagnostics.rs`,
+    `a_fillet_that_crashes_occt_is_a_diagnostic`). The facade's
+    `catching_signals` (`cpp/facade.cpp`) wraps the fillet, chamfer and
+    shell builds:
+    - *What it does.* A SIGSEGV/SIGBUS handler is installed once per
+      process (`std::call_once`, `SA_SIGINFO | SA_ONSTACK | SA_NODEFER`).
+      Inside a guarded call (a `Standard_ErrorHandler` plus a scope
+      counter), a fault becomes `OSD_SIGSEGV`/`OSD_SIGBUS` and
+      `Standard_Failure::Jump()` longjmps to that handler; the build
+      reports an error and the evaluator a diagnostic at the feature.
+      Outside a guarded call it chains to the handler that was there
+      before (Rust's stack-overflow handler, or the default, restored so
+      the process dies as it would have). We don't call `OSD::SetSignal`,
+      which would replace a dozen signal handlers process-wide.
+    - *Threads.* The scope depth is `thread_local`, so only the faulting
+      thread's own guard counts: the app evaluates on its engine thread
+      (`app/src-tauri/src/model.rs`, a Rust `std::thread`, which has a
+      `sigaltstack` from Rust), and a fault on the main/UI thread or any
+      other thread is never swallowed by a guard running on the engine
+      thread. A process-wide atomic count of open guards is read first,
+      so a fault outside any guard never touches the thread-local from the
+      handler (on macOS the first touch of a `thread_local` in a thread
+      may allocate). OCCT finds the jump target with
+      `Standard_ErrorHandler::FindHandler`, per thread id. Tested on Linux
+      off the main thread (cargo runs tests on worker threads).
+    - *Leak on fault.* A longjmp skips destructors: the algorithm object
+      (on the heap on purpose, released and leaked), the progress handle
+      and whatever OCCT had allocated in the abandoned frames are leaked,
+      and any lock OCCT held there stays held. A fault per bad edit is
+      rare, so the leak is accepted; the shapes the call was reading are
+      left untouched.
+    - *Depends on `OCC_CONVERT_SIGNALS`* in the OCCT build: only then does
+      `Jump()` longjmp; without it `Jump()` throws a C++ exception from the
+      signal handler, which is undefined. Arch's OCCT 7.9.3 has it (its
+      `libTKernel.so` exports `Standard_ErrorHandler::Callback::RegisterCallback`,
+      which exists only in such builds). **Unverified on macOS** (the
+      user's primary machine, Homebrew OCCT 7.9.3): check with
+      `nm -gU $(brew --prefix opencascade)/lib/libTKernel.dylib | grep RegisterCallback`
+      and run `cargo test -p makeshift-eval --test diagnostics a_fillet_that_crashes`
+      there (if Homebrew's OCCT doesn't crash on that input at all, the
+      test passes without exercising the guard). Also unverified on macOS:
+      that `longjmp` out of a handler running on the `sigaltstack` leaves
+      the alternate stack usable for the next fault.
 
 ## Export
 

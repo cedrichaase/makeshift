@@ -25,6 +25,8 @@ use crate::eval::trim;
 use crate::intent::{Edit, apply_edits, dedent, line_hunks, shifted_ranges};
 use crate::{Failure, Options, Outcome};
 
+pub use crate::failure_remedy::{MAX_EVALS, RULE as EVALUATION, failure_remedies};
+
 /// A verified remedy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Remedy {

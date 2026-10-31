@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use makeshift_eval::Options;
 use makeshift_eval::remedy::{self, Remedy};
-use makeshift_kernel::OcctKernel;
+use makeshift_kernel::{MemoKernel, OcctKernel};
 use serde_json::json;
 
 use crate::report::Reporter;
@@ -52,12 +52,23 @@ pub fn remedies(args: &[String], reporter: &mut Reporter) -> Result<bool, String
         ..Default::default()
     };
     let mut k = OcctKernel::new();
+    // whether the file evaluates: remedies for its failures otherwise
+    let mut evaluates = true;
     let found = match remedy::remedies(&mut k, &src, &opts) {
         Ok(f) => f,
         Err(f) => {
+            evaluates = false;
             reporter.eval_diagnostics(&name, &src, &f.diagnostics);
-            reporter.note(&format!("{name}: no remedies because it does not evaluate"));
-            return Ok(false);
+            // the trials share their unchanged ops through the memo kernel
+            let mut mk = MemoKernel::new(OcctKernel::new());
+            let found = remedy::failure_remedies(&mut mk, &src, &opts, &f);
+            if found.is_empty() && !as_json {
+                reporter.note(&format!(
+                    "{name}: no remedies: it does not evaluate, and no verified rewrite of a failed fillet or chamfer was found"
+                ));
+                return Ok(false);
+            }
+            found
         }
     };
     if let Some(id) = apply {
@@ -82,7 +93,7 @@ pub fn remedies(args: &[String], reporter: &mut Reporter) -> Result<bool, String
             "{}",
             serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?
         );
-        return Ok(true);
+        return Ok(evaluates);
     }
     if found.is_empty() {
         reporter.note(&format!(
@@ -97,7 +108,7 @@ pub fn remedies(args: &[String], reporter: &mut Reporter) -> Result<bool, String
         "{name}: {} remedy(ies); apply one with `makeshift remedies {name} --apply ID`",
         found.len()
     ));
-    Ok(true)
+    Ok(evaluates)
 }
 
 fn line(src: &str, at: u32) -> usize {

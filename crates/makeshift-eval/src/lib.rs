@@ -17,6 +17,7 @@ mod entities;
 mod eval;
 pub mod explain;
 mod failure;
+mod failure_remedy;
 pub mod fastener;
 mod features;
 pub mod geom;

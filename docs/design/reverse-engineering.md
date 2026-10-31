@@ -248,7 +248,9 @@ Sections of the output:
    doubled counts (log 2.9): a solid is listed once.
 3. **Frame proposal** (`--frame auto`): candidate frames from the
    dominant cylinder axes and plane normals, weighted by area, each
-   scored by the share of planar area that becomes axis-aligned; printed
+   scored by the share of planar area that becomes axis-aligned
+   (since phase 3: 0.4 of it, plus 0.4 times the share of planar faces
+   and 0.2 times the share of axial area whose axis does); printed
    as the `rotate:` that takes the file into the frame, rounded to
    0.1° when the rounding costs less than 1e-4 rad.
 4. **Faces**, flat (`--faces`) or grouped (`--group`): type, area,
@@ -990,7 +992,8 @@ from §3:
   and sides are square in it) above the tube frame (0, −30°, 0) (0.603,
   but 47 of 61 planes square against 21), which is listed second. Whether
   to weigh plane counts or the dominant concave cylinder is an open
-  question (§8.3).
+  question (§8.3). Phase 3 weighs both (§3.3 point 3): the tube frame
+  now ranks first (0.722 against 0.412).
 
 **Phase 2 status: complete (2026-10-31, branch `re-phase2`).** Done: **T5** (the
 `reference` statement is evaluated and recorded, spec §7.2; geometry and

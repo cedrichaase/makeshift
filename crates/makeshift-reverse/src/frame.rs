@@ -1,6 +1,7 @@
 //! Frame proposal (concept section 3.3 point 3): candidate frames from the
 //! dominant cylinder axes and plane normals, scored by the share of planar
-//! area that becomes axis-aligned.
+//! area and of planar faces that become axis-aligned, and of axial area
+//! whose axis does (benchmark phase 3 (b)).
 
 use crate::fmt::{Json, f3, v3c};
 use crate::types::{Face, Frame, Surface, Vec3};
@@ -38,8 +39,9 @@ impl FrameSource {
 pub struct FrameCandidate {
     /// The `rotate by:` that takes the file into the frame.
     pub frame: Frame,
-    /// Share of planar area whose normals are axis-aligned after the frame,
-    /// within 1e-3 rad (0..=1).
+    /// 0..=1: the share of planar area and of planar faces whose normals
+    /// are axis-aligned after the frame (within 1e-3 rad), and of axial
+    /// area whose axis is, weighted by [`SCORE_WEIGHTS`].
     pub score: f64,
     pub planes_square: usize,
     pub planes_total: usize,
@@ -295,34 +297,64 @@ fn best_frame(base: &Mat3, only_about_z: bool) -> Option<Frame> {
     best.map(|(_, f)| f)
 }
 
-/// Planar area share and counts that become axis-aligned under `frame`.
+/// Weights of the score's parts: planar area share, planar count share,
+/// and the share of axial (cylinder, cone, torus) area whose axis lands on
+/// a frame axis. Without axial faces the last part is left out and the
+/// first two share its weight.
+pub const SCORE_WEIGHTS: [f64; 3] = [0.4, 0.4, 0.2];
+
+fn is_square(n: Vec3) -> bool {
+    let mut mags = [n[0].abs(), n[1].abs(), n[2].abs()];
+    mags.sort_by(f64::total_cmp);
+    (mags[0] * mags[0] + mags[1] * mags[1]).sqrt() <= SQUARE_TOL
+}
+
+/// Score and planar counts that become axis-aligned under `frame`. The
+/// score blends the planar area share (big faces), the planar count share
+/// (many small faces, such as pockets and slots, squared together) and the
+/// axial area share (bores and fillets running along an axis); see
+/// [`SCORE_WEIGHTS`].
 fn score_frame(faces: &[Face], frame: &Frame) -> (f64, usize, usize) {
     let m = frame.matrix();
     let (mut total, mut square) = (0.0, 0.0);
+    let (mut ax_total, mut ax_square) = (0.0, 0.0);
     let (mut nt, mut ns) = (0usize, 0usize);
     for f in faces {
+        let a = if f.area.is_finite() && f.area > 0.0 {
+            f.area
+        } else {
+            0.0
+        };
         if let Surface::Plane { normal, .. } = &f.surface {
             let n = unit(mat_vec(&m, *normal));
             if norm(n) < 0.5 {
                 continue;
             }
-            let a = if f.area.is_finite() && f.area > 0.0 {
-                f.area
-            } else {
-                0.0
-            };
             total += a;
             nt += 1;
-            let mut mags = [n[0].abs(), n[1].abs(), n[2].abs()];
-            mags.sort_by(f64::total_cmp);
-            let off = (mags[0] * mags[0] + mags[1] * mags[1]).sqrt();
-            if off <= SQUARE_TOL {
+            if is_square(n) {
                 square += a;
                 ns += 1;
             }
+        } else if let Some((axis, _)) = axis_of(&f.surface) {
+            let n = unit(mat_vec(&m, axis));
+            if norm(n) < 0.5 {
+                continue;
+            }
+            ax_total += a;
+            if is_square(n) {
+                ax_square += a;
+            }
         }
     }
-    let score = if total > 0.0 { square / total } else { 0.0 };
+    let area = if total > 0.0 { square / total } else { 0.0 };
+    let count = if nt > 0 { ns as f64 / nt as f64 } else { 0.0 };
+    let [wa, wc, wx] = SCORE_WEIGHTS;
+    let score = if ax_total > 0.0 {
+        wa * area + wc * count + wx * ax_square / ax_total
+    } else {
+        (wa * area + wc * count) / (wa + wc)
+    };
     (score, ns, nt)
 }
 
@@ -655,6 +687,64 @@ mod tests {
         );
         let c = propose_frames(&s.faces);
         assert_eq!(c[0].frame.to_string(), "0,30,0", "{:?}", c[0]);
+    }
+
+    #[test]
+    fn many_small_square_faces_beat_one_big_one() {
+        // The light mount's case (benchmark phase 3 (b)): one big face is
+        // square as given, but a bore and ten small faces (pockets, slots)
+        // are square only in the frame turned by 30deg about y. Area alone
+        // picked the file's frame; the blend picks the bore's.
+        let tilt = Frame {
+            rx: 0.0,
+            ry: -30.0,
+            rz: 0.0,
+        };
+        let plane = |index: u32, normal: Vec3, area: f64| Face {
+            index,
+            surface: Surface::Plane {
+                origin: [0.0; 3],
+                normal,
+            },
+            area,
+            centroid: [0.0; 3],
+            bbox: ([0.0; 3], [1.0; 3]),
+            neighbours: vec![],
+        };
+        let mut faces = vec![plane(0, [0.0, 0.0, 1.0], 1000.0)];
+        let axes = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+        ];
+        for i in 0..10u32 {
+            let n = tilt.apply(axes[i as usize % axes.len()]);
+            faces.push(plane(1 + i, n, 50.0));
+        }
+        faces.push(Face {
+            index: 11,
+            surface: Surface::Cylinder {
+                origin: [0.0; 3],
+                axis: tilt.apply([0.0, 0.0, 1.0]),
+                radius: 6.75,
+                sweep: std::f64::consts::PI,
+                concave: true,
+            },
+            area: 200.0,
+            centroid: [0.0; 3],
+            bbox: ([0.0; 3], [1.0; 3]),
+            neighbours: vec![],
+        });
+        let c = propose_frames(&faces);
+        assert_eq!(c[0].frame.to_string(), "0,30,0", "{:?}", c);
+        assert_eq!((c[0].planes_square, c[0].planes_total), (10, 11));
+        let id = c.iter().find(|c| c.frame == Frame::identity()).unwrap();
+        assert!(id.score < c[0].score);
+        // the big face and the two faces along y are square as given:
+        // planar area alone (1100 of 1500 mm2) prefers the file's frame
+        assert_eq!(id.planes_square, 3);
     }
 
     #[test]

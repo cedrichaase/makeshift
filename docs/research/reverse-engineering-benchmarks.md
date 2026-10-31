@@ -514,3 +514,32 @@ disjoint tool body): the rendered 3MF of the merged version is
 byte-identical to the two-body one, and its compare output is the same
 up to face and line numbers.
 
+### b) `--frame auto` scoring
+
+Phase 1 scored a frame by the share of planar area it squares. On the
+light mount that ranked the file's frame first (0.636: the big rear face
+and the sides are square in it) and the tube frame `(0, -30deg, 0)`
+second (0.603), though the tube frame squares 47 of 61 planes against
+21. The score is now `0.4 × planar area share + 0.4 × planar count share
++ 0.2 × axial area share` (cylinders, cones and tori whose axis lands on
+a frame axis; without axial faces the first two share the weight):
+
+```
+$ makeshift inspect light.stp --frame auto
+frame auto: rotate (0deg, -30deg, 0deg)  [concave cylinder R6.750, 163deg on solid 1 face 8; axis (0.500, 0.000, 0.866) -> z; 47 of 61 planes square after it; score 0.722]
+  candidate: rotate (90deg, 0deg, -30deg)  [convex cylinder R2.000, 22deg on solid 1 face 40; …; 47 of 61 planes square after it; score 0.722]
+  candidate: rotate (0deg, 0deg, 0deg)  [convex cylinder R0.500, 90deg on solid 1 face 48; …; 21 of 61 planes square after it; score 0.412]
+$ makeshift inspect light.stp --solid 1 --frame auto      # the clamp alone
+frame auto: rotate (0deg, -30deg, 0deg)  [… 26 of 34 planes square after it; score 0.665]
+  candidate: rotate (0deg, 0deg, 0deg)  [… 15 of 34 planes square after it; score 0.503]
+$ makeshift inspect light.stp --solid 2 --frame auto      # the cap alone
+frame auto: rotate (0deg, -30deg, 0deg)  [concave cylinder R6.750, 180deg on face 30; …; 21 of 27 planes square after it; score 0.817]
+```
+
+The synthetic cases are unchanged: the turned boxes still score 1.0 in
+the frame that squares them (the unit tests), and example 25 turned by
+`(10deg, -30deg, 20deg)` (phase 1 (a)) still gets `rotate (30.642deg,
+-54.469deg, 43.948deg)`, 40 of 65 planes, now score 0.667. A unit test
+(`many_small_square_faces_beat_one_big_one`) models the light mount's
+case.
+

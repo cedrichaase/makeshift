@@ -7,6 +7,12 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
+- `inspect --frame auto` (and `section --frame auto`) score a frame by
+  0.4 × the share of planar area it squares, 0.4 × the share of planar
+  faces, and 0.2 × the share of cylinder, cone and torus area whose axis
+  it squares (was planar area alone). On the light mount's STEP the tube
+  frame `(0, -30deg, 0)` now ranks first (0.722; the file's own frame
+  0.412), where planar area alone preferred the file's frame.
 - examples/25: hook slots moved 1 mm to match the reference; found by
   `compare --deviation` (the slots in the clamp's pocket floors were `gap`
   further from the tube than the reference's: the `+ gap` in the slot's

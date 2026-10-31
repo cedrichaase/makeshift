@@ -232,7 +232,11 @@ fn the_log_2_1_failure_gets_fillet_earlier_first() {
     let _serial = serial();
     let rs = failure_remedies(INVALID);
     let ids: Vec<&str> = rs.iter().map(|r| r.id.as_str()).collect();
-    assert_eq!(rs.first().map(|r| r.kind), Some("fillet-earlier"), "{ids:?}");
+    assert_eq!(
+        rs.first().map(|r| r.kind),
+        Some("fillet-earlier"),
+        "{ids:?}"
+    );
     let r = &rs[0];
     assert_eq!(r.id, "fillet-earlier@23", "{ids:?}");
     assert_eq!(r.rule, "evaluation");
@@ -287,7 +291,11 @@ body b
     assert!(!evaluates(&up), "{up}");
     // the split by `+` terms is tried too: every remedy is verified
     for r in &rs {
-        assert!(evaluates(&makeshift_eval::remedy::apply(src, r)), "{}", r.id);
+        assert!(
+            evaluates(&makeshift_eval::remedy::apply(src, r)),
+            "{}",
+            r.id
+        );
     }
 }
 

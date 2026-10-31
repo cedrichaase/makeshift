@@ -108,12 +108,15 @@ impl Cx<'_> {
             return Some(false);
         }
         self.left -= 1;
-        Some(match crate::run_with(self.k, text, self.opts, None, false) {
-            Ok(_) => true,
-            Err(f) => {
-                self.errors > 1 && f.diagnostics.iter().filter(|d| d.is_error()).count() < self.errors
-            }
-        })
+        Some(
+            match crate::run_with(self.k, text, self.opts, None, false) {
+                Ok(_) => true,
+                Err(f) => {
+                    self.errors > 1
+                        && f.diagnostics.iter().filter(|d| d.is_error()).count() < self.errors
+                }
+            },
+        )
     }
 }
 
@@ -329,7 +332,8 @@ fn earlier(cx: &mut Cx<'_>, f: &Failing) -> Option<Remedy> {
             None => return None,
         }
         let head = boolean(&f.stmts[j]).unwrap_or_default();
-        let target = src[usize::from(trim(&f.stmts[j]).start())..usize::from(trim(&f.stmts[j]).end())]
+        let target = src
+            [usize::from(trim(&f.stmts[j]).start())..usize::from(trim(&f.stmts[j]).end())]
             .lines()
             .next()
             .unwrap_or("")
@@ -399,7 +403,10 @@ fn split(cx: &mut Cx<'_>, f: &Failing) -> Option<Remedy> {
     let tail = &src[subj_end..usize::from(cmd_range.end())];
     let (ls, le) = line_span(src, f.stmt_range);
     let line = &src[ls..le];
-    let indent: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let indent: String = line
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
     let render = |groups: &[Vec<String>]| -> String {
         let mut s = String::new();
         for g in groups {

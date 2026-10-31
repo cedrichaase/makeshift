@@ -460,3 +460,56 @@ fn render_png_views_ghost_heatmap_and_highlight() {
     assert!(o.status.success());
     assert!(dir.join("plain.stl").exists());
 }
+
+/// T14: a failed fillet gets verified rewrites; `--apply` makes the file
+/// evaluate (log 2.1, reduced: round the top before `subtract channel`).
+#[test]
+fn remedies_for_a_failed_fillet_apply_and_evaluate() {
+    let dir = scratch("remedies_failure");
+    let file = dir.join("clamp.shift");
+    std::fs::write(
+        &file,
+        "\
+makeshift 0.1
+
+sketch clamp_side on: xz
+  top = line from: (1mm, 17.2mm) to: (15.25mm, 22.89mm)
+  rear = line from: top.end to: (30.25mm, -3.09mm)
+  foot = line from: rear.end to: (9.25mm, -12.06mm)
+  base = line from: foot.end to: (1mm, -12.24mm)
+  split = line from: base.end to: top.start
+
+body channel
+  sketch tee on: xy.offset(-33mm)
+    rect at: (-1.7mm, 0) size: (2mm, 8.5mm) anchor: left
+  t = extrude tee by: 37mm
+  rotate by: (0, -30deg, 0)
+  move by: (15.25mm, 0, 22.89mm)
+
+body clamp
+  c = extrude clamp_side by: 22mm symmetric: true
+  subtract channel
+  slot_floor = clamp.faces.where(normal: (cos(30deg), 0, sin(30deg)))
+  fillet edge(c.side(top), slot_floor.except(c.side(rear))) r: 0.3mm
+  sides = clamp.faces.where(normal: y) + clamp.faces.where(normal: -y)
+  fillet edge(c.side(top), sides) r: 2mm
+",
+    )
+    .unwrap();
+    // the file fails: exit 1, the diagnostic and the remedies
+    let o = run(&["remedies", s(&file)]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert!(out.contains("[fillet-earlier@23]"), "{out}");
+    assert!(
+        stderr(&o).contains("makeshift remedies FILE"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run(&["remedies", s(&file), "--json"]);
+    let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(j[0]["id"], "fillet-earlier@23");
+    assert_eq!(j[0]["rule"], "evaluation");
+    ok(&["remedies", s(&file), "--apply", "fillet-earlier@23"]);
+    ok(&["check", s(&file)]);
+}

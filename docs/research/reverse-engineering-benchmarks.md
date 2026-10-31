@@ -276,7 +276,8 @@ faces  reference 22  model 22  matched 22 (0 with area off by more than 0.1 %)
 
 `--ref-frame 0,0,0` (overriding the statement) fails. A general turn
 `(rx, ry, rz)` is not undone by one `rotate:` (the inverse turns z, then
-y, then x), so the test turns about one axis.
+y, then x), so the test turns about one axis; `align` (e) finds the
+statement's pose for a general turn.
 
 ### d) The light mount's STEP (local only)
 
@@ -348,3 +349,114 @@ example or the reference is right is a design question for the example
 
 Runs: 13 s for both bodies with `--faces` (debug); two runs gave
 identical output.
+
+### e) `align` (T6), synthetic
+
+Example 3 with `move by: (-5, 3, -2)` then the inverse of `rotate by:
+(10deg, 20deg, 35deg)` (z, then y, then x) appended to the body and
+exported with `on_bed: false`; the original gets `reference
+"turned.step" tol: 0.02mm` at the end of the body (the CLI tests in
+`crates/makeshift-cli/tests/phase2.rs`). Release build, 2.4 s:
+
+```
+$ makeshift align model.shift
+model.shift: `bracket` vs turned.step solid 1 (reference statement, line 37)
+  current  rotate: (0, 0, 0)  move: (0, 0, 0)
+  fit      rotate: (10deg, 20deg, 35deg)  move: (5, -3, 2)  rms 0.000mm  median 0.000mm  max 0.000mm  (4000 points, from guess 49)
+  snapped  rotate: (10deg, 20deg, 35deg)  move: (5, -3, 2)  median 0.000mm  (snapped to 1deg and 0.5mm steps, within the noise: …)
+  deviation max (both ways, outside except:, tol 0.02mm): 0.000mm with the new pose, 29.049mm with the current one
+  [align@37] place the reference by rotate: (10deg, 20deg, 35deg) move: (5, -3, 2)
+      │ reference "turned.step" rotate: (10deg, 20deg, 35deg) move: (5, -3, 2) tol: 0.02mm
+model.shift: 1 alignment(s); apply one with `makeshift align model.shift --apply align@37`
+```
+
+`--apply align@37` writes that line (fmt-clean), after which `compare
+--deviation` passes (max 0.000) and `align` says the statement's pose is
+already the best fit. A one-axis turn `(0, 30deg, 0)` with `move (4, 0,
+6)` over a long statement with the wrong pose `(0, 25deg, 0)` / `(1, 2,
+3)` is rewritten in place and snaps at 15° steps. Without a statement:
+
+```
+$ makeshift align plain.shift --ref turned.step
+  flags:     --ref-frame 10,20,35 --ref-move 5,-3,2
+  statement: reference "turned.step" rotate: (10deg, 20deg, 35deg) move: (5, -3, 2)
+```
+
+A chiral variant (one countersunk hole instead of two, so no mirror
+plane) exported with `mirror plane: yz keep: false` and turned 30° about
+z:
+
+```
+$ makeshift align chiral.shift
+chiral.shift: `bracket` vs mirrored.step solid 1 (reference statement, line 37)
+  MIRRORED: the reference is a mirror image of the body (the best map has determinant -1: rms 0.000mm mirrored vs 0.252mm for the best rotation); not applied
+```
+
+(exit 1; `--apply` refuses with exit 2.)
+
+### f) `explain` (T7), on the corpus
+
+```
+$ makeshift explain examples/25_rear_light_clamp.shift --line 247
+examples/25_rear_light_clamp.shift:247: `ends.edges.except(edge(ends, k.side(cap_split)))` (body `cap`, evaluated before line 247)
+  10 edges
+    edge 0    line           length 9.000mm  centre (-10.750, 0.000, 12.500)  `edge(k.side(cap_top), k.side(outer))`
+    edge 1    curve          length 10.606mm  centre (-8.846, 9.096, 13.261)  `cap.edge_near((-8.85, 9.1, 13.26))`
+    …
+  most stable name: `edge(k.side(cap_top), k.end + k.start + k.side(outer) + fillet1.faces) + edge(k.side(cap_bottom), k.end + k.start + k.side(outer) + fillet1.faces)` (generator)
+    (name it: `fillet1 =` at line 245)
+  a selector: a query on the current shape, which names these only as long as nothing else matches; the generator name `…` names the same
+```
+
+`--line 233` (`fillet c.side(rear).edges r: 0.5mm`) lists 18 edges (10
+lines, 4 arcs R2, 4 other curves) and says the selector is the most stable name, as
+written; `--png` draws the clamp with the 18 edges as orange tubes (1.3
+s, byte-identical across runs). On example 3, `--ref
+'bracket.faces.where(normal: z).max(z)' --at 27` resolves to one plane
+of 96 mm² whose generator name is `l.side(upright.top)`.
+
+### g) Failure notes (T8)
+
+Example 3-sized: a box whose front edges have `r: 0.5`, then `fillet
+edge(p.top, p.left + p.right + p.back) r: 2`:
+
+```
+error: fillet r: 2 is too large for these edges (max ≈ 0.4mm)
+  = note: 3 edges; filleting them one at a time, 2 of them fail:
+      `edge(p.top, p.left)` at (-20.000, 0.250, 20.000), meets the faces of the `fillet` at line 5 (r: 0.5)
+      `edge(p.top, p.right)` at (20.000, 0.250, 20.000), meets the faces of the `fillet` at line 5 (r: 0.5)
+  = help: try a smaller size, or round these edges before the fillet they meet
+```
+
+Example 25 with its top fillet moved after `fillet c.side(rear).edges r:
+0.5mm` (the log's order) names both top edges, `edge(c.start,
+c.side(top))` and `edge(c.end, c.side(top))`, as meeting that fillet's
+faces. The log's BRepCheck case (the first draft, `1aa9fa9`, and a
+23-line reduction of it in `crates/makeshift-eval/tests/diagnostics.rs`)
+works edge by edge and with any one edge left out: `12 edges; each works
+on its own, and leaving out any one still fails: they fail only
+together`.
+
+### h) `align` on the light mount's STEP (local only)
+
+A copy of example 25 with `reference "light.stp" solid: 1` (no pose)
+after `subtract tube` in the clamp. Release build, 21 s:
+
+```
+$ makeshift align clamp.shift
+warning: common volume: boolean produced an invalid solid (BRepCheck failed)
+clamp.shift: `clamp` vs light.stp solid 1 (reference statement, line 239)
+  current  rotate: (0, 0, 0)  move: (0, 0, 0)
+  fit      rotate: (-0.004deg, -29.996deg, 0.002deg)  move: (15.252, 0.001, 22.892)  rms 0.003mm  median 0.001mm  max 0.047mm  (4000 points, refined on the 18852 samples near the body, from guess 2)
+  snapped  rotate: (0, -30deg, 0)  move: (15.25, 0, 22.89)  median 0.001mm  (snapped to 15deg and 0.01mm steps, within the noise: …)
+  deviation max (both ways, outside except:, tol 0.05mm): 0.999mm with the new pose, 32.826mm with the current one
+  [align@239] place the reference by rotate: (0, -30deg, 0) move: (15.25, 0, 22.89)
+```
+
+So `align` finds `(0, -30deg, 0)` with `move (rail_x, 0, rail_z)` =
+`(15.25, 0, 22.892)` to 0.01 mm in one call. Before the trimmed refit
+and the median rule, the plain least-squares fit gave `(0.006, -30.043,
+0.002)` / `(15.267, -0.003, 22.889)` (rms 0.098 mm, pulled by the real
+departures: the sockets' hook slots 1 mm off, the rear-face blends), and
+snapping on the RMS accepted `move (15.3, 0, 22.9)` (max 0.949 mm, p50
+0.012 mm against p50 0.000 at the true pose).

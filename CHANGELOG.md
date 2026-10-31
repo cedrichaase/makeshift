@@ -7,6 +7,13 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
+- examples/25: hook slots moved 1 mm to match the reference; found by
+  `compare --deviation` (the slots in the clamp's pocket floors were `gap`
+  further from the tube than the reference's: the `+ gap` in the slot's
+  `at:` in `def socket` is gone). The pockets' helper bodies
+  `sockets_pos`/`sockets_neg` are one tool body `sockets` again (no
+  disjoint-solids warning for tool bodies); the export is byte-identical
+  to the two-body version.
 - **No disjoint-solids warning for tool bodies** (spec §7, 2026-10-31; concept §3.10, T9): a body that is used as the operand of `join`, `subtract` or `intersect` and neither exported (an `export` names other bodies) nor made may be several disjoint solids without a warning. Without any `export` every body is exported, so the warning stays.
 - Viewport zoom is finer: a mouse-wheel notch zooms about 8% (was 16%) and a
   trackpad pinch half as far per event. Touch pinch is unchanged (it tracks

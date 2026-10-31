@@ -263,8 +263,7 @@ fn shifted_socket_is_a_region_on_the_socket_faces() {
     }
     let clusters = d["clusters"].as_array().unwrap();
     assert!(!clusters.is_empty());
-    let pos = line_of(&src, "subtract sockets_pos");
-    let neg = line_of(&src, "subtract sockets_neg");
+    let sockets = line_of(&src, "subtract sockets");
     let side = line_of(&src, "c = extrude clamp_side");
     let mut faces = Vec::new();
     for (i, cl) in clusters.iter().enumerate() {
@@ -273,8 +272,8 @@ fn shifted_socket_is_a_region_on_the_socket_faces() {
         assert!(num(&cl["max"]).abs() <= 0.105, "{cl}");
         if i < 4 {
             // the biggest: the pockets' ends, 0.1mm off, on both sides
-            assert!(line == pos || line == neg, "{cl}");
-            assert!(r.contains("made by `subtract sockets_"), "{r}");
+            assert_eq!(line, sockets, "{cl}");
+            assert!(r.contains("made by `subtract sockets`"), "{r}");
             assert!((num(&cl["max"]).abs() - 0.1).abs() < 0.005, "{cl}");
         } else if line == side {
             // the side faces around the pockets' openings, by name
@@ -283,7 +282,7 @@ fn shifted_socket_is_a_region_on_the_socket_faces() {
                 "{r}"
             );
         } else {
-            assert!(line == pos || line == neg, "{cl}");
+            assert_eq!(line, sockets, "{cl}");
         }
         faces.push(cl["model_face"].as_u64().unwrap().to_string());
     }
@@ -291,7 +290,7 @@ fn shifted_socket_is_a_region_on_the_socket_faces() {
     let text = stdout(&run(&args[..args.len() - 1]));
     assert!(text.contains("over tol:"), "{text}");
     assert!(
-        text.contains(&format!("made by `subtract sockets_pos` (line {pos})")),
+        text.contains(&format!("made by `subtract sockets` (line {sockets})")),
         "{text}"
     );
     assert!(text.contains("FAIL"), "{text}");

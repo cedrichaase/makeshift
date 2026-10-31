@@ -345,7 +345,7 @@ slots span x = 5.9 … 8.9 in the modelling frame, the reference's x =
 `at:` in `def socket`. Volume and the
 summary did not show it (the slots are the same size). Whether the
 example or the reference is right is a design question for the example
-(not changed here).
+(not changed here; phase 3 (a) moved the slots to the reference).
 
 Runs: 13 s for both bodies with `--faces` (debug); two runs gave
 identical output.
@@ -460,3 +460,57 @@ and the median rule, the plain least-squares fit gave `(0.006, -30.043,
 departures: the sockets' hook slots 1 mm off, the rear-face blends), and
 snapping on the RMS accepted `move (15.3, 0, 22.9)` (max 0.949 mm, p50
 0.012 mm against p50 0.000 at the true pose).
+
+## Phase 3 benchmark (2026-10-31)
+
+T10 (`inspect --decode`), T11 (`inspect --features`), T12 (`section
+--sketch`), T16 (`render --png`), and the example 25 fix that phase 2 (d)
+found. Release build (`target/release/makeshift`); temporary files in
+`/tmp/re3`.
+
+### a) Example 25's hook slots, fixed against the reference
+
+The part's STEP is the ground truth (coordinator's decision). The model's
+slots in the pocket floors began at `hook_catch - snap_play + gap`, 1 mm
+(`gap`) further from the tube than the reference's. Removing the `+ gap`
+puts them at x = 4.9 … 7.9 in the modelling frame, the reference's faces.
+A `/tmp` copy of the example with the phase 2 (d) statements (`reference
+"light.stp" solid: 1|2 rotate: (0, -30deg, 0) move: (rail_x, 0, rail_z)
+tol: 0.02mm`, before each print pose):
+
+```
+$ makeshift compare before.shift --deviation --tol 0.02mm     # the slots as they were
+clamp  vs  light.stp solid 1
+  model->ref  p50 0.000  p95 0.003  p99 0.441  max 0.999  (outside +0.999, inside -0.999)
+  ref->model  p50 0.000  p95 0.003  p99 0.439  max 0.999  (outside +0.999, inside -0.999)
+FAIL  54 regions over 0.020mm (max 0.999)          # 40 of them on `subtract sockets_pos` / `sockets_neg`
+
+$ makeshift compare after.shift --deviation --tol 0.02mm      # without `+ gap`
+clamp  vs  light.stp solid 1
+  volume mm3                 11028.268                 11030.942  +2.675 (+0.024 %)
+  model->ref  p50 0.000  p95 0.002  p99 0.004  max 0.414  (outside +0.414, inside -0.003)
+  ref->model  p50 0.000  p95 0.002  p99 0.046  max 0.291  (outside +0.003, inside -0.291)
+FAIL  14 regions over 0.020mm (max 0.414)
+cap  vs  light.stp solid 2
+PASS  max 0.008 <= 0.020mm
+```
+
+The 14 remaining regions are all the rear-face blends the log describes
+(expected; the reference's blends there are a different construction):
+
+| regions | model face, made by | max mm |
+|---|---|---|
+| 2 | `c.side(top)`, `c = extrude clamp_side …` (line 226) | +0.414 / -0.291 |
+| 5 | three faces of `subtract channel` (line 231) | +0.408 / -0.288 |
+| 6 | three faces of `fillet c.side(rear).edges r: 0.5mm` (line 233) | +0.409 / -0.269 |
+| 1 | face 13 of the extrude, 0.000 mm2 | +0.042 |
+
+The reference faces they meet are the R 1 blends along the top edge
+(faces 43, 45), the R 0.5 blend (44), and two B-spline faces (55, 58).
+Volume, area, extents and the face counts are unchanged by the fix (the
+slots only moved), so the corpus test's numbers stay. The same commit
+makes `sockets_pos`/`sockets_neg` one tool body `sockets` (T9b allows a
+disjoint tool body): the rendered 3MF of the merged version is
+byte-identical to the two-body one, and its compare output is the same
+up to face and line numbers.
+

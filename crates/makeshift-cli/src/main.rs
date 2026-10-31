@@ -13,6 +13,8 @@
 //! makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz [--ref-of MODEL.shift [--ref-body NAME]]] [--faces | --group] [--nudge] [--json] [-D name=value]...
 //! makeshift section FILE [--solid N | --body NAME] [--frame ..] --plane xy|xz|yz --at OFFSET [--against FILE2 ..] [--svg OUT] [--png OUT [--width PX]] [--json]
 //! makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--deviation [--tol L] [--except REF]...] [--faces] [--heatmap OUT.3mf] [--json]
+//! makeshift align MODEL [--body NAME] [--ref REF.step [--solid N]] [--json] [--apply ID]
+//! makeshift explain MODEL (--line N | --ref EXPR --at LINE) [--json] [--png OUT.png [--view V] [--width PX]]
 //! ```
 
 mod align;
@@ -153,6 +155,31 @@ Usage:
       matches faces by type and parameters. --heatmap writes the model's
       mesh coloured by deviation (blue -tol, white, red +tol) as a separate
       debug 3MF, never into an export. --json gives makeshift.compare/2.
+  makeshift align MODEL [--body NAME] [--ref REF.step [--solid N]] [--json]
+                  [--apply ID] [-D name=value]...
+      Find the `rotate:` and `move:` that lay each `reference` statement's
+      solid onto the body at the statement (--body picks one): guesses
+      from principal axes, the current pose and frame proposals, an
+      iterative closest point fit, snapped to round values (15deg, 1deg,
+      0.1deg; 0.5, 0.1, 0.01mm) within the fit's noise. Offered as a
+      rewrite of the statement (id `align@LINE`), verified: the deviation
+      (largest distance both ways, outside `except:`) with the new pose is
+      not worse than with the current one. A mirror image is reported,
+      never offered (exit 1). Without a statement, --ref names the file
+      and the pose is printed as --ref-frame/--ref-move flags and as a
+      statement to paste. --apply ID writes the rewrite into MODEL.
+      --json gives makeshift.align/1.
+  makeshift explain MODEL (--line N | --ref EXPR --at LINE) [--json]
+                    [--png OUT.png [--view iso|front|back|top|bottom|left|right]
+                    [--width PX]] [-D name=value]...
+      What each face or edge reference on line N (or EXPR) resolves to at
+      its point of use (the body before the statement): how many faces or
+      edges, each with type, centre and area or length, the most stable
+      name the reference writer finds for the selection and for each
+      element, and whether it differs from what is written (a pick, a
+      selector that names them only while nothing else matches). --png
+      draws the body there with the selection highlighted. --json gives
+      makeshift.explain/1.
 
 Machine and service profiles (`fdm via: \"creality/k1\"`, `service via:
 \"generic/sls-pa12\"`) are looked up in profiles/

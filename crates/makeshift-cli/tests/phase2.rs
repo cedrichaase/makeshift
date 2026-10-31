@@ -270,3 +270,95 @@ fn align_reports_a_mirror_image() {
     assert!(stderr(&o).contains("mirror image"), "{}", stderr(&o));
     assert_eq!(std::fs::read_to_string(&model).unwrap(), src);
 }
+
+#[test]
+fn explain_a_fillet_subject_on_a_line() {
+    let ex = examples().join("03_shelf_bracket.shift");
+    let line = line_of(&bracket(), "fillet edge(").to_string();
+    let o = run(&["explain", s(&ex), "--line", &line]);
+    let out = stdout(&o);
+    assert!(o.status.success(), "{out}{}", stderr(&o));
+    assert!(
+        out.contains("`edge(l.side(foot.top), l.side(upright.right))` (body `bracket`"),
+        "{out}"
+    );
+    assert!(out.contains("  1 edge\n"), "{out}");
+    assert!(out.contains("line"), "{out}");
+    assert!(out.contains("length 24.000mm"), "{out}");
+    assert!(out.contains("as written"), "{out}");
+    let o = run(&["explain", s(&ex), "--line", &line, "--json"]);
+    let j: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(j["schema"], "makeshift.explain/1");
+    let r = &j["references"][0];
+    assert_eq!(r["kind"], "edges");
+    assert_eq!(r["count"], 1);
+    assert_eq!(r["stability"], "generator");
+    assert_eq!(r["same_as_written"], true);
+}
+
+#[test]
+fn explain_names_a_pick_and_a_selector() {
+    let dir = scratch("explain_pick");
+    let src = edit(
+        &bracket(),
+        "fillet edge(l.side(foot.top), l.side(upright.right)) r: wall",
+        "fillet bracket.edge_near((4, 0, 4)) r: wall",
+    );
+    let model = dir.join("pick.shift");
+    std::fs::write(&model, &src).unwrap();
+    let line = line_of(&src, "fillet bracket.edge_near").to_string();
+    let o = run(&["explain", s(&model), "--line", &line]);
+    let out = stdout(&o);
+    assert!(o.status.success(), "{out}{}", stderr(&o));
+    assert!(out.contains("written as a pick"), "{out}");
+    assert!(
+        out.contains("`edge(l.side(foot.top), l.side(upright.right))` (generator)"),
+        "{out}"
+    );
+    // a selector evaluated at a later line
+    let at = line_of(&src, "sketch adjust on:").to_string();
+    let o = run(&[
+        "explain",
+        s(&model),
+        "--ref",
+        "bracket.faces.where(normal: z).max(z)",
+        "--at",
+        &at,
+    ]);
+    let out = stdout(&o);
+    assert!(o.status.success(), "{out}{}", stderr(&o));
+    assert!(out.contains("  1 face\n"), "{out}");
+    assert!(out.contains("a selector"), "{out}");
+    assert!(out.contains("`l.side(upright.top)`"), "{out}");
+    // usage errors
+    let o = run(&["explain", s(&model), "--ref", "l.top"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = run(&["explain", s(&model), "--line", "1"]);
+    assert_eq!(o.status.code(), Some(2), "{}", stdout(&o));
+}
+
+#[test]
+fn explain_png_highlights_the_selection() {
+    let dir = scratch("explain_png");
+    let ex = examples().join("25_rear_light_clamp.shift");
+    let src = std::fs::read_to_string(&ex).unwrap();
+    let line = line_of(&src, "fillet c.side(rear).edges").to_string();
+    let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+    for p in [&a, &b] {
+        let o = run(&[
+            "explain",
+            s(&ex),
+            "--line",
+            &line,
+            "--png",
+            s(p),
+            "--width",
+            "400",
+        ]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        assert!(stdout(&o).contains("18 edges"), "{}", stdout(&o));
+    }
+    let bytes = std::fs::read(&a).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(bytes, std::fs::read(&b).unwrap(), "PNG is deterministic");
+}

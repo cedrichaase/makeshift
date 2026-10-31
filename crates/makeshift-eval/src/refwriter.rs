@@ -1462,6 +1462,59 @@ pub fn write_face_references(
         .collect())
 }
 
+/// [`write_reference`] for several edge sets at once, with one verifying
+/// evaluation for all of them (`makeshift explain`, the failure notes of a
+/// fillet). One result per set, in order.
+pub fn write_references(
+    k: &mut dyn Kernel,
+    src: &str,
+    outcome: &Outcome,
+    body: usize,
+    sets: &[Vec<EdgeIdx>],
+) -> Result<Vec<Result<Written, String>>, String> {
+    let w = Writer::new(&*k, src, outcome, body, true)?;
+    let sets: Vec<Vec<EdgeIdx>> = sets
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            s.sort_unstable();
+            s.dedup();
+            s
+        })
+        .collect();
+    let per: Vec<Vec<Candidate>> = sets.iter().map(|s| w.candidates(s, None)).collect();
+    let all: Vec<Candidate> = per.iter().flatten().cloned().collect();
+    let results = if all.is_empty() {
+        Vec::new()
+    } else {
+        probe_all(k, src, &w, &all)?
+    };
+    let mut at = 0;
+    Ok(sets
+        .iter()
+        .zip(&per)
+        .map(|(set, cands)| {
+            let rs = &results[at..at + cands.len()];
+            at += cands.len();
+            if cands.is_empty() {
+                return Err("no reference resolves to exactly these edges".into());
+            }
+            let want = ProbeValue::Edges(set.clone());
+            cands
+                .iter()
+                .zip(rs)
+                .find(|(_, r)| r.as_ref() == Ok(&want))
+                .map(|(c, _)| Written {
+                    reference: c.text.clone(),
+                    edges: set.clone(),
+                    stability: c.stability,
+                    bindings: w.bindings(&c.lazy),
+                })
+                .ok_or_else(|| "no candidate reference resolved to exactly these edges".into())
+        })
+        .collect())
+}
+
 /// The first of `cands` that resolves to `want` at the end of the writer's
 /// body, by evaluating them all at once.
 fn verify<'c>(

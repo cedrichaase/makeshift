@@ -15,6 +15,7 @@
 pub mod diag;
 mod entities;
 mod eval;
+pub mod explain;
 pub mod fastener;
 mod features;
 pub mod geom;

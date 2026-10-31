@@ -126,7 +126,7 @@ fn suggest_one(
 
 /// The body (by name) and the range of the statement directly in its
 /// block that contains `node`, if `node` is inside a body.
-fn body_statement(node: &SyntaxNode) -> Option<(String, TextRange)> {
+pub(crate) fn body_statement(node: &SyntaxNode) -> Option<(String, TextRange)> {
     let mut cur = node.clone();
     while let Some(parent) = cur.parent() {
         if parent.kind() == SyntaxKind::BLOCK

@@ -671,3 +671,152 @@ on the kernel's mesh vertices only, coloured whole planar faces by their
 corners (a box 0.5 mm off came out red on faces that coincide); long
 edges are now split to 1/150 of the body's diagonal first.
 
+
+## Phase 3b benchmark (2026-10-31)
+
+T13 (`propose`) and T14 (failure remedies). Debug build
+(`makeshift` from `cargo build -p makeshift-cli`), temporary files in
+`/tmp/p3b`; times are wall clock on the 12-core Linux machine, one run
+at a time.
+
+### a) `remedies` finds the log 2.1 fix
+
+On example 25's first draft (`git show 1aa9fa9:examples/25_rear_light_clamp.shift`,
+the 250-line file whose fillet at line 220 failed), 4.3 s:
+
+```
+$ makeshift remedies ex25_first.shift
+error: fillet r: 1mm failed: the result is not a valid solid (BRepCheck failed)
+    --> ex25_first.shift:220:3
+    = note: 12 edges; each works on its own, and leaving out any one still fails: they fail only together
+    = help: split the fillet into statements for fewer edges at a time, or round some of them earlier; `makeshift remedies FILE` tries other orders and sizes
+
+ 1. evaluation  fillet before `subtract channel`  [fillet-earlier@220]  line 220
+      moves the `fillet` before `subtract channel` (line 215) with `sides`, so it rounds the edges before the `subtract` cuts them; verified: the file evaluates (same geometry)
+      │ sides = clamp.faces.where(normal: y) + clamp.faces.where(normal: -y)
+      │ fillet edge(c.side(top), sides) + edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end)
+      │     r: 1mm
+```
+
+That is the log's fix (round the top before `subtract channel`), found
+in one call instead of six trial files. `fillet-split` (the two `+` terms
+as two statements) and `fillet-smaller` (bisection in 0.1 mm steps) were
+tried and did not verify on this file. On the 23-line reduction of the
+T8 tests, `remedies` offers `fillet-earlier@23` and `fillet-smaller@23`
+(`r: 0.2mm`) in 0.3 s; on `fillet p.front.edges r: 0.5` followed by
+`fillet edge(p.top, p.left + p.right + p.back) r: 2`, `fillet-smaller`
+gives the largest 0.1 mm step that evaluates (tests in
+`crates/makeshift-eval/tests/diagnostics.rs`).
+
+### b) `propose` on the synthetic benchmark
+
+Every corpus example exported with `render -o NAME.step`, then `propose
+NAME.step -o NAME.draft.shift --json` (frame `auto`). "Turned": a copy of
+the example with `rotate by: (17deg, 31deg, 9deg)` as the last statement
+of every body, exported and drafted the same way (the frame is found
+again; positions are then unround, since the part turned about the
+origin). Volume delta is draft minus reference over reference; max dev
+is the largest deviation both ways (`compare --deviation`, tol 0.05 mm).
+
+**2.5D set** (a body that is extrudes, boxes or cylinders along one axis,
+with holes, cuts, fillets, chamfers or a shell; no text, SVG, revolve,
+sphere or loft): 
+
+| Example | Body | Draft | Volume Δ | Max dev | Turned: volume Δ | Turned: max dev |
+|---|---|---|---|---|---|---|
+| 01_spacer | spacer | 1 slab along z | +0.000 % | 0.000 | −0.010 % | 0.006 |
+| 03_shelf_bracket | bracket | 5 slabs along y, 2 holes, 6 TODO | +0.808 % | 1.577 | +0.808 % | 1.575 |
+| 04_enclosure | base | 6 slabs along z, 1 fillet | +0.000 % | 0.000 | −0.010 % | 0.436 |
+| 04_enclosure | lid | 2 slabs along z | +0.000 % | 0.005 | +0.000 % | 0.006 |
+| 06_knob | knob | 3 slabs along z, 19 TODO | +0.743 % | 0.995 | +0.759 % | 0.996 |
+| 08_cable_clip | cable_clip | 2 slabs along z, 1 TODO | −0.226 % | 1.481 | −0.226 % | 1.482 |
+| 09_phone_stand | stand | 3 slabs along x, 3 TODO | −0.010 % | 0.826 | −0.039 % | 0.808 |
+| 10_hex_bit_holder | holder | 2 slabs along z, 2 TODO | +0.142 % | 0.354 | +0.159 % | 0.356 |
+| 15_bearing_block | block | 2 slabs along z, 2 holes | −0.017 % | 0.006 | +0.000 % | 2.093 |
+| 16_tool_rack | rack | 1 slab along z | +0.000 % | 0.000 | +0.000 % | 0.006 |
+| 17_bag_hook | hook | 1 slab along z | +0.000 % | 0.000 | +0.000 % | 0.006 |
+| 18_keycap | cap | 3 slabs along z | −0.020 % | 0.007 | +0.000 % | 0.007 |
+| 19_tool_tray | tray | 2 slabs along z | +0.000 % | 0.003 | +0.000 % | 0.006 |
+| 20_strap_clip | keeper | 1 slab along z | +0.000 % | 0.000 | +0.000 % | 0.005 |
+| 22_carabiner | frame | 1 slab along z | −0.009 % | 0.006 | +0.011 % | 0.006 |
+| 22_carabiner | frame_2 | 1 slab along z | +0.005 % | 0.005 | +0.000 % | 0.007 |
+
+All within 1 % volume, as the phase 3 acceptance asks (largest: the
+shelf bracket, +0.808 %, whose adjustment slot runs across the prism and
+whose countersinks stay TODO). A small volume delta does not mean the
+draft is the part: where the max deviation is large, a feature across the
+axis is missing or approximated (the knob's chamfers and grooves, the
+phone stand's cable notch, the cable clip's screw hole). The turned
+bearing block's 2.093 mm is one region at the floor of each blind screw
+hole, where the hole's tool cylinder ends on the reference's floor
+(volume and common volume agree to 0.000 %); not investigated further.
+Two runs of `propose 04_enclosure.step --json` give identical bytes.
+
+**Outside the 2.5D set**, for the record (unturned):
+
+| Example | Why not 2.5D | Volume Δ (worst body) |
+|---|---|---|
+| 02_calibration_cube | letters engraved on three faces | −0.023 % (max dev 9.5: the letters' B-splines drafted as lines) |
+| 05_name_tag | text letters (B-spline outlines) as separate solids | +6.993 % (`letters`), the tag 0.000 % |
+| 07_gridfinity_bin | chamfered stacking lip along two directions, magnet holes | −0.584 % |
+| 11_funnel | revolve | +47.470 % |
+| 12_wall_hook | pegs and spheres across the plate | −4.491 % |
+| 13_gridfinity_baseplate | chamfered profile in two directions, 16 magnet holes | −8.267 % |
+| 14_coaster | SVG emblem engraved / in relief, chamfer | −11.968 % (`plaque`) |
+| 21_motor_mount | hex pocket pattern, gussets, teardrop across | −0.540 % (max dev 4.2) |
+| 23_spring_carabiner | (no axis-aligned planes across the prism) | +0.030 % |
+| 24_climbing_hold | hull | +0.575 % (max dev 12.0) |
+| 25_rear_light_clamp | tilted parts, clip slot, snap joint | −1.031 % (`clamp`), +0.810 % (`cap`) |
+
+Times: 1–3 s per single-body example, 6–13 s for the multi-body and
+pattern-heavy ones (05, 13, 25), debug build.
+
+What changed during the benchmark (all in this phase):
+- the axis is the one whose slabs come closest to the solid's volume (the
+  best prism candidate first on ties), not the best prism candidate:
+  the enclosure lid's best candidate ran along y (−6.7 %), its z slabs
+  are exact;
+- the auto frame is rounded to 0.001° when written, which tilts a turned
+  part's cylinders by up to 1e-5 rad and makes their sections B-splines;
+  `propose` squares the frame exactly on the solid's near-axis faces
+  first (the statement then carries four decimals);
+- `sketchfit`'s `AT_FORM_TOL` was 1e-4 mm while the evaluator chains at
+  1e-6 mm: example 19's R 3.175 corners failed as "open outline" (fixed,
+  1e-7 mm);
+- through holes whose "floor" is a plate's far face (or no face) are
+  cut through, and countersink cones wider than the hole make it through.
+
+### c) The light mount's STEP (local only)
+
+`makeshift propose Rücklichthalter.stp --frame auto -o draft.shift`, 8.4 s:
+
+```
+draft `r_cklichthalter` vs solid 1: 9 slabs along y, 22 mm; 0 fillet(s), 0 hole(s), 19 TODO(s); volume 10917.574 vs 11028.268 mm3 (-1.004%), common 10728.716 mm3, max deviation 1.739 mm (tol 0.050 mm): over tol
+draft `r_cklichthalter_2` vs solid 2: 2 slabs along x, 20.75 mm; 0 fillet(s), 0 hole(s), 20 TODO(s); volume 4242.129 vs 4207.923 mm3 (+0.813%), common 3171.962 mm3, max deviation 4.079 mm (tol 0.050 mm): over tol
+```
+
+Both solids get the tube frame `(0, -30deg, 0)` (each its own `--frame
+auto`). Against concept §3.12's expectation:
+- **side profiles and extrudes: yes.** The clamp is 9 slabs along y (the
+  side profile, the flanges at y = ±8.4 / ±9.4 / ±11, the socket depth at
+  ±4.25 and ±8), each a verified sketch; the S-curve window's B-spline
+  runs are drafted as straight lines (6 TODOs naming their ends). The cap
+  is 2 slabs along x (10.75 + 10 mm), its own profile 4 B-spline runs as
+  lines.
+- **the bore: no.** The R 6.75 tube bore runs along z, across the
+  slabs (y for the clamp, x for the cap), and is a partial cylinder
+  (163° / 180°), which `propose` does not cut: `# TODO bore R 6.750 …` in
+  both bodies; the slabs' sections carry its outline along the slab.
+- **the R 6.5 / 2 / 1 rounds: no.** The R 2 and R 1 round and fillet
+  families are found, but their edges on the draft (between slab
+  extrudes) have no stable name for the writer: 7 `# TODO … its edges have
+  no stable name on the draft`; the cap's R 6.5 is not a blend candidate
+  (T11 takes blends up to a quarter of the smallest extent).
+- **clip slot and snap joint: TODO**, as expected (plus 13 faces "not
+  covered by any feature").
+- The cap's common volume (3171.962 of 4207.923 mm³) is low although
+  its volume is within 0.8 %: material is in the wrong places (a bore
+  across the slabs, see above); not investigated further.
+- The params are 18 round values that recur (`p1 = 14.25mm` … `p18`); no
+  role names, since there is more than one extrude per body and no
+  `hole` or `fillet` was drafted.

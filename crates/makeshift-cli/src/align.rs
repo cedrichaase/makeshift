@@ -25,8 +25,7 @@ use makeshift_eval::reference::{PoseRewrite, pose_rewrite};
 use makeshift_eval::{Options, ReferenceDecl, evaluate};
 use makeshift_kernel::{Kernel, OcctKernel, ShapeId};
 use makeshift_reverse::align::{
-    AlignOptions, AlignResult, Guess, Pose, Snapped, fit_rigid, inertia_guesses, residuals,
-    snap_pose,
+    AlignOptions, AlignResult, Guess, Pose, Snapped, fit_rigid, inertia_guesses, snap_pose,
 };
 use makeshift_reverse::fmt::{f3, r3};
 use makeshift_reverse::{Bvh, Frame, Json, propose_frames_solids, sample_surface};
@@ -56,6 +55,10 @@ struct Aligned {
     rewrite: Option<(String, PoseRewrite)>,
     /// Why there is no rewrite.
     why_not: Option<String>,
+    /// The fit was refined on this many samples near the body.
+    trimmed: Option<usize>,
+    /// Median distance of the fitted pose's samples (mm).
+    median: Option<f64>,
 }
 
 impl Aligned {
@@ -292,15 +295,51 @@ fn align_job(
         after: None,
         rewrite: None,
         why_not: None,
+        trimmed: None,
+        median: None,
     };
     if a.fit.mirrored {
         a.why_not = Some("the reference is a mirror image of the body".into());
         return Ok(a);
     }
+    // Trimmed refinement: where the body departs from the reference (a
+    // re-modelled fillet, a moved pocket), those samples pull a least
+    // squares fit off; refit on the samples within three medians.
+    let med = median_distance(&points, &bvh, &a.fit.pose);
+    let thr = (3.0 * med).max(2.0 * lin);
+    let inliers: Vec<[f64; 3]> = points
+        .iter()
+        .copied()
+        .filter(|&p| {
+            bvh.nearest(a.fit.pose.apply(p))
+                .is_some_and(|n| n.distance <= thr)
+        })
+        .collect();
+    if inliers.len() >= 100 && inliers.len() < points.len() {
+        let opts = AlignOptions {
+            coarse_iterations: 0,
+            ..AlignOptions::default()
+        };
+        if let Ok(f) = fit_rigid(&inliers, &bvh, &[Guess::proper(a.fit.pose)], &opts)
+            && f.rms <= a.fit.rms
+        {
+            a.trimmed = Some(inliers.len());
+            a.fit.pose = f.pose;
+            a.fit.frame = f.frame;
+            a.fit.translation = f.translation;
+            a.fit.rms = f.rms;
+            a.fit.max = f.max;
+        }
+    }
+    // Snap on the median distance (robust against the same departures):
+    // the roundest pose within twice the fit's median plus the mesh
+    // deflection.
     let snap_pts = pick(&points, SNAP_POINTS);
-    let noise = 1.5 * a.fit.rms + lin;
+    let fit_median = median_distance(&snap_pts, &bvh, &a.fit.pose);
+    a.median = Some(fit_median);
+    let noise = 2.0 * fit_median + lin;
     let mut snapped = snap_pose(&a.fit.pose, noise, |p: &Pose| {
-        residuals(&snap_pts, &bvh, p).0
+        median_distance(&snap_pts, &bvh, p)
     });
     // what is written: three decimals
     snapped.frame = Frame {
@@ -310,7 +349,7 @@ fn align_job(
     };
     snapped.translation = snapped.translation.map(r3);
     snapped.pose = Pose::from_frame(snapped.frame, snapped.translation);
-    snapped.residual = residuals(&snap_pts, &bvh, &snapped.pose).0;
+    snapped.residual = median_distance(&snap_pts, &bvh, &snapped.pose);
     // verify: the deviation with the new pose against the current one
     let want = Want {
         deviation: true,
@@ -452,6 +491,19 @@ fn mat_vec(a: &[[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| (0..3).map(|k| a[i][k] * v[k]).sum())
 }
 
+/// Median distance of `pose(pts)` to the target (mm).
+fn median_distance(pts: &[[f64; 3]], target: &Bvh, pose: &Pose) -> f64 {
+    let mut d: Vec<f64> = pts
+        .iter()
+        .filter_map(|&p| target.nearest(pose.apply(p)).map(|n| n.distance))
+        .collect();
+    if d.is_empty() {
+        return f64::INFINITY;
+    }
+    d.sort_by(f64::total_cmp);
+    d[d.len() / 2]
+}
+
 /// `k` evenly spread points.
 fn pick(src: &[[f64; 3]], k: usize) -> Vec<[f64; 3]> {
     if src.len() <= k {
@@ -572,7 +624,11 @@ fn title(a: &Aligned) -> String {
 
 fn steps_text(s: &Snapped) -> String {
     match (s.angle_step, s.offset_step) {
-        (Some(a), Some(o)) => format!("snapped to {}deg and {}mm steps", num(a), num(o)),
+        (Some(a), Some(o)) => format!(
+            "snapped to {}deg and {}mm steps, within the noise: the median may grow to twice the fit's plus the mesh deflection",
+            num(a),
+            num(o)
+        ),
         _ => "not snapped: nothing round is within the fit's noise".into(),
     }
 }
@@ -599,12 +655,17 @@ fn render_text(model: &str, a: &Aligned) -> String {
         move_text(j.move_by)
     ));
     out.push_str(&format!(
-        "  fit      rotate: {}  move: {}  rms {}mm  max {}mm  ({} points{})\n",
+        "  fit      rotate: {}  move: {}  rms {}mm  median {}mm  max {}mm  ({} points{}{})\n",
         r::frame_text(&f.frame),
         move_text(f.translation),
         f3(f.rms),
+        f3(a.median.unwrap_or(f64::NAN)),
         f3(f.max),
         f.points,
+        match a.trimmed {
+            Some(n) => format!(", refined on the {n} samples near the body"),
+            None => String::new(),
+        },
         match f.guess {
             Some(g) => format!(", from guess {g}"),
             None => ", from the identity".into(),
@@ -612,7 +673,7 @@ fn render_text(model: &str, a: &Aligned) -> String {
     ));
     if let Some(s) = &a.snapped {
         out.push_str(&format!(
-            "  snapped  rotate: {}  move: {}  rms {}mm  ({})\n",
+            "  snapped  rotate: {}  move: {}  median {}mm  ({})\n",
             r::frame_text(&s.frame),
             move_text(s.translation),
             f3(s.residual),
@@ -668,6 +729,8 @@ fn to_json(_model: &str, a: &Aligned) -> Json {
         ("current", pose(&j.frame, j.move_by)),
         ("mirrored", Json::Bool(a.fit.mirrored)),
         ("fit", a.fit.to_json()),
+        ("fit_median", Json::opt(a.median.map(|m| Json::Num(m, 6)))),
+        ("trimmed", Json::opt(a.trimmed.map(Json::int))),
         (
             "snapped",
             Json::opt(a.snapped.as_ref().map(Snapped::to_json)),

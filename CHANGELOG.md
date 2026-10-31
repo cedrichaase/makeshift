@@ -7,6 +7,10 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
+- App viewport: wheel zoom is gentler. A mouse notch is x1.04 (was x1.08),
+  a scroll not recognised as a mouse wheel (WebKitGTK/Chromium notch of
+  ~50-100 px, trackpad) zooms 0.0005 per pixel instead of 0.005, ctrl+wheel
+  pinch 0.003 per pixel, and no single event zooms more than two notches.
 - App viewport: scrolling always zooms (to the cursor), whether it comes
   from a mouse wheel or a trackpad; it no longer orbits the model. A mouse
   wheel on Linux (WebKitGTK) was sometimes taken for a trackpad and

@@ -16,7 +16,7 @@
 //!   within 1e-3 deg, else four decimals); `end - start` is the signed sweep
 //!   (negative runs clockwise), as the evaluator reads it. When the rounded
 //!   centre and radius don't put both rounded end points on the arc within
-//!   [`AT_FORM_TOL`] (the evaluator chains entities at 1e-3 mm), the arc is
+//!   [`AT_FORM_TOL`] (the evaluator chains entities at 1e-6 mm), the arc is
 //!   written `arc from: to: through:` with exact end points instead, so the
 //!   loop still closes.
 //! - Sampled segments (pieces of a B-spline) are refused with their span,
@@ -39,7 +39,7 @@ use crate::types::{Seg, Vec2};
 pub const LENGTH_GRID: f64 = 0.01;
 /// Arcs keep the `at:` form when both end points computed from the printed
 /// centre, radius and angles are within this of the rounded end points.
-pub const AT_FORM_TOL: f64 = 1e-4;
+pub const AT_FORM_TOL: f64 = 1e-7;
 /// Rounder steps must be within this, mm (and degrees for angles).
 pub const ROUND_TOL: f64 = 1e-3;
 /// Line width of spec section 12.

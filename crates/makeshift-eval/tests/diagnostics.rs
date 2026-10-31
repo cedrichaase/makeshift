@@ -6,6 +6,15 @@
 use makeshift_eval::{Diagnostic, Options, evaluate};
 use makeshift_kernel::OcctKernel;
 
+/// OCCT's fillet builder is not thread-safe (it keeps static state: tests
+/// running fillets in parallel gave different failures and once hung), so
+/// the tests of this file run one at a time.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn errors(src: &str) -> Vec<Diagnostic> {
     let mut k = OcctKernel::new();
     match evaluate(&mut k, src, &Options::default()) {
@@ -16,6 +25,7 @@ fn errors(src: &str) -> Vec<Diagnostic> {
 
 #[test]
 fn a_fillet_too_large_names_the_edges_that_fail_alone() {
+    let _serial = serial();
     let src = "\
 makeshift 0.1
 
@@ -86,6 +96,7 @@ body clamp
 
 #[test]
 fn an_invalid_fillet_result_says_how_its_edges_fail() {
+    let _serial = serial();
     let ds = errors(INVALID);
     assert_eq!(ds.len(), 1, "{ds:?}");
     let d = &ds[0];
@@ -107,6 +118,7 @@ fn an_invalid_fillet_result_says_how_its_edges_fail() {
 
 #[test]
 fn a_fillet_that_works_has_no_notes() {
+    let _serial = serial();
     let src = "\
 makeshift 0.1
 
@@ -144,6 +156,7 @@ body plate
 
 #[test]
 fn a_tool_body_of_several_solids_does_not_warn() {
+    let _serial = serial();
     let src = format!("{TWO_PINS}\nexport plate\n");
     assert_eq!(disjoint_warnings(&src), Vec::<String>::new());
     // without an `export` every body is exported, the tool too
@@ -174,6 +187,7 @@ fn a_tool_body_of_several_solids_does_not_warn() {
 /// crashed process (which would kill this test binary).
 #[test]
 fn a_fillet_that_crashes_occt_is_a_diagnostic() {
+    let _serial = serial();
     let src = "\
 makeshift 0.1
 
@@ -193,4 +207,102 @@ body b
     assert!(d.message.starts_with("fillet r: 2"), "{}", d.message);
     // and again: the handler stays usable after a caught fault
     assert_eq!(errors(src), ds);
+}
+
+// --- T14: remedies for evaluation failures ---------------------------------
+
+fn failure_remedies(src: &str) -> Vec<makeshift_eval::remedy::Remedy> {
+    let mut k = makeshift_kernel::MemoKernel::new(OcctKernel::new());
+    let f = match evaluate(&mut k, src, &Options::default()) {
+        Ok(_) => panic!("expected a failure"),
+        Err(f) => f,
+    };
+    makeshift_eval::remedy::failure_remedies(&mut k, src, &Options::default(), &f)
+}
+
+fn evaluates(src: &str) -> bool {
+    let mut k = OcctKernel::new();
+    evaluate(&mut k, src, &Options::default()).is_ok()
+}
+
+/// Log 2.1: rounding the top before `subtract channel` is the fix, and it
+/// is offered first.
+#[test]
+fn the_log_2_1_failure_gets_fillet_earlier_first() {
+    let _serial = serial();
+    let rs = failure_remedies(INVALID);
+    let ids: Vec<&str> = rs.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        rs.first().map(|r| r.kind),
+        Some("fillet-earlier"),
+        "{ids:?}"
+    );
+    let r = &rs[0];
+    assert_eq!(r.id, "fillet-earlier@23", "{ids:?}");
+    assert_eq!(r.rule, "evaluation");
+    assert!(!r.geometry);
+    assert!(r.title.contains("subtract channel"), "{}", r.title);
+    let fixed = makeshift_eval::remedy::apply(INVALID, r);
+    // the fillet and the `sides` it uses now come before the subtract
+    let fillet = fixed.find("fillet edge(c.side(top), sides)").unwrap();
+    let sides = fixed.find("sides = ").unwrap();
+    let subtract = fixed.find("subtract channel").unwrap();
+    assert!(sides < fillet && fillet < subtract, "{fixed}");
+    assert!(evaluates(&fixed), "{fixed}");
+    // deterministic
+    assert_eq!(failure_remedies(INVALID), rs);
+}
+
+#[test]
+fn a_fillet_too_large_gets_a_smaller_radius() {
+    let _serial = serial();
+    let src = "\
+makeshift 0.1
+
+body b
+  p = box size: (40, 30, 20)
+  fillet p.front.edges r: 0.5
+  fillet edge(p.top, p.left + p.right + p.back) r: 2
+";
+    let rs = failure_remedies(src);
+    let ids: Vec<&str> = rs.iter().map(|r| r.id.as_str()).collect();
+    let r = rs
+        .iter()
+        .find(|r| r.kind == "fillet-smaller")
+        .unwrap_or_else(|| panic!("{ids:?}"));
+    assert_eq!(r.id, "fillet-smaller@6");
+    assert!(r.geometry);
+    let fixed = makeshift_eval::remedy::apply(src, r);
+    assert!(evaluates(&fixed), "{fixed}");
+    let line = fixed.lines().nth(5).unwrap();
+    let v: f64 = line
+        .rsplit("r: ")
+        .next()
+        .unwrap()
+        .trim_end_matches("mm")
+        .parse()
+        .unwrap();
+    assert!(v > 0.0 && v < 2.0, "{line}");
+    // the next 0.1mm step up fails
+    let up = fixed.replace(
+        &format!("r: {}mm", makeshift_eval::value::fmt_num(v)),
+        &format!("r: {}mm", makeshift_eval::value::fmt_num(v + 0.1)),
+    );
+    assert!(!evaluates(&up), "{up}");
+    // the split by `+` terms is tried too: every remedy is verified
+    for r in &rs {
+        assert!(
+            evaluates(&makeshift_eval::remedy::apply(src, r)),
+            "{}",
+            r.id
+        );
+    }
+}
+
+#[test]
+fn the_failure_diagnostic_points_to_remedies() {
+    let _serial = serial();
+    let ds = errors(INVALID);
+    let help = ds[0].help.as_deref().unwrap_or("");
+    assert!(help.contains("`makeshift remedies FILE`"), "{help}");
 }

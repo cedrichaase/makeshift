@@ -1067,7 +1067,8 @@ rewrite), **T16** (`render FILE --png` with `--ghost`, `--heatmap`,
 count and axial area), and example 25's hook slots moved 1 mm to match
 the reference (found by `compare --deviation`; `sockets_pos` /
 `sockets_neg` are one tool body `sockets` again). Not yet: **T13**
-(`propose`), **T14** (failure remedies), **T15** (the app). Deviations
+(`propose`), **T14** (failure remedies), **T15** (the app); T13 and T14
+are done in phase 3b, below. Deviations
 from §3.4, §3.11, §3.13:
 - `inspect --decode` decodes all selected solids together (a value of
   the second may be derived from the first's); positions are relative
@@ -1095,6 +1096,46 @@ from §3.4, §3.11, §3.13:
   against the reference carried by the rigid steps after the statement
   (so features after the statement show as deviation). `--highlight`
   resolves on the finished body (`explain_final`).
+
+
+**Phase 3b (2026-10-31, branch `re-phase3b`).** Done: **T14** (failure
+remedies) and **T13** (`propose`); **T15** (the app) is still open.
+Acceptance: on example 25's first draft `remedies` offers the log 2.1 fix
+first (`fillet-earlier@220`, verified), and `propose` drafts every 2.5D
+example of the corpus within 1 % volume, as exported and turned by
+(17°, 31°, 9°) (benchmarks, phase 3b). Deviations from §3.9 and §3.12:
+- T14: verification is by evaluation only (the file must evaluate, or
+  with several independent errors have fewer); the optional "compare not
+  worse with a `reference`" is not done. `fillet-earlier` moves the
+  statement before the latest boolean or cut of its body
+  (`subtract`/`cut`/`join`/`intersect`/`hole`/`pocket`, at most 3 tried,
+  latest first) where the file then evaluates, with the value bindings it
+  uses (transitively); it does not check that the boolean "touches its
+  edges". It is not flagged as changing geometry (the cut now cuts the
+  rounds). `fillet-smaller` bisects over the 0.1 mm steps (assuming
+  smaller works when larger does), so it is the largest step under that
+  assumption. Rule name `evaluation`, kinds `chamfer-*` for chamfers;
+  budget 40 evaluations, through a memo kernel.
+- T13: the draft is built from slabs, not from one prism: the solid is
+  cut at the planes across the chosen axis, each slab's section becomes a
+  verified sketch and an extrude (neighbours with the same section
+  merged), and the axis is the frame axis whose slabs best reproduce the
+  volume. A B-spline run in a section is drafted as a straight line and a
+  slab that still doesn't fit takes its leaner neighbour's section (both
+  `# TODO`). Each solid gets its own frame (`--frame auto` per solid),
+  squared exactly on its near-axis faces before sectioning, because the
+  rounded frame tilts turned cylinders into B-spline sections.
+- T13: holes across the axis are tool bodies (`cylinder … axis:` and
+  `subtract`), not `hole`; partial bores, chamfers across the axis,
+  countersinks and drill points stay `# TODO`. Fillet families are drafted
+  only where the reference writer names their edges on the draft without
+  a pick; on the light mount none is (the edges lie between slab
+  extrudes), so its R 2 / R 1 rounds are TODOs.
+- T13: params only for round values (0.05 mm steps, from 1 mm) that recur
+  in two places (a sketch counts once); role names `width` (the extrude,
+  when it is the only one), `hole_d`, `fillet_r`.
+- T13: the comparison goes to stderr (`--json`: `makeshift.propose/1`,
+  with the text and the comparison per body).
 
 ---
 

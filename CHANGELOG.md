@@ -7,12 +7,61 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
+- `inspect --frame auto` (and `section --frame auto`) score a frame by
+  0.4 × the share of planar area it squares, 0.4 × the share of planar
+  faces, and 0.2 × the share of cylinder, cone and torus area whose axis
+  it squares (was planar area alone). On the light mount's STEP the tube
+  frame `(0, -30deg, 0)` now ranks first (0.722; the file's own frame
+  0.412), where planar area alone preferred the file's frame.
+- examples/25: hook slots moved 1 mm to match the reference; found by
+  `compare --deviation` (the slots in the clamp's pocket floors were `gap`
+  further from the tube than the reference's: the `+ gap` in the slot's
+  `at:` in `def socket` is gone). The pockets' helper bodies
+  `sockets_pos`/`sockets_neg` are one tool body `sockets` again (no
+  disjoint-solids warning for tool bodies); the export is byte-identical
+  to the two-body version.
 - **No disjoint-solids warning for tool bodies** (spec §7, 2026-10-31; concept §3.10, T9): a body that is used as the operand of `join`, `subtract` or `intersect` and neither exported (an `export` names other bodies) nor made may be several disjoint solids without a warning. Without any `export` every body is exported, so the warning stays.
 - Viewport zoom is finer: a mouse-wheel notch zooms about 8% (was 16%) and a
   trackpad pinch half as far per event. Touch pinch is unchanged (it tracks
   the fingers 1:1).
 
 ### Added
+- **`makeshift render FILE --png OUT.png`** (reverse engineering, phase
+  3, T16; concept §3.13): a picture of the exported bodies (or `--body
+  NAME`) instead of the exports, from the software view renderer (the
+  same bytes for the same input): `--view iso|front|back|top|bottom|left|right`,
+  `--width`/`--height`; `--ghost` adds the body's `reference` solid,
+  translucent, where the statement places it and carried by the `move`s
+  and `rotate`s after it; `--heatmap` colours the body by its signed
+  distance to that solid (blue −tol, white, red +tol; long triangles are
+  split first so a colour doesn't smear across a face); `--highlight REF`
+  marks the faces or edges a reference expression names on the finished
+  body (resolved as `explain` does, `makeshift_eval::explain::explain_final`).
+- **`makeshift section --sketch NAME`** (reverse engineering, phase 3,
+  T12; concept §3.4): the section's loops as a `sketch NAME on: PLANE`
+  block (lines, `arc r: at: start: end:` or `arc from: to: through:`,
+  circles; values rounded to 0.5 / 0.1 / 0.05 mm, else 0.01 mm), printed
+  only after it is verified: evaluated, extruded 0.2 mm about the same
+  plane and cut again, its section within `--tol` (default 0.01 mm) of
+  the original both ways. Sampled (B-spline) pieces are refused as
+  `unsupported: …` with their span (exit 1). `--into FILE.shift` offers it
+  as a rewrite (id `sketch@LINE`, inserted before the first body and its
+  comments; FILE must still evaluate), `--apply ID` writes it; `--json`
+  adds a `sketch` object to `makeshift.section/1`.
+- **`makeshift inspect --decode`** (reverse engineering, phase 3, T10;
+  concept §3.11): every measured value in the chosen frame (radii,
+  distances between parallel planes, plane offsets, axis positions,
+  tilt angles) classified as round (with its step), derived (a sum,
+  difference or `atan` of two earlier values, a hint only), relation
+  (equal to or symmetric with another), noise (within 0.01 mm of another)
+  or unround (measured). JSON: a top-level `decode` object in
+  `makeshift.inspect/1`.
+- **`makeshift inspect --features`** (T11): feature candidates per solid
+  with their faces and an evidence score: prisms (extrude direction,
+  length, symmetry), revolves, holes and bores (through or blind),
+  round and fillet families by radius with the face pairs they join,
+  chamfers, patterns and mirrors; the faces no candidate covers are
+  listed. JSON: a `features` object per solid.
 - **`makeshift inspect FILE`** (reverse engineering, phase 1; concept
   `docs/design/reverse-engineering.md` §3.3): for a STEP file's solids
   (`--solid N`) or a `.shift` file's exported bodies (`--body NAME`, `-D`),

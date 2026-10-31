@@ -345,7 +345,7 @@ slots span x = 5.9 … 8.9 in the modelling frame, the reference's x =
 `at:` in `def socket`. Volume and the
 summary did not show it (the slots are the same size). Whether the
 example or the reference is right is a design question for the example
-(not changed here).
+(not changed here; phase 3 (a) moved the slots to the reference).
 
 Runs: 13 s for both bodies with `--faces` (debug); two runs gave
 identical output.
@@ -460,3 +460,214 @@ and the median rule, the plain least-squares fit gave `(0.006, -30.043,
 departures: the sockets' hook slots 1 mm off, the rear-face blends), and
 snapping on the RMS accepted `move (15.3, 0, 22.9)` (max 0.949 mm, p50
 0.012 mm against p50 0.000 at the true pose).
+
+## Phase 3 benchmark (2026-10-31)
+
+T10 (`inspect --decode`), T11 (`inspect --features`), T12 (`section
+--sketch`), T16 (`render --png`), and the example 25 fix that phase 2 (d)
+found. Release build (`target/release/makeshift`); temporary files in
+`/tmp/re3`.
+
+### a) Example 25's hook slots, fixed against the reference
+
+The part's STEP is the ground truth (coordinator's decision). The model's
+slots in the pocket floors began at `hook_catch - snap_play + gap`, 1 mm
+(`gap`) further from the tube than the reference's. Removing the `+ gap`
+puts them at x = 4.9 … 7.9 in the modelling frame, the reference's faces.
+A `/tmp` copy of the example with the phase 2 (d) statements (`reference
+"light.stp" solid: 1|2 rotate: (0, -30deg, 0) move: (rail_x, 0, rail_z)
+tol: 0.02mm`, before each print pose):
+
+```
+$ makeshift compare before.shift --deviation --tol 0.02mm     # the slots as they were
+clamp  vs  light.stp solid 1
+  model->ref  p50 0.000  p95 0.003  p99 0.441  max 0.999  (outside +0.999, inside -0.999)
+  ref->model  p50 0.000  p95 0.003  p99 0.439  max 0.999  (outside +0.999, inside -0.999)
+FAIL  54 regions over 0.020mm (max 0.999)          # 40 of them on `subtract sockets_pos` / `sockets_neg`
+
+$ makeshift compare after.shift --deviation --tol 0.02mm      # without `+ gap`
+clamp  vs  light.stp solid 1
+  volume mm3                 11028.268                 11030.942  +2.675 (+0.024 %)
+  model->ref  p50 0.000  p95 0.002  p99 0.004  max 0.414  (outside +0.414, inside -0.003)
+  ref->model  p50 0.000  p95 0.002  p99 0.046  max 0.291  (outside +0.003, inside -0.291)
+FAIL  14 regions over 0.020mm (max 0.414)
+cap  vs  light.stp solid 2
+PASS  max 0.008 <= 0.020mm
+```
+
+The 14 remaining regions are all the rear-face blends the log describes
+(expected; the reference's blends there are a different construction):
+
+| regions | model face, made by | max mm |
+|---|---|---|
+| 2 | `c.side(top)`, `c = extrude clamp_side …` (line 226) | +0.414 / -0.291 |
+| 5 | three faces of `subtract channel` (line 231) | +0.408 / -0.288 |
+| 6 | three faces of `fillet c.side(rear).edges r: 0.5mm` (line 233) | +0.409 / -0.269 |
+| 1 | face 13 of the extrude, 0.000 mm2 | +0.042 |
+
+The reference faces they meet are the R 1 blends along the top edge
+(faces 43, 45), the R 0.5 blend (44), and two B-spline faces (55, 58).
+Volume, area, extents and the face counts are unchanged by the fix (the
+slots only moved), so the corpus test's numbers stay. The same commit
+makes `sockets_pos`/`sockets_neg` one tool body `sockets` (T9b allows a
+disjoint tool body): the rendered 3MF of the merged version is
+byte-identical to the two-body one, and its compare output is the same
+up to face and line numbers.
+
+### b) `--frame auto` scoring
+
+Phase 1 scored a frame by the share of planar area it squares. On the
+light mount that ranked the file's frame first (0.636: the big rear face
+and the sides are square in it) and the tube frame `(0, -30deg, 0)`
+second (0.603), though the tube frame squares 47 of 61 planes against
+21. The score is now `0.4 × planar area share + 0.4 × planar count share
++ 0.2 × axial area share` (cylinders, cones and tori whose axis lands on
+a frame axis; without axial faces the first two share the weight):
+
+```
+$ makeshift inspect light.stp --frame auto
+frame auto: rotate (0deg, -30deg, 0deg)  [concave cylinder R6.750, 163deg on solid 1 face 8; axis (0.500, 0.000, 0.866) -> z; 47 of 61 planes square after it; score 0.722]
+  candidate: rotate (90deg, 0deg, -30deg)  [convex cylinder R2.000, 22deg on solid 1 face 40; …; 47 of 61 planes square after it; score 0.722]
+  candidate: rotate (0deg, 0deg, 0deg)  [convex cylinder R0.500, 90deg on solid 1 face 48; …; 21 of 61 planes square after it; score 0.412]
+$ makeshift inspect light.stp --solid 1 --frame auto      # the clamp alone
+frame auto: rotate (0deg, -30deg, 0deg)  [… 26 of 34 planes square after it; score 0.665]
+  candidate: rotate (0deg, 0deg, 0deg)  [… 15 of 34 planes square after it; score 0.503]
+$ makeshift inspect light.stp --solid 2 --frame auto      # the cap alone
+frame auto: rotate (0deg, -30deg, 0deg)  [concave cylinder R6.750, 180deg on face 30; …; 21 of 27 planes square after it; score 0.817]
+```
+
+The synthetic cases are unchanged: the turned boxes still score 1.0 in
+the frame that squares them (the unit tests), and example 25 turned by
+`(10deg, -30deg, 20deg)` (phase 1 (a)) still gets `rotate (30.642deg,
+-54.469deg, 43.948deg)`, 40 of 65 planes, now score 0.667. A unit test
+(`many_small_square_faces_beat_one_big_one`) models the light mount's
+case.
+
+### c) `inspect --decode --features` (T10, T11)
+
+Synthetic (the CLI tests in `crates/makeshift-cli/tests/phase3.rs`): the
+spacer's export decodes to 9 values, all round (R 1.7 at the 0.1 mm step,
+R 3.5 at 0.5 mm, the 5 mm width), and its features are a prism along z
+(5 mm), a revolve, three mirrors and a through hole D 3.4; the `.shift`
+body gives the same. Example 03's side profile is a prism along y, 24 mm.
+
+The light mount in the tube frame (0.6 s):
+
+```
+$ makeshift inspect light.stp --frame 0,-30,0 --decode --features
+solid 1 (product "Rücklichthalter")    in frame (0, -30deg, 0)
+  …
+  features: 7 candidates
+     1. round    0.800  R 1.000 round on 8 faces, between faces 3/7, 3/10, 3/52, 7/50, 7/56, 7/59, 10/50, 50/52
+     2. round    0.800  R 2.000 round on 3 faces, between faces 10/52, 65/77, 68/75
+     3. round    0.800  R 0.500 round on 15 faces, between faces 3/60, 7/54, 7/57, 7/60, 50/54, …
+     4. fillet   0.800  R 1.000 fillet on 8 faces, between faces 12/18, 12/27, 16/18, 16/27, …
+     5. fillet   0.800  R 2.000 fillet on 6 faces, between faces 4/36, 6/36, 30/37, 33/37, 56/82, 59/81
+     6. bore     0.700  bore R 6.750, sweep 162.961deg, through, depth 31.734, axis z at (x, y) = (-15.250, 0.000)
+     7. prism    0.697  extrude along y, 22.000 mm, symmetric about y = 0.000; profile = section at y = 0.000; caps faces 50 / 3, 42 side faces
+  plain faces: 5, 14, 24, 32, 39, 47, 51, 53, 55, 56, 58, 59, 61, 65, 68, 74
+solid 2 (product "Rücklichthalter")    in frame (0, -30deg, 0)
+  features: 5 candidates
+     1. mirror   0.950  mirror about y = 0.000 (frame axis)
+     2. round    0.800  R 2.000 round on 4 faces, between faces 16/23, 16/25, 19/22, 19/24
+     3. round    0.800  R 1.000 round on 6 faces, between faces 29/33, 29/43, 29/45, 31/33, 31/43, 31/45
+     4. fillet   0.800  R 1.000 fillet on 2 faces, between faces 11/27, 13/26
+     5. bore     0.700  bore R 6.750, sweep 180.000deg, through, depth 29.208, axis z at (x, y) = (-15.250, 0.000)
+
+decode: 146 values (91 round, 29 derived, 9 relation, 0 noise, 17 unround)
+  #35           6.750  round     R 6.750 concave cylinder (solid 1 face 8)  -- round: 6.750 (step 0.05 mm)
+  #44           8.500  round     gap along y between y = -4.250 and y = 4.250 (solid 1 faces 65, 68)  -- round: 8.500 (step 0.5 mm)
+  #47          16.800  round     width along y between y = -8.400 and y = 8.400 (solid 1 faces 14, 24)  -- round: 16.800 (step 0.1 mm)
+  #55          -4.250  derived   plane x = -4.250 (solid 1 faces 36, 37)  -- 6.750 - 2.500 (#35 - #34)
+  #70         -15.250  derived   R 6.750 cylinder axis along z: x = -15.250 (solid 1 face 8)  -- 1.000 + 14.250 (#14 + #52)
+  #87        1.274deg  unround   plane normal 1.274deg from z about y (solid 1 face 10)  -- measured
+  #88       21.787deg  unround   plane normal 21.787deg from z about y (solid 1 face 7)  -- measured
+  #89       23.117deg  unround   plane normal 23.117deg from z about y (solid 1 face 52)  -- measured
+  #103          6.750  relation  R 6.750 concave cylinder (solid 2 face 30)  -- equal to #35 (6.750)
+  #104          4.939  unround   gap along x between x = -15.250 and x = -10.311 (solid 2 faces 2, 8, 26, 27)  -- measured
+  #105          1.500  round     width along y between y = 9.500 and y = 11.000 (solid 2 faces 11, 33)  -- round: 1.500 (step 0.5 mm)
+  #143       1.274deg  relation  plane normal 1.274deg from z about y (solid 2 face 29)  -- equal to #87 (1.274deg)
+```
+
+Against the concept's expectation (§6): R 6.75 round, its pair on the
+cap a relation; the clamp's prism along y (22 mm, symmetric) and the
+R 0.5 / 1 / 2 families are found. The cap's two R 6.5 rounds decode as
+round (`#101`, `#102`, axes at x = −19.5, y = ±4.5) but are no round
+family: features takes a blend only up to a quarter of the solid's
+smallest extent (20.75 mm / 4 = 5.19 mm, `FILLET_REL`), so they stay
+plain faces. The cap gets no prism (its flanges and blends leave the
+side and cap area under the 0.5 threshold).
+`cap_tilt` 1.274° is unround on both parts (a relation on the second).
+`foot_tilt` 6.883° shows as 23.117° (= 30° − 6.883°): decode measures a
+tilt from the nearest axis of the chosen frame, and the foot is tilted
+from the rear face, not from the tube. The positions are relative to
+the STEP's origin (the rear face's top corner), so the tube axis at
+x = −15.250 (rail_x) decodes as the first sum that reproduces it,
+`1 + 14.25`, not as the meant `6.75 + 8.5`; the derived search takes the
+first pair of earlier values (concept: hints only, never applied).
+
+### d) `section --sketch` (T12)
+
+Synthetic (the CLI tests): example 25's cap, exported and cut by
+`--plane xz --at 32` in its print pose, gives a sketch of four lines and
+two arcs, verified within 0.003 mm; pasted with `--into` into a fresh file
+(`sketch@5`, before the first body and its comment) it is fmt-clean, and
+extruded it gives the same section (loop areas within 0.05 mm²). An
+oblique cut of a cylinder (an ellipse, sampled) is refused:
+
+```
+$ makeshift section rod.shift --plane xy --at 0 --sketch cut
+error: rod.shift: unsupported: loop 1 has a sampled curve (B-spline) from (-5.000, 0.069) to (-5.000, 0.069); it is not fitted (model it, for example as a fillet, and section again)
+(exit 1)
+```
+
+The light mount in the tube frame (0.15 s each):
+
+```
+$ makeshift section light.stp --solid 1 --frame 0,-30,0 --plane xz --at 0 --sketch clamp_side
+note: the sketch is in frame (0, -30deg, 0) (the section's): place it in a body turned the same way
+sketch clamp_side on: xz
+  line from: (-8.5, -35) to: (-6.39, -34.96)
+  arc from: (-6.39, -34.96) to: (-5.65, -34.8) through: (-6.01, -34.91)
+  line from: (-5.65, -34.8) to: (10.65, -27.84)
+  line from: (10.65, -27.84) to: (-4.19, -2.14)
+  arc from: (-4.19, -2.14) to: (-4.81, -1.92) through: (-4.46, -1.92)
+  line from: (-4.81, -1.92) to: (-8.5, -3.4)
+  line from: (-8.5, -3.4) to: (-8.5, -35)
+light.stp: sketch `clamp_side` verified: its section is within 0.004 mm of the original (tol 0.010 mm)
+$ makeshift section light.stp --solid 2 --frame 0,-30,0 --plane xy --at -20 --sketch x
+  …
+  arc r: 6.5mm at: (-19.5, 4.5) start: 90deg end: 180deg
+  line from: (-26, 4.5) to: (-26, -4.5)
+light.stp: sketch `x` verified: its section is within 0.001 mm of the original (tol 0.010 mm)
+```
+
+The R 1 blends of the clamp's side profile come out as `arc from: to:
+through:` with 0.01 mm points: the tangent points of a blend between two
+unround tilted lines are unround, so the rounded centre and radius don't
+put both rounded ends on the arc within 1e-4 mm (`AT_FORM_TOL`). The
+cap's R 6.5 round, between square lines, keeps the `at:` form.
+
+### e) `render --png` (T16)
+
+A `/tmp` copy of example 25 with the phase 2 (d) statements, 1.2 s for
+`--ghost`, 2.5 s for `--heatmap` (release); two runs give identical
+bytes:
+
+```
+$ makeshift render clamp_ref.shift --png r1.png --body clamp --ghost --heatmap
+wrote r1.png (clamp; 800x600, iso view, ghost, heatmap +-0.020mm)
+$ makeshift render clamp_ref.shift --png hl.png --body clamp --highlight "c.side(rear).edges"
+wrote hl.png (clamp; 800x600, iso view, highlight `c.side(rear).edges`: 0 faces, 18 edges)
+```
+
+The ghost lies on the body everywhere (the statement places it, the
+print pose's `rotate` and `move` carry it). With `--heatmap --view
+bottom` (the rear face on the bed in the print pose) the body is white
+except a red band along the rear face's top edge and its corners: the
+blends of phase 3 (a)'s remaining regions (`c.side(top)`, `subtract
+channel`, `fillet c.side(rear).edges`). The first heatmap, with values
+on the kernel's mesh vertices only, coloured whole planar faces by their
+corners (a box 0.5 mm off came out red on faces that coincide); long
+edges are now split to 1/150 of the body's diagonal first.
+

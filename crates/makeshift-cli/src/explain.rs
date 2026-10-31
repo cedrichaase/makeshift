@@ -320,7 +320,7 @@ fn picture(k: &OcctKernel, found: &[Explained], view: ViewDir, width: u32) -> Cl
 }
 
 /// A square tube of half-width `w` from `a` to `b`, highlighted.
-fn tube(vm: &mut ViewMesh, a: [f64; 3], b: [f64; 3], w: f64) {
+pub(crate) fn tube(vm: &mut ViewMesh, a: [f64; 3], b: [f64; 3], w: f64) {
     let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     if len < 1e-12 {

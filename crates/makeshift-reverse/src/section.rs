@@ -105,17 +105,17 @@ fn ccw_delta(from: f64, to: f64) -> f64 {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ArcGeom {
-    c: Vec2,
-    r: f64,
-    a0: f64,
+pub(crate) struct ArcGeom {
+    pub(crate) c: Vec2,
+    pub(crate) r: f64,
+    pub(crate) a0: f64,
     /// Signed sweep, radians (counter-clockwise positive).
-    sweep: f64,
+    pub(crate) sweep: f64,
 }
 
 /// Circle through `a`, `m`, `b` and the directed sweep from `a` via `m` to
 /// `b`. `None` for collinear or non-finite points.
-fn arc_geom(a: Vec2, m: Vec2, b: Vec2) -> Option<ArcGeom> {
+pub(crate) fn arc_geom(a: Vec2, m: Vec2, b: Vec2) -> Option<ArcGeom> {
     let (bx, by) = (m[0] - a[0], m[1] - a[1]);
     let (cx, cy) = (b[0] - a[0], b[1] - a[1]);
     let d = 2.0 * (bx * cy - by * cx);

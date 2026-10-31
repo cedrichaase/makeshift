@@ -321,6 +321,7 @@ dependencies = [
  "makeshift-make",
  "makeshift-reverse",
  "makeshift-syntax",
+ "resvg",
  "serde_json",
 ]
 

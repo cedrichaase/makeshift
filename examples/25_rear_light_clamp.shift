@@ -174,7 +174,7 @@ def socket s: number
 
   sketch slot on: xz.offset(-s * (width / 2 - flange_t - snap_fit - hook_h))
     rect
-        at: (hook_catch - snap_play + gap, latch_z)
+        at: (hook_catch - snap_play, latch_z)
         size: (hook_len + gap, hook_w + 4mm)
         anchor: left
         round: 1mm
@@ -213,13 +213,10 @@ def flange_tip s: number
         closed: true
   extrude hook by: hook_w
 
-# Helpers: the pockets and slots on each side. A body of two mirrored halves
-# would be two disjoint solids (a warning), so each side is its own body.
-# Not exported.
-body sockets_pos
+# Helper: the pockets and slots on both sides, two disjoint solids (no
+# warning for a tool body). Not exported.
+body sockets
   socket s: 1
-
-body sockets_neg
   socket s: -1
 
 body clamp
@@ -232,8 +229,7 @@ body clamp
   fillet edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end) r: 1mm
   fillet c.side(rear).edges r: 0.5mm
 
-  subtract sockets_pos
-  subtract sockets_neg
+  subtract sockets
   subtract tube
 
   # Print pose: on the rear face

@@ -29,8 +29,10 @@ mod measure;
 mod reference;
 mod remedies;
 mod render;
+mod render_view;
 mod report;
 mod section;
+mod section_sketch;
 mod suggest;
 
 use std::io::{IsTerminal, Read, Write};
@@ -95,6 +97,16 @@ Usage:
       `<body>.order.md` for a service or when the target's profile asks
       for an order sheet (spec §16.7, §16.8). -D
       overrides a parameter, e.g. `-D wall=3mm`.
+  makeshift render FILE --png OUT.png [--view iso|front|back|top|bottom|left|right]
+                  [--width PX] [--height PX] [--body NAME] [--ghost] [--heatmap]
+                  [--highlight REF] [-D name=value]...
+      Draw the exported bodies (or --body NAME) as a PNG instead of
+      writing exports: a software view, the same bytes for the same input.
+      --ghost adds the body's `reference` solid, translucent, where the
+      statement places it (and the moves and turns after it carry it);
+      --heatmap colours the body by its signed distance to it (blue -tol,
+      white, red +tol, the statement's `tol:`); --highlight REF marks the
+      faces or edges a reference names on the finished body.
   makeshift measure FILE [--json] [-D name=value]...
       Evaluate FILE and print, for each exported body, its volume (mm3),
       surface area (mm2), bounding box (min, max, size in mm), solid and
@@ -109,7 +121,8 @@ Usage:
       them; the result is verified by evaluation.
   makeshift inspect FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     [--ref-of MODEL.shift [--ref-body NAME]]
-                    [--faces | --group] [--nudge] [--json] [-D name=value]...
+                    [--faces | --group] [--decode] [--features] [--nudge]
+                    [--json] [-D name=value]...
       What a STEP file's solids (or a .shift file's exported bodies, or
       --body NAME) are made of: the STEP header, per solid volume, area,
       bbox, centre of mass, counts and validity, and mirror planes; faces
@@ -122,12 +135,20 @@ Usage:
       frames that square the faces and uses the best; --frame ref takes a
       .shift file's bodies as they are at their `reference` statement, and
       a STEP file's solid placed as the statement of --ref-of MODEL.shift
-      (--ref-body NAME when it has several) places it. STEP solids and
-      .shift bodies print in the same schema, so the outputs diff.
+      (--ref-body NAME when it has several) places it. --decode classifies
+      every measured value in the frame (radii, plane offsets and
+      distances, axis positions, tilt angles) as round, derived (a sum,
+      difference or atan of two others, a hint only), relation (equal or
+      symmetric), noise or unround (measured). --features lists feature
+      candidates per solid with their faces and an evidence score:
+      prisms, revolves, holes and bores, round and fillet families,
+      chamfers, patterns and mirrors. STEP solids and .shift bodies print
+      in the same schema, so the outputs diff.
   makeshift section FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     --plane xy|xz|yz --at OFFSET [--against FILE2
                     [--against-solid M | --against-body B] [--against-frame ..]]
-                    [--svg OUT.svg] [--png OUT.png [--width PX]] [--json]
+                    [--svg OUT.svg] [--png OUT.png [--width PX]]
+                    [--sketch NAME [--tol L] [--into FILE.shift [--apply ID]]] [--json]
       The section by the plane `xy`, `xz` or `yz` offset by OFFSET mm along
       its normal (as `xz.offset(OFFSET)`), as closed loops of lines and
       arcs in the plane's sketch coordinates (spec §6.2): outer loops
@@ -135,6 +156,13 @@ Usage:
       both sections and their difference hatched). --frame ref, with
       --ref-of/--ref-body (and --against-ref-of/--against-ref-body), as for
       inspect. Nothing is written unless an output path is given.
+      --sketch NAME prints the loops as a `sketch NAME on: PLANE` block of
+      lines and arcs with rounded values, verified first: the sketch is
+      evaluated and extruded on the same plane, and its section must lie
+      within --tol (default 0.01mm) of this one both ways. A B-spline
+      (sampled) piece is refused as `unsupported` (exit 1). --into FILE
+      offers it as a rewrite of FILE (id `sketch@LINE`, before the first
+      body; FILE must still evaluate); --apply ID writes it.
   makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]]
                     [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary]
                     [--deviation [--tol L] [--except REF]...] [--faces]
@@ -191,6 +219,22 @@ next to the file, then in $MAKESHIFT_PROFILES (default
 Directories are searched for *.shift files. Exit status: 0 when everything
 is fine, 1 when there are problems, 2 for usage errors.";
 
+/// Exit status of a reverse-engineering command (and `render --png`).
+fn reverse_exit(r: reference::CliResult<bool>) -> ExitCode {
+    match r {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) | Err(reference::CliError::Failed) => ExitCode::from(1),
+        Err(reference::CliError::Usage(m)) => {
+            eprintln!("error: {m}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(reference::CliError::Io(m)) => {
+            eprintln!("error: {m}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
@@ -204,6 +248,9 @@ fn main() -> ExitCode {
         "intents" => intents::intents(rest, &mut reporter),
         "remedies" => remedies::remedies(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
+        "render" if rest.iter().any(|a| a == "--png") => {
+            return reverse_exit(render_view::render(rest, &mut reporter));
+        }
         "render" => render::render(rest, &mut reporter),
         "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
@@ -215,18 +262,7 @@ fn main() -> ExitCode {
                 "explain" => explain::explain(rest, &mut reporter),
                 _ => compare::compare(rest, &mut reporter),
             };
-            return match r {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) | Err(reference::CliError::Failed) => ExitCode::from(1),
-                Err(reference::CliError::Usage(m)) => {
-                    eprintln!("error: {m}\n\n{USAGE}");
-                    ExitCode::from(2)
-                }
-                Err(reference::CliError::Io(m)) => {
-                    eprintln!("error: {m}");
-                    ExitCode::from(2)
-                }
-            };
+            return reverse_exit(r);
         }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

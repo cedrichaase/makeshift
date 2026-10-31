@@ -84,12 +84,12 @@ pub struct FaceGroup {
 }
 
 /// The point of the line (`origin`, `axis`) nearest the world origin.
-fn line_position(origin: Vec3, axis: Vec3) -> Vec3 {
+pub(crate) fn line_position(origin: Vec3, axis: Vec3) -> Vec3 {
     let a = canon_axis(axis);
     sub(origin, scale(a, dot(origin, a)))
 }
 
-fn plane_nd(origin: Vec3, normal: Vec3) -> (Vec3, f64) {
+pub(crate) fn plane_nd(origin: Vec3, normal: Vec3) -> (Vec3, f64) {
     let n = unit(normal);
     (n, dot(n, origin))
 }

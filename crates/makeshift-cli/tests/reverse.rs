@@ -247,8 +247,9 @@ fn compare_with_its_own_export_is_zero() {
         "1",
         "--json",
     ]);
-    assert_eq!(j["schema"], "makeshift.compare/1");
-    let sm = &j["summary"];
+    assert_eq!(j["schema"], "makeshift.compare/2");
+    assert_eq!(j["comparisons"].as_array().unwrap().len(), 1);
+    let sm = &j["comparisons"][0]["summary"];
     assert!(num(&sm["volume"]["delta"]).abs() < 0.01, "{sm}");
     assert!(num(&sm["area"]["delta"]).abs() < 0.01, "{sm}");
     for r in sm["size"].as_array().unwrap() {
@@ -275,7 +276,7 @@ fn compare_with_its_own_export_is_zero() {
     let o = run(&["compare", s(&src), "--ref", s(&step), "--solid", "1"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(stderr(&o).contains("(clamp, cap)"), "{}", stderr(&o));
-    // phase 2 flags
+    // the deviation against its own export is zero
     let o = run(&[
         "compare",
         s(&src),
@@ -285,8 +286,12 @@ fn compare_with_its_own_export_is_zero() {
         s(&step),
         "--deviation",
     ]);
-    assert_eq!(o.status.code(), Some(2));
-    assert!(stderr(&o).contains("unsupported: `compare --deviation` (phase 2)"));
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("PASS  max 0.000 <= 0.050mm"),
+        "{}",
+        stdout(&o)
+    );
 }
 
 #[test]
@@ -322,7 +327,7 @@ fn reverse_usage_errors() {
     let src = examples().join("25_rear_light_clamp.shift");
     let o = run(&["inspect", s(&src), "--frame", "ref"]);
     assert_eq!(o.status.code(), Some(2));
-    assert!(stderr(&o).contains("unsupported: --frame ref"));
+    assert!(stderr(&o).contains("has no `reference` statement (--frame ref)"));
     let o = run(&["inspect", s(&src), "--body", "nope"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(

@@ -93,6 +93,69 @@ pub fn model_xml_objects(objects: &[(&str, &Mesh)]) -> String {
     s
 }
 
+/// A debug 3MF of one mesh with a colour per vertex (the 3MF materials
+/// extension: an `m:colorgroup` with one colour per vertex, and each
+/// triangle's `p1`/`p2`/`p3` naming its corners' colours, which viewers
+/// blend). For `compare --heatmap`; never used for printable output.
+/// `colors` has one `[r, g, b]` per position.
+pub fn write_3mf_vertex_colors<W: Write>(
+    mesh: &Mesh,
+    name: &str,
+    colors: &[[u8; 3]],
+    w: W,
+) -> io::Result<()> {
+    if colors.len() != mesh.positions.len() {
+        return Err(io::Error::other(format!(
+            "{} colours for {} vertices",
+            colors.len(),
+            mesh.positions.len()
+        )));
+    }
+    let mut s = String::with_capacity(96 * (mesh.positions.len() + mesh.triangles.len()) + 512);
+    s.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    s.push_str("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:m=\"http://schemas.microsoft.com/3dmanufacturing/material/2015/02\">\n");
+    let _ = writeln!(s, "  <metadata name=\"Application\">makeshift</metadata>");
+    s.push_str("  <resources>\n    <m:colorgroup id=\"1\">\n");
+    for c in colors {
+        let _ = writeln!(
+            s,
+            "      <m:color color=\"#{:02X}{:02X}{:02X}\"/>",
+            c[0], c[1], c[2]
+        );
+    }
+    s.push_str("    </m:colorgroup>\n");
+    let _ = writeln!(
+        s,
+        "    <object id=\"2\" type=\"model\" name=\"{}\" pid=\"1\" pindex=\"0\">",
+        xml_escape(name)
+    );
+    s.push_str("      <mesh>\n        <vertices>\n");
+    for p in &mesh.positions {
+        let _ = writeln!(
+            s,
+            "          <vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
+            fmt_num(p[0]),
+            fmt_num(p[1]),
+            fmt_num(p[2])
+        );
+    }
+    s.push_str("        </vertices>\n        <triangles>\n");
+    for t in &mesh.triangles {
+        let _ = writeln!(
+            s,
+            "          <triangle v1=\"{0}\" v2=\"{1}\" v3=\"{2}\" pid=\"1\" p1=\"{0}\" p2=\"{1}\" p3=\"{2}\"/>",
+            t[0], t[1], t[2]
+        );
+    }
+    s.push_str("        </triangles>\n      </mesh>\n    </object>\n  </resources>\n  <build>\n    <item objectid=\"2\"/>\n  </build>\n</model>\n");
+    let entries: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
+        ("_rels/.rels", RELS.as_bytes()),
+        ("3D/3dmodel.model", s.as_bytes()),
+    ];
+    write_zip(w, &entries)
+}
+
 /// 3MF package (a zip with stored entries; 3MF allows uncompressed parts).
 pub fn write_3mf<W: Write>(mesh: &Mesh, name: &str, w: W) -> io::Result<()> {
     write_3mf_objects(&[(name, mesh)], w)
@@ -235,5 +298,35 @@ mod tests {
         assert_eq!(fmt_num(1.5), "1.5");
         assert_eq!(fmt_num(2.0), "2");
         assert_eq!(fmt_num(-0.0000001), "0");
+    }
+
+    #[test]
+    fn vertex_colours() {
+        let mesh = Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            face_of_tri: vec![0],
+        };
+        let mut a = Vec::new();
+        write_3mf_vertex_colors(
+            &mesh,
+            "m",
+            &[[255, 0, 0], [255, 255, 255], [0, 0, 255]],
+            &mut a,
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&a);
+        assert!(text.contains("<m:color color=\"#FF0000\"/>"));
+        assert!(text.contains("p1=\"0\" p2=\"1\" p3=\"2\""));
+        let mut b = Vec::new();
+        write_3mf_vertex_colors(
+            &mesh,
+            "m",
+            &[[255, 0, 0], [255, 255, 255], [0, 0, 255]],
+            &mut b,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+        assert!(write_3mf_vertex_colors(&mesh, "m", &[[0, 0, 0]], &mut Vec::new()).is_err());
     }
 }

@@ -15,6 +15,8 @@
 pub mod diag;
 mod entities;
 mod eval;
+pub mod explain;
+mod failure;
 pub mod fastener;
 mod features;
 pub mod geom;
@@ -26,6 +28,7 @@ mod offset;
 pub mod pin;
 mod pocket;
 pub mod provenance;
+pub mod reference;
 pub mod refwriter;
 pub mod remedy;
 pub mod render;
@@ -45,6 +48,7 @@ pub use eval::{
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};
 use makeshift_syntax::TextRange;
+pub use reference::{AfterStep, ExceptRef, ReferenceDecl};
 use std::collections::{BTreeMap, HashMap};
 
 /// One evaluated body.
@@ -102,6 +106,10 @@ pub struct Outcome {
     /// The `make` statements (spec §16.3), in source order: what `render`
     /// writes for them.
     pub makes: Vec<manufacture::MakeReq>,
+    /// The `reference` statements (spec §7.2), in evaluation order: what
+    /// `compare` and `check --references` compare. Recorded only; no file
+    /// was read.
+    pub references: Vec<reference::ReferenceDecl>,
 }
 
 /// Whether a reference is a face or an edge set.
@@ -339,6 +347,20 @@ fn run(
     opts: &Options,
     probe: Option<Probe>,
 ) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
+    // probes evaluate cut-off or verified sources: no failure diagnosis
+    let diagnose = probe.is_none();
+    run_with(k, src, opts, probe, diagnose)
+}
+
+/// [`run`], with or without the edge-by-edge diagnosis of failed fillets
+/// and chamfers ([`failure`]).
+pub(crate) fn run_with(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+    probe: Option<Probe>,
+    diagnose: bool,
+) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
     let start = Instant::now();
     k.begin_evaluation();
     let parse = makeshift_syntax::parse(src);
@@ -358,9 +380,15 @@ fn run(
     }
     let mut ev = eval::Evaluator::new(k, src, opts);
     ev.probe = probe;
-    let errors = ev.run(&parse.tree());
+    ev.diagnose = diagnose;
+    let mut errors = ev.run(&parse.tree());
     let mut warnings = ev.warnings.take();
     if !errors.is_empty() {
+        let failures = std::mem::take(&mut ev.round_failures);
+        if !failures.is_empty() {
+            drop(ev);
+            failure::add_notes(k, src, opts, &failures, &mut errors);
+        }
         // every independent error, in source order (§14)
         warnings.extend(errors);
         warnings.sort_by_key(|d| d.range.start());
@@ -369,6 +397,7 @@ fn run(
         });
     }
     let makes = ev.make_reqs();
+    let references = ev.reference_decls();
     Ok((
         Outcome {
             refs: ev.final_refs(),
@@ -395,6 +424,7 @@ fn run(
             profile_dir: opts.profile_dir.clone(),
             intent: std::mem::take(&mut ev.intent),
             makes,
+            references,
         },
         std::mem::take(&mut ev.probe_results),
     ))

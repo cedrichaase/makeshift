@@ -32,6 +32,7 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
     let mut file = None::<PathBuf>;
     let mut sel = Select::default();
     let mut frame = FrameArg::Given(Frame::identity());
+    let mut ref_of = r::RefOf::default();
     let mut faces = Faces::None;
     let mut nudge = false;
     let mut json = false;
@@ -42,6 +43,8 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             "--solid" => sel.solid = Some(r::parse_index(a, &r::value(&mut it, a)?)?),
             "--body" => sel.body = Some(r::value(&mut it, a)?),
             "--frame" => frame = FrameArg::parse(&r::value(&mut it, a)?)?,
+            "--ref-of" => ref_of.model = Some(PathBuf::from(r::value(&mut it, a)?)),
+            "--ref-body" => ref_of.body = Some(r::value(&mut it, a)?),
             "--faces" | "--group" => {
                 let want = if a == "--faces" {
                     Faces::Flat
@@ -73,12 +76,28 @@ pub fn inspect(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         return r::usage("no input file");
     };
     let mut kernel = OcctKernel::new();
-    let loaded = r::load(&mut kernel, &path, &sel, &overrides, reporter)?;
+    let mut loaded = r::load(&mut kernel, &path, &sel, &overrides, reporter)?;
+    if (ref_of.model.is_some() || ref_of.body.is_some()) && frame != FrameArg::Ref {
+        return r::usage("`--ref-of` and `--ref-body` go with `--frame ref`");
+    }
+    if frame == FrameArg::Ref {
+        for n in r::apply_ref_frame(
+            &mut kernel,
+            &mut loaded,
+            sel.solid.is_some(),
+            &ref_of,
+            &overrides,
+            reporter,
+        )? {
+            reporter.note(&n);
+        }
+    }
 
     // the frame: proposed from every selected solid's faces together
     let mut candidates = None;
     let chosen = match frame {
         FrameArg::Given(f) => f,
+        FrameArg::Ref => Frame::identity(),
         FrameArg::Auto => {
             let mut world = Vec::new();
             for item in &loaded.items {

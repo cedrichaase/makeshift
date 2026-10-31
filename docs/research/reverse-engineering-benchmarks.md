@@ -177,3 +177,286 @@ each `compare` 1.7 s. `Kernel::nearest` (for phase 2's deviation) on
 10 000 points against the clamp's 83 faces: 0.26 s in release.
 Determinism: two runs of `inspect --frame auto --group --nudge --json` and
 of `section --svg --png` gave byte-identical output.
+
+## Phase 2 benchmark (2026-10-31)
+
+T4 (`compare --deviation`, `--faces`, `--heatmap`) and T5 (the
+`reference` statement, `check --references`). Debug build; the synthetic
+cases are the CLI tests in `crates/makeshift-cli/tests/references.rs`.
+
+### a) Example 25 against its own export, compared at the statements
+
+A copy of example 25, exported with `render -o x.step` (the print poses),
+gets a `reference` per body **before** its print pose. The export is in
+the print pose, so each statement turns it back by the inverse pose (one
+rotation about y, so one `rotate:` and a `move:`); `pose_z` is the
+example's move, given a name:
+
+```
+  reference "x.step"
+      solid: 1
+      rotate: (0, -90deg - tube_angle, 0)
+      move: (pose_z * sin(90deg + tube_angle), 0, -pose_z * cos(90deg + tube_angle))
+      tol: 0.02mm
+  ...
+  reference "x.step"
+      product: "cap"
+      rotate: (0, 90deg, 0)
+      move: (-cap_x, width + 10mm, 0)
+      tol: 0.02mm
+```
+
+```
+$ makeshift check --references clamp.shift
+clamp.shift:240: `clamp` vs x.step solid 1: volume 11030.942 (+0.002), max deviation 0.000 (tol 0.020mm): PASS
+clamp.shift:263: `cap` vs x.step solid 2: volume 4208.044 (+0.006), max deviation 0.002 (tol 0.020mm): PASS
+ok (1 file)
+```
+
+11.6 s for both bodies. With `x.step` removed: two warnings
+(`reference file "x.step" not found; body `clamp` not compared`), exit 0;
+`compare` exits 2 with `clamp.shift:240: reference file "x.step" not
+found (…/x.step)`. `render` gives byte-identical `.3mf` and `.step` with
+and without the statements (the file need not exist). `inspect x.step
+--frame ref --ref-of clamp.shift --ref-body clamp` and `inspect
+clamp.shift --body clamp --frame ref` print the same bbox
+(`(1.000, -11.000, -12.239) .. (30.035, 11.000, 22.767)`).
+
+### b) The log's 2.8 case: the socket pockets 0.1 mm off
+
+The same copy with the pocket of `def socket` at `(gap + flange_len +
+0.1mm, latch_z)`, against the original's export:
+
+```
+$ makeshift compare shifted.shift --body clamp --deviation --tol 0.02mm
+  common 11027.422  model-ref 0.000  ref-model 3.518 mm3
+  (reference statement, line 240: reference turned by (0, -120deg, 0) then moved by (21.350, 0.000, 12.326); compared with the body at line 240)
+  meshes: linear deflection 0.002mm; worst samples re-measured on the B-rep
+deviation (tol 0.020mm, 50000 samples model->ref, 50000 ref->model)
+  model->ref  p50 0.000  p95 0.000  p99 0.022  max 0.100  (outside +0.001, inside -0.100)
+  ref->model  p50 0.000  p95 0.000  p99 0.017  max 0.100  (outside +0.100, inside 0.000)
+  ...
+  over tol:
+  1. 11.022 mm2  max -0.100  mean -0.099  at (11.100, 10.250, -1.200)  model->ref
+     model: face 8, made by `subtract sockets_pos` (line 236)
+     ref:   solid 1 face 8, plane n (-1.000000, 0.000000, 0.000000) d -11.000
+     the model has less material here: reference face 8 is the same plane offset by +0.100mm along its normal?
+  2. 11.022 mm2  max -0.100  mean -0.097  at (11.100, -10.509, -1.252)  model->ref
+     model: face 66, made by `subtract sockets_neg` (line 237)
+  ...
+  14. 0.856 mm2  max +0.100  mean +0.070  at (11.000, 11.000, 5.730)  ref->model
+     model: `c.start`, made by `c = extrude clamp_side by: width symmetric: true` (line 227)
+     ref:   solid 1 face 0, plane n (0.000000, 1.000000, 0.000000) d 11.000
+  ...
+FAIL  16 regions over 0.020mm (max 0.100)
+```
+
+Every region is on the pockets (their ends, R2 corners and the slot
+faces, from `subtract sockets_pos` / `sockets_neg`) or on the clamp's
+sides (`c.start`, `c.end`) where the pockets open. The pocket faces have no
+generator name in the clamp (they come from a helper body), so they print
+as `face N` with the statement that brought them in. Excepting the
+regions' faces (`--except N`, repeated) passes. 8 s per run; two runs of
+`--deviation --faces --json` are byte-identical, and so are two heatmaps.
+
+### c) A turned reference
+
+Example 3 exported with `export bracket rotate: (0, -30deg, 0) on_bed:
+false`, and the original with `reference "turned.step" rotate: (0, 30deg,
+0) tol: 0.02mm` at the end of the body:
+
+```
+$ makeshift compare bracket.shift --deviation --faces
+  (reference statement, line 37: reference turned by (0, 30deg, 0) then moved by (0.000, 0.000, 0.000); compared with the body at line 37)
+  model->ref  p50 0.000  p95 0.000  p99 0.000  max 0.000  (outside 0.000, inside 0.000)
+  ref->model  p50 0.000  p95 0.000  p99 0.000  max 0.000  (outside 0.000, inside 0.000)
+PASS  max 0.000 <= 0.020mm
+faces  reference 22  model 22  matched 22 (0 with area off by more than 0.1 %)
+```
+
+`--ref-frame 0,0,0` (overriding the statement) fails. A general turn
+`(rx, ry, rz)` is not undone by one `rotate:` (the inverse turns z, then
+y, then x), so the test turns about one axis; `align` (e) finds the
+statement's pose for a general turn.
+
+### d) The light mount's STEP (local only)
+
+The phase 1 frames compose into one statement for both solids: the
+clamp's `--ref-frame 0,90,0 --ref-move 12.2,0,0` followed by the inverse
+of its print pose, and the cap's `0,-120,0` / `-22.892,-32,26` followed by
+the inverse of its pose, both give `rotate: (0, -30deg, 0) move: (15.250,
+0, 22.892)`, which is `(rail_x, 0, rail_z)`: the file is in the tube's
+frame turned by 30° about y, with its origin at the rear face's top
+corner.
+
+```
+  reference "light.stp" solid: 1 rotate: (0, -30deg, 0) move: (rail_x, 0, rail_z) tol: 0.02mm   # clamp, before its pose
+  reference "light.stp" solid: 2 rotate: (0, -30deg, 0) move: (rail_x, 0, rail_z) tol: 0.02mm   # cap, before its pose
+```
+
+```
+$ makeshift compare clamp.shift --deviation --faces
+clamp  vs  light.stp solid 1
+  volume mm3                 11028.268                 11030.942  +2.675 (+0.024 %)
+  area mm2                    4329.129                  4335.596  +6.468 (+0.149 %)
+  faces         83 (34 P 37 C 4 T 8 O)    78 (34 P 34 C 6 T 4 O)                 -5
+deviation (tol 0.020mm, 50000 samples model->ref, 50000 ref->model)
+  model->ref  p50 0.000  p95 0.003  p99 0.441  max 0.999  (outside +0.999, inside -0.999)
+  ref->model  p50 0.000  p95 0.003  p99 0.439  max 0.999  (outside +0.999, inside -0.999)
+  over tol:
+  1. 11.769 mm2  max +0.414  mean +0.157  at (14.781, -8.000, 22.705)  model->ref
+     model: `c.side(top)`, made by `c = extrude clamp_side by: width symmetric: true` (line 226)
+     ref:   solid 1 face 43, cylinder R 1.000 convex axis (0.928571, 0.000000, 0.371154) through (-5.418, -9.000, 13.554)
+  2. 8.131 mm2  max +0.999  mean +0.440  at (5.899, 9.400, -0.770)  model->ref
+     model: face 18, made by `subtract sockets_pos` (line 235)
+     ref:   solid 1 face 11, cylinder R 1.000 concave axis (0.000000, 1.000000, 0.000000) through (5.900, 0.000, -0.771)
+  3. 8.003 mm2  max +0.999  mean +0.435  at (7.900, -9.400, 5.229)  ref->model
+     model: face 59, made by `subtract sockets_neg` (line 236)
+     ref:   solid 1 face 5, plane n (0.000000, -1.000000, 0.000000) d 9.400
+  ...
+FAIL  54 regions over 0.020mm (max 0.999)
+faces  reference 83  model 78  matched 34 (7 with area off by more than 0.1 %)
+
+cap  vs  light.stp solid 2
+  volume mm3                  4207.923                  4208.044  +0.121 (+0.003 %)
+  model->ref  p50 0.000  p95 0.004  p99 0.006  max 0.008  (outside +0.008, inside -0.001)
+  ref->model  p50 0.000  p95 0.001  p99 0.003  max 0.008  (outside +0.001, inside -0.008)
+PASS  max 0.008 <= 0.020mm
+faces  reference 46  model 46  matched 26 (2 with area off by more than 0.1 %)
+```
+
+The same comparison in the print pose (`compare examples/25… --body clamp
+--ref light.stp --solid 1 --ref-frame 0,90,0 --ref-move 12.2,0,0
+--deviation`) gives the same histogram, so the statement's frame is right.
+The clamp's summary misses the common volume at the statement
+(`warning: common volume: boolean produced an invalid solid`); in the
+print pose it is 11012.201.
+
+The cap passes at 0.02 mm. The clamp's regions, by the statement that
+made the model face (54 regions on 29 faces): the rear-face blends the
+log describes (`c.side(top)` up to 0.41 mm, four faces of `fillet
+c.side(rear).edges r: 0.5mm`, three of `subtract channel`, one more side
+face of the extrude), **and** 40 regions on 20 faces of `subtract
+sockets_pos` / `sockets_neg` with deviations up to 0.999 mm: the hook
+slots in the pocket floors (faces at y = ±9.4 and ±8.4). The model's
+slots span x = 5.9 … 8.9 in the modelling frame, the reference's x =
+4.9 … 7.9 (its faces at x = 4.9 and 7.9): the model's slot is 1 mm
+(`gap`) further from the tube, which matches the `+ gap` in the slot's
+`at:` in `def socket`. Volume and the
+summary did not show it (the slots are the same size). Whether the
+example or the reference is right is a design question for the example
+(not changed here).
+
+Runs: 13 s for both bodies with `--faces` (debug); two runs gave
+identical output.
+
+### e) `align` (T6), synthetic
+
+Example 3 with `move by: (-5, 3, -2)` then the inverse of `rotate by:
+(10deg, 20deg, 35deg)` (z, then y, then x) appended to the body and
+exported with `on_bed: false`; the original gets `reference
+"turned.step" tol: 0.02mm` at the end of the body (the CLI tests in
+`crates/makeshift-cli/tests/phase2.rs`). Release build, 2.4 s:
+
+```
+$ makeshift align model.shift
+model.shift: `bracket` vs turned.step solid 1 (reference statement, line 37)
+  current  rotate: (0, 0, 0)  move: (0, 0, 0)
+  fit      rotate: (10deg, 20deg, 35deg)  move: (5, -3, 2)  rms 0.000mm  median 0.000mm  max 0.000mm  (4000 points, from guess 49)
+  snapped  rotate: (10deg, 20deg, 35deg)  move: (5, -3, 2)  median 0.000mm  (snapped to 1deg and 0.5mm steps, within the noise: …)
+  deviation max (both ways, outside except:, tol 0.02mm): 0.000mm with the new pose, 29.049mm with the current one
+  [align@37] place the reference by rotate: (10deg, 20deg, 35deg) move: (5, -3, 2)
+      │ reference "turned.step" rotate: (10deg, 20deg, 35deg) move: (5, -3, 2) tol: 0.02mm
+model.shift: 1 alignment(s); apply one with `makeshift align model.shift --apply align@37`
+```
+
+`--apply align@37` writes that line (fmt-clean), after which `compare
+--deviation` passes (max 0.000) and `align` says the statement's pose is
+already the best fit. A one-axis turn `(0, 30deg, 0)` with `move (4, 0,
+6)` over a long statement with the wrong pose `(0, 25deg, 0)` / `(1, 2,
+3)` is rewritten in place and snaps at 15° steps. Without a statement:
+
+```
+$ makeshift align plain.shift --ref turned.step
+  flags:     --ref-frame 10,20,35 --ref-move 5,-3,2
+  statement: reference "turned.step" rotate: (10deg, 20deg, 35deg) move: (5, -3, 2)
+```
+
+A chiral variant (one countersunk hole instead of two, so no mirror
+plane) exported with `mirror plane: yz keep: false` and turned 30° about
+z:
+
+```
+$ makeshift align chiral.shift
+chiral.shift: `bracket` vs mirrored.step solid 1 (reference statement, line 37)
+  MIRRORED: the reference is a mirror image of the body (the best map has determinant -1: rms 0.000mm mirrored vs 0.252mm for the best rotation); not applied
+```
+
+(exit 1; `--apply` refuses with exit 2.)
+
+### f) `explain` (T7), on the corpus
+
+```
+$ makeshift explain examples/25_rear_light_clamp.shift --line 247
+examples/25_rear_light_clamp.shift:247: `ends.edges.except(edge(ends, k.side(cap_split)))` (body `cap`, evaluated before line 247)
+  10 edges
+    edge 0    line           length 9.000mm  centre (-10.750, 0.000, 12.500)  `edge(k.side(cap_top), k.side(outer))`
+    edge 1    curve          length 10.606mm  centre (-8.846, 9.096, 13.261)  `cap.edge_near((-8.85, 9.1, 13.26))`
+    …
+  most stable name: `edge(k.side(cap_top), k.end + k.start + k.side(outer) + fillet1.faces) + edge(k.side(cap_bottom), k.end + k.start + k.side(outer) + fillet1.faces)` (generator)
+    (name it: `fillet1 =` at line 245)
+  a selector: a query on the current shape, which names these only as long as nothing else matches; the generator name `…` names the same
+```
+
+`--line 233` (`fillet c.side(rear).edges r: 0.5mm`) lists 18 edges (10
+lines, 4 arcs R2, 4 other curves) and says the selector is the most stable name, as
+written; `--png` draws the clamp with the 18 edges as orange tubes (1.3
+s, byte-identical across runs). On example 3, `--ref
+'bracket.faces.where(normal: z).max(z)' --at 27` resolves to one plane
+of 96 mm² whose generator name is `l.side(upright.top)`.
+
+### g) Failure notes (T8)
+
+Example 3-sized: a box whose front edges have `r: 0.5`, then `fillet
+edge(p.top, p.left + p.right + p.back) r: 2`:
+
+```
+error: fillet r: 2 is too large for these edges (max ≈ 0.4mm)
+  = note: 3 edges; filleting them one at a time, 2 of them fail:
+      `edge(p.top, p.left)` at (-20.000, 0.250, 20.000), meets the faces of the `fillet` at line 5 (r: 0.5)
+      `edge(p.top, p.right)` at (20.000, 0.250, 20.000), meets the faces of the `fillet` at line 5 (r: 0.5)
+  = help: try a smaller size, or round these edges before the fillet they meet
+```
+
+Example 25 with its top fillet moved after `fillet c.side(rear).edges r:
+0.5mm` (the log's order) names both top edges, `edge(c.start,
+c.side(top))` and `edge(c.end, c.side(top))`, as meeting that fillet's
+faces. The log's BRepCheck case (the first draft, `1aa9fa9`, and a
+23-line reduction of it in `crates/makeshift-eval/tests/diagnostics.rs`)
+works edge by edge and with any one edge left out: `12 edges; each works
+on its own, and leaving out any one still fails: they fail only
+together`.
+
+### h) `align` on the light mount's STEP (local only)
+
+A copy of example 25 with `reference "light.stp" solid: 1` (no pose)
+after `subtract tube` in the clamp. Release build, 21 s:
+
+```
+$ makeshift align clamp.shift
+warning: common volume: boolean produced an invalid solid (BRepCheck failed)
+clamp.shift: `clamp` vs light.stp solid 1 (reference statement, line 239)
+  current  rotate: (0, 0, 0)  move: (0, 0, 0)
+  fit      rotate: (-0.004deg, -29.996deg, 0.002deg)  move: (15.252, 0.001, 22.892)  rms 0.003mm  median 0.001mm  max 0.047mm  (4000 points, refined on the 18852 samples near the body, from guess 2)
+  snapped  rotate: (0, -30deg, 0)  move: (15.25, 0, 22.89)  median 0.001mm  (snapped to 15deg and 0.01mm steps, within the noise: …)
+  deviation max (both ways, outside except:, tol 0.05mm): 0.999mm with the new pose, 32.826mm with the current one
+  [align@239] place the reference by rotate: (0, -30deg, 0) move: (15.25, 0, 22.89)
+```
+
+So `align` finds `(0, -30deg, 0)` with `move (rail_x, 0, rail_z)` =
+`(15.25, 0, 22.892)` to 0.01 mm in one call. Before the trimmed refit
+and the median rule, the plain least-squares fit gave `(0.006, -30.043,
+0.002)` / `(15.267, -0.003, 22.889)` (rms 0.098 mm, pulled by the real
+departures: the sockets' hook slots 1 mm off, the rear-face blends), and
+snapping on the RMS accepted `move (15.3, 0, 22.9)` (max 0.949 mm, p50
+0.012 mm against p50 0.000 at the true pose).

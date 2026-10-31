@@ -806,6 +806,14 @@ impl Evaluator<'_> {
             return err(format!("`{op} {label}:` must be positive"), r);
         }
         let shape = self.bodies[body].timeline.current().expect("non-empty");
+        let round = crate::failure::RoundOp {
+            op,
+            body,
+            input: shape,
+            input_step: self.bodies[body].timeline.steps.len().saturating_sub(1),
+            edges: edges.clone(),
+            size,
+        };
         let run = |ev: &mut Self, s: f64| {
             if op == "fillet" {
                 ev.k.fillet(shape, &edges, s)
@@ -836,9 +844,11 @@ impl Evaluator<'_> {
                     );
                     d.label = Some(d.label.take().unwrap_or_default());
                 }
+                self.diagnose_round(&round, &d);
                 return Err(d);
             }
         };
+        self.round_ops.insert(res.shape, round);
         let mut c = self.composite(body);
         c.unary(res);
         self.commit(body, c, op, args, vec![])
@@ -1772,7 +1782,7 @@ impl Evaluator<'_> {
         if ts.is_empty() {
             ts.push(Transform::Translate([0.0; 3]));
         }
-        for t in ts {
+        for &t in &ts {
             let res = self
                 .k
                 .transform(cur, t)
@@ -1780,7 +1790,9 @@ impl Evaluator<'_> {
             cur = res.shape;
             c.unary(res);
         }
-        self.commit(body, c, op, args, vec![])
+        let v = self.commit(body, c, op, args, vec![])?;
+        self.note_rigid(body, ts);
+        Ok(v)
     }
 
     /// `scale by: k` or `by: (kx, ky, kz)`, about the world origin like
@@ -1833,6 +1845,7 @@ impl Evaluator<'_> {
         if *other == body {
             return err(format!("a body cannot `{}` itself", args.head), sr);
         }
+        self.tool_bodies.insert(*other);
         let Some(os) = self.bodies[*other].timeline.current() else {
             return err(
                 format!("body `{}` has no material", self.bodies[*other].name),

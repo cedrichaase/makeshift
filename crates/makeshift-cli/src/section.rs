@@ -43,6 +43,7 @@ struct Side {
     file: Option<PathBuf>,
     sel: Select,
     frame: FrameArg,
+    ref_of: r::RefOf,
 }
 
 /// The section of one side, in the plane's (u, v).
@@ -58,11 +59,13 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         file: None,
         sel: Select::default(),
         frame: FrameArg::Given(Frame::identity()),
+        ref_of: r::RefOf::default(),
     };
     let mut other = Side {
         file: None,
         sel: Select::default(),
         frame: FrameArg::Given(Frame::identity()),
+        ref_of: r::RefOf::default(),
     };
     let mut plane = None::<String>;
     let mut at = None::<f64>;
@@ -77,6 +80,10 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             "--solid" => main.sel.solid = Some(r::parse_index(a, &r::value(&mut it, a)?)?),
             "--body" => main.sel.body = Some(r::value(&mut it, a)?),
             "--frame" => main.frame = FrameArg::parse(&r::value(&mut it, a)?)?,
+            "--ref-of" => main.ref_of.model = Some(PathBuf::from(r::value(&mut it, a)?)),
+            "--ref-body" => main.ref_of.body = Some(r::value(&mut it, a)?),
+            "--against-ref-of" => other.ref_of.model = Some(PathBuf::from(r::value(&mut it, a)?)),
+            "--against-ref-body" => other.ref_of.body = Some(r::value(&mut it, a)?),
             "--against" => other.file = Some(PathBuf::from(r::value(&mut it, a)?)),
             "--against-solid" => other.sel.solid = Some(r::parse_index(a, &r::value(&mut it, a)?)?),
             "--against-body" => other.sel.body = Some(r::value(&mut it, a)?),
@@ -242,7 +249,21 @@ fn cut(
     let Some(path) = &side.file else {
         return r::usage("no input file");
     };
-    let loaded = r::load(kernel, path, &side.sel, overrides, reporter)?;
+    let mut loaded = r::load(kernel, path, &side.sel, overrides, reporter)?;
+    if side.frame == FrameArg::Ref {
+        for n in r::apply_ref_frame(
+            kernel,
+            &mut loaded,
+            side.sel.solid.is_some(),
+            &side.ref_of,
+            overrides,
+            reporter,
+        )? {
+            reporter.note(&n);
+        }
+    } else if side.ref_of.model.is_some() || side.ref_of.body.is_some() {
+        return r::usage("`--ref-of` and `--ref-body` go with `--frame ref`");
+    }
     if loaded.is_step() && !loaded.warnings.is_empty() {
         for w in &loaded.warnings {
             reporter.note(&format!("warning: {}: {w}", loaded.name));
@@ -250,6 +271,7 @@ fn cut(
     }
     let frame = match side.frame {
         FrameArg::Given(f) => f,
+        FrameArg::Ref => Frame::identity(),
         FrameArg::Auto => {
             let mut world = Vec::new();
             for item in &loaded.items {

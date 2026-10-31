@@ -96,6 +96,9 @@ impl Reporter {
             if d.range.is_empty() && d.range.start() == 0.into() {
                 let kind = if d.is_error() { "error" } else { "warning" };
                 eprintln!("{kind}: {}", d.message);
+                for n in &d.notes {
+                    eprintln!("note: {n}");
+                }
                 if let Some(h) = &d.help {
                     eprintln!("help: {h}");
                 }
@@ -115,8 +118,12 @@ impl Reporter {
                 Diagnostic::new(Severity::Warning)
             };
             let mut cd = base.with_message(&d.message).with_labels(labels);
+            let mut notes: Vec<String> = d.notes.iter().map(|n| format!("note: {n}")).collect();
             if let Some(h) = &d.help {
-                cd = cd.with_notes(vec![format!("help: {h}")]);
+                notes.push(format!("help: {h}"));
+            }
+            if !notes.is_empty() {
+                cd = cd.with_notes(notes);
             }
             self.emit(name, src, &cd);
         }

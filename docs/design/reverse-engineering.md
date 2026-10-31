@@ -992,6 +992,69 @@ from §3:
   to weigh plane counts or the dominant concave cylinder is an open
   question (§8.3).
 
+**Phase 2 status: complete (2026-10-31, branch `re-phase2`).** Done: **T5** (the
+`reference` statement is evaluated and recorded, spec §7.2; geometry and
+every output file are byte-identical with or without it; `check
+--references`) and **T4** (`compare --deviation`, `--faces`, `--heatmap`,
+and `compare MODEL.shift` comparing every body's statements at the
+statement), **T6** (`align`, a verified `align@LINE` rewrite of the
+statement), **T7** (`explain`, with `--png`), **T8** (fillet and chamfer
+failures retried edge by edge, the failing edges named) and **T9** (the
+picks-only subject lint in `check`; no disjoint-solids warning for tool
+bodies, spec §7). On the light mount's STEP (local only), `align` finds
+`rotate: (0, -30deg, 0) move: (15.25, 0, 22.89)` from a statement at the
+identity, i.e. `(rail_x, 0, rail_z)` to 0.01 mm. The acceptance cases hold on synthetic files: the 0.1 mm pocket
+shift of log 2.8 is reported as regions on the socket faces (`made by
+\`subtract sockets_pos\``, with the line), and example 25 against its own
+export passes `check --references` at `tol: 0.02mm`, compared before the
+print poses (benchmarks, phase 2). Deviations from §3.5/§3.6:
+- The JSON schema is `makeshift.compare/2`: a model can now give several
+  comparisons, so the root has `model`, `pass` and a `comparisons` array
+  (each with the phase 1 fields plus `line`, `tol`, `except`,
+  `deviation`, `faces`, `pass`). Phase 1's `/1` root object had one
+  comparison's fields at the top.
+- `--except` takes face references of the body (resolved at the
+  statement, or at the end of the body without one) or face indices of
+  the compared state, not `fillet@232`.
+- A model face is named by the `fmt --suggest-refs` writer in the body's
+  final shape (faces followed forward from the statement through the
+  history); faces a boolean brought in from a helper body (`subtract
+  sockets_pos`) have no generator name there and print as `face N, made
+  by \`<the statement>\` (line N)`.
+- `--frame ref` (inspect, section): a `.shift` input is taken at its
+  statement; a STEP input needs `--ref-of MODEL.shift [--ref-body NAME]`.
+- The meshes' linear deflection is a tenth of the tolerance, clamped to
+  0.001…0.01 mm (angular 0.1 rad), so chord errors stay below `tol`;
+  the worst samples and each region's worst sample are re-measured on
+  the B-rep (`Kernel::nearest`), signed as the mesh says.
+- `align` (T6) refines the ICP fit on the samples within three median
+  distances of the body (at least twice the mesh deflection), so the
+  places where the model departs from the reference don't pull the fit,
+  and snaps on the **median** distance (round values while it stays
+  within twice the fit's median plus the mesh deflection), not on the
+  RMS: on the light mount the RMS rule accepted 0.1 mm steps (15.3, 22.9)
+  because the real departures dominate it. The verification compares the
+  **max** deviation both ways outside `except:`. `--json` gives
+  `makeshift.align/1`. `align` takes a `.shift` model only.
+- `explain` (T7) takes `--png` (not `--svg`) with `--view` and `--width`;
+  the line form explains the subjects and label values of the statements
+  on the line that resolve to faces or edges. Whether what is written is a
+  pick, a selector or a generator name is judged by its form (`face_near`,
+  `edge_near`, `.near(…)`; a query such as `.where(…)` or `.edges`).
+  `--json` gives `makeshift.explain/1`.
+- T8: the notes come from retrying the op on single edges, and when each
+  edge works alone, on all edges but one; the help says "try a smaller
+  size, or round these edges before the fillet they meet" (the
+  `remedies` of T14 are phase 3). The diagnosis runs after any failed
+  fillet or chamfer, also in the app (through its memo kernel), and not
+  in probe evaluations. Failing edges are named only when the source cut
+  before the statement gives the same input shape (checked by edge
+  count and positions) and the name needs no lazy binding.
+- T9 lint: only subjects written with a pick are checked (`face_near`,
+  `edge_near`, `.near(…)`), so `check` evaluates a plain file only when it
+  has one; the corpus has none and stays warning-free. A body without
+  any `export` exports every body, so a tool body there still warns.
+
 ---
 
 ## 8. Risks, open questions, decisions

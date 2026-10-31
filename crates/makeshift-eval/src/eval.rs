@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use makeshift_kernel::naming::Timeline;
-use makeshift_kernel::{Kernel, ShapeId, Vec2, Vec3};
+use makeshift_kernel::{Kernel, ShapeId, Transform, Vec2, Vec3};
 use makeshift_syntax::ast::{self, AstNode, Expr, Stmt};
 use makeshift_syntax::signatures::{SignatureKind, signature};
 use makeshift_syntax::{LineIndex, SyntaxKind, SyntaxNode, TextRange, did_you_mean};
@@ -314,6 +314,22 @@ pub(crate) struct Evaluator<'a> {
     pub link_errors: Vec<Diagnostic>,
     /// The intent report, built at the end of the run.
     pub intent: makeshift_make::Report,
+    /// `reference` statements (§7.2), in evaluation order.
+    pub(crate) references: Vec<crate::reference::ReferenceRec>,
+    /// The transforms of each `move` / `rotate` step, by (body, step).
+    pub(crate) rigid_steps: std::collections::BTreeMap<(usize, usize), Vec<Transform>>,
+    /// Fillets and chamfers by their result, for naming the edges when the
+    /// body check blames one (concept §3.9, T8).
+    pub(crate) round_ops: HashMap<ShapeId, crate::failure::RoundOp>,
+    /// What retrying failed fillets one edge at a time found.
+    pub(crate) round_failures: Vec<crate::failure::RoundFailure>,
+    /// Whether failed fillets are retried edge by edge (not in probes).
+    pub(crate) diagnose: bool,
+    /// The "several disjoint solids" warning of each body that got one
+    /// (§7: dropped at the end for a tool body).
+    pub(crate) disjoint: Vec<(usize, Diagnostic)>,
+    /// Bodies used as the operand of `join`, `subtract` or `intersect`.
+    pub(crate) tool_bodies: std::collections::BTreeSet<usize>,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -584,6 +600,13 @@ impl<'a> Evaluator<'a> {
             links: Vec::new(),
             link_errors: Vec::new(),
             intent: Default::default(),
+            references: Vec::new(),
+            rigid_steps: Default::default(),
+            round_ops: HashMap::new(),
+            round_failures: Vec::new(),
+            diagnose: true,
+            disjoint: Vec::new(),
+            tool_bodies: Default::default(),
         }
     }
 
@@ -868,6 +891,7 @@ impl<'a> Evaluator<'a> {
         if let Err(e) = self.unused_overrides(file) {
             errors.push(*e);
         }
+        self.drop_tool_body_warnings();
         // §16.2: links resolve after the whole file is evaluated
         self.flush_links(None, true);
         errors.append(&mut self.link_errors);
@@ -1474,11 +1498,32 @@ impl<'a> Evaluator<'a> {
                 if n > 1 && !self.bears_join_all(idx) {
                     let msg = format!("body `{}` consists of {n} disjoint solids", body.name);
                     let r = body.range;
-                    self.warn(Diagnostic::warning(msg, r));
+                    let d = Diagnostic::warning(msg, r);
+                    self.disjoint.push((idx, d.clone()));
+                    self.warn(d);
                 }
             }
         }
         Ok(())
+    }
+
+    /// §7 (2026-10-31): a body that is only an operand of `join`,
+    /// `subtract` or `intersect`, and is never exported (an `export` names
+    /// other bodies) or made, may be several disjoint solids without a
+    /// warning.
+    fn drop_tool_body_warnings(&mut self) {
+        if self.exports.is_empty() {
+            // without an `export`, every body with material is exported
+            return;
+        }
+        let pending = std::mem::take(&mut self.disjoint);
+        for (b, d) in pending {
+            let exported = self.exports.iter().any(|e| e.bodies.contains(&b));
+            let made = self.makes.iter().any(|m| m.body == b);
+            if self.tool_bodies.contains(&b) && !exported && !made {
+                self.warnings.borrow_mut().retain(|w| *w != d);
+            }
+        }
     }
 
     /// Validate the body's unchecked results (kernel ops that rebuild the
@@ -1498,6 +1543,9 @@ impl<'a> Evaluator<'a> {
         // the newest is invalid: report the first one that is
         for (i, (s, d)) in unchecked.into_iter().enumerate() {
             if i + 1 == n || !valid(self, s) {
+                if let Some(op) = self.round_ops.get(&s).cloned() {
+                    self.diagnose_round(&op, &d);
+                }
                 return Err(d);
             }
         }
@@ -1787,6 +1835,7 @@ impl<'a> Evaluator<'a> {
                 return self.bear(args);
             }
             "make" => return self.make(args),
+            "reference" => return self.reference(args),
             _ => {}
         }
         match sig.map(|s| s.kind) {

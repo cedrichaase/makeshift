@@ -363,7 +363,7 @@ pub fn to_solid(kernel: &OcctKernel, item: &Item, shape: ShapeId) -> CliResult<S
 /// The principal axes, with the arbitrary ones of equal moments (a body of
 /// revolution, a cube) replaced by frame axes, so the output doesn't depend
 /// on numerical noise.
-fn principal_axes(i: &makeshift_kernel::Inertia) -> [[f64; 3]; 3] {
+pub fn principal_axes(i: &makeshift_kernel::Inertia) -> [[f64; 3]; 3] {
     let m = i.moments;
     let scale = m.iter().fold(0.0f64, |a, b| a.max(b.abs())).max(1e-300);
     let eq = |a: f64, b: f64| (a - b).abs() <= 1e-6 * scale;

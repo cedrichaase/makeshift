@@ -285,15 +285,15 @@ pub fn compare(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
 }
 
 /// The flags that override a statement.
-struct Overrides {
-    reference: Option<PathBuf>,
-    ref_sel: Select,
-    frame: Option<Frame>,
-    move_by: Option<[f64; 3]>,
-    tol: Option<f64>,
+pub(crate) struct Overrides {
+    pub reference: Option<PathBuf>,
+    pub ref_sel: Select,
+    pub frame: Option<Frame>,
+    pub move_by: Option<[f64; 3]>,
+    pub tol: Option<f64>,
 }
 
-fn statement_job(i: usize, d: &ReferenceDecl, o: &Overrides) -> Job {
+pub(crate) fn statement_job(i: usize, d: &ReferenceDecl, o: &Overrides) -> Job {
     let deg = |x: f64| {
         let v = x.to_degrees();
         // `30deg` comes back as 29.999999999999996: keep what was written
@@ -344,7 +344,7 @@ fn parse_length(flag: &str, s: &str) -> CliResult<f64> {
 }
 
 /// The one solid or body to compare.
-fn one<'a>(l: &'a Loaded, flag: &str) -> CliResult<&'a r::Item> {
+pub(crate) fn one<'a>(l: &'a Loaded, flag: &str) -> CliResult<&'a r::Item> {
     match l.items.as_slice() {
         [one] => Ok(one),
         many => r::io(format!(
@@ -490,7 +490,7 @@ fn resolve_except(
 }
 
 /// Load the reference file of a job (once per file) and pick its solid.
-fn reference_shape(
+pub(crate) fn reference_shape(
     kernel: &mut OcctKernel,
     refs: &mut BTreeMap<PathBuf, Loaded>,
     model_path: &Path,
@@ -655,9 +655,9 @@ pub fn deflection(tol: f64) -> f64 {
 
 /// Angular deflection of the comparison meshes (radians); the linear one
 /// is usually the limit.
-const ANGULAR: f64 = 0.1;
+pub(crate) const ANGULAR: f64 = 0.1;
 
-fn to_mesh(m: &makeshift_kernel::Mesh) -> CliResult<makeshift_reverse::Mesh> {
+pub(crate) fn to_mesh(m: &makeshift_kernel::Mesh) -> CliResult<makeshift_reverse::Mesh> {
     makeshift_reverse::Mesh::new(
         m.positions.clone(),
         m.triangles.clone(),

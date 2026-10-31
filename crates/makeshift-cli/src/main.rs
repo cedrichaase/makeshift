@@ -15,8 +15,10 @@
 //! makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]] [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary] [--deviation [--tol L] [--except REF]...] [--faces] [--heatmap OUT.3mf] [--json]
 //! ```
 
+mod align;
 mod check;
 mod compare;
+mod explain;
 mod freehand;
 mod inspect;
 mod intents;
@@ -176,10 +178,12 @@ fn main() -> ExitCode {
         "render" => render::render(rest, &mut reporter),
         "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
-        "inspect" | "section" | "compare" => {
+        "inspect" | "section" | "compare" | "align" | "explain" => {
             let r = match cmd.as_str() {
                 "inspect" => inspect::inspect(rest, &mut reporter),
                 "section" => section::section(rest, &mut reporter),
+                "align" => align::align(rest, &mut reporter),
+                "explain" => explain::explain(rest, &mut reporter),
                 _ => compare::compare(rest, &mut reporter),
             };
             return match r {

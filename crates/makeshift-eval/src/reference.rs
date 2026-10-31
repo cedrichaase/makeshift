@@ -492,3 +492,102 @@ fn made_by(
         })
         .collect()
 }
+
+/// A rewrite of a `reference` statement's pose (`makeshift align`, concept
+/// §3.7): the statement with new `rotate:` and `move:` values, formatted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PoseRewrite {
+    /// The whole source with the rewrite applied.
+    pub text: String,
+    /// The changes as whole-line edits of the original source.
+    pub edits: Vec<crate::intent::Edit>,
+    /// The statement as it will read (formatted, dedented).
+    pub code: String,
+}
+
+/// Set the `rotate:` and `move:` labels of the `reference` statement at
+/// `stmt` (its [`ReferenceDecl::range`]) to the given source texts. A label
+/// whose new value is `None` (a zero pose part) is removed when present and
+/// not added otherwise. Only the statement is reformatted.
+pub fn pose_rewrite(
+    src: &str,
+    stmt: TextRange,
+    rotate: Option<&str>,
+    move_by: Option<&str>,
+) -> Result<PoseRewrite, String> {
+    use crate::intent::{Edit, apply_edits, dedent, line_hunks, shifted_ranges};
+    use makeshift_syntax::ast::{self, AstNode};
+    let parse = makeshift_syntax::parse(src);
+    let cmd = parse
+        .syntax()
+        .descendants()
+        .filter_map(ast::Command::cast)
+        .find(|c| {
+            c.head().is_some_and(|h| h.text() == "reference")
+                && crate::eval::trim(c.syntax()).intersect(stmt).is_some()
+        })
+        .ok_or("no `reference` statement there")?;
+    let range = crate::eval::trim(cmd.syntax());
+    let mut edits = Vec::new();
+    for (name, value) in [("rotate", rotate), ("move", move_by)] {
+        let label = cmd
+            .labels()
+            .find(|l| l.name().is_some_and(|n| n.text() == name));
+        match (label, value) {
+            (Some(l), Some(v)) => {
+                let r = l
+                    .value()
+                    .map(|e| crate::eval::erange(&e))
+                    .ok_or_else(|| format!("`{name}:` has no value"))?;
+                edits.push(Edit {
+                    range: r,
+                    insert: v.to_string(),
+                });
+            }
+            (Some(l), None) => {
+                // the label and the space before it
+                let r = crate::eval::trim(l.syntax());
+                let start = src[..usize::from(r.start())].trim_end().len();
+                edits.push(Edit {
+                    range: TextRange::new((start as u32).into(), r.end()),
+                    insert: String::new(),
+                });
+            }
+            (None, Some(v)) => edits.push(Edit {
+                range: TextRange::empty(range.end()),
+                insert: format!(" {name}: {v}"),
+            }),
+            (None, None) => {}
+        }
+    }
+    edits.sort_by_key(|e| e.range.start());
+    if edits.is_empty() {
+        return Ok(PoseRewrite {
+            text: src.to_string(),
+            edits: Vec::new(),
+            code: dedent(&src[range]),
+        });
+    }
+    let raw = apply_edits(src, &edits);
+    let mut touched = shifted_ranges(&edits);
+    // the whole statement, so the formatter lays its labels out again
+    let delta: i64 = edits
+        .iter()
+        .map(|e| e.insert.len() as i64 - i64::from(u32::from(e.range.len())))
+        .sum();
+    let end = (i64::from(u32::from(range.end())) + delta) as u32;
+    touched.push(TextRange::new(range.start(), end.into()));
+    let text = makeshift_fmt::format_ranges_text(&raw, &touched)
+        .map_err(|e| format!("the rewritten statement doesn't format: {e:?}"))?;
+    let hunks = line_hunks(src, &text);
+    let code = hunks
+        .iter()
+        .find(|e| e.range.start() <= range.end() && range.start() <= e.range.end())
+        .map(|e| dedent(&e.insert))
+        .unwrap_or_default();
+    Ok(PoseRewrite {
+        text,
+        edits: hunks,
+        code,
+    })
+}

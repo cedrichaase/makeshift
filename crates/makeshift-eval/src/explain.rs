@@ -74,7 +74,7 @@ pub struct Resolved {
     pub needs: Vec<(u32, String)>,
     /// The name is what is written (whitespace aside).
     pub same: bool,
-    /// What is written uses a pick (`face_near`, `edge_near`).
+    /// What is written uses a pick (`face_near`, `edge_near`, `.near(…)`).
     pub pick: bool,
 }
 
@@ -128,7 +128,7 @@ impl Explained {
 /// `edge_near`), a selector (a query such as `.where(…)`, `.max(…)`,
 /// `.edges`) or a generator name.
 pub fn written_stability(text: &str) -> Stability {
-    if text.contains("face_near") || text.contains("edge_near") {
+    if text.contains("face_near") || text.contains("edge_near") || text.contains(".near(") {
         return Stability::Pick;
     }
     const QUERIES: &[&str] = &[
@@ -327,7 +327,7 @@ fn resolve(
             before_line,
             result: Err(String::new()),
         };
-        let pick = text.contains("face_near") || text.contains("edge_near");
+        let pick = written_stability(text) == Stability::Pick;
         let (kind, set) = match res {
             Ok(ProbeValue::Faces(f)) => (Kind::Faces, f),
             Ok(ProbeValue::Edges(e)) => (Kind::Edges, e),
@@ -466,6 +466,85 @@ fn describe(
                     stability: None,
                 });
             }
+        }
+    }
+    Ok(out)
+}
+
+/// Fillet and chamfer subjects written with picks (`face_near`,
+/// `edge_near`) in the statements of a body block, by range: the
+/// candidates of [`pick_only_subjects`]. Syntax only, so a caller can skip
+/// evaluating a file that has none.
+pub fn picked_subjects(src: &str) -> Vec<TextRange> {
+    let parse = makeshift_syntax::parse(src);
+    parse
+        .syntax()
+        .descendants()
+        .filter_map(ast::Command::cast)
+        .filter(|c| {
+            c.head()
+                .is_some_and(|h| h.text() == "fillet" || h.text() == "chamfer")
+        })
+        .filter_map(|c| c.subject())
+        .map(|e| trim(e.syntax()))
+        .filter(|r| {
+            let t = &src[*r];
+            t.contains("face_near") || t.contains("edge_near") || t.contains(".near(")
+        })
+        .collect()
+}
+
+/// `check`'s lint (concept §3.10, T9): a fillet or chamfer subject that
+/// can only be named by picks, the reference writer finding no generator
+/// name or selector for its edges where it is used. One warning at each
+/// such subject. Fails only if `src` itself does not evaluate.
+pub fn pick_only_subjects(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+) -> Result<Vec<crate::Diagnostic>, Failure> {
+    let ranges = picked_subjects(src);
+    if ranges.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::evaluate(k, src, opts)?;
+    let parse = makeshift_syntax::parse(src);
+    let mut out = Vec::new();
+    for r in ranges {
+        let Some(node) = parse
+            .syntax()
+            .descendants()
+            .find(|n| Expr::can_cast(n.kind()) && trim(n) == r)
+        else {
+            continue;
+        };
+        let Some((body, stmt)) = body_statement(&node) else {
+            continue;
+        };
+        let Ok(mut res) = resolve(k, src, opts, &body, stmt, &[(src[r].to_string(), r)]) else {
+            continue;
+        };
+        let Some(Explained { result: Ok(rs), .. }) = res.pop() else {
+            continue;
+        };
+        let pick_only = match &rs.name {
+            Ok((_, st)) => *st == Stability::Pick,
+            Err(_) => true,
+        };
+        if pick_only {
+            out.push(
+                crate::Diagnostic::warning(
+                    format!(
+                        "this subject can only be named by picks: `{}`; build the faces in this body, or name the feature",
+                        &src[r]
+                    ),
+                    r,
+                )
+                .with_label("no generator name or selector names these edges")
+                .with_help(
+                    "a pick names edges by position, so it breaks when the model moves; `makeshift explain` shows what it resolves to",
+                ),
+            );
         }
     }
     Ok(out)

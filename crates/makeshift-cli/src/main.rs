@@ -52,7 +52,9 @@ Usage:
       `edge_near`, spec §8), propose the most stable reference that names
       the same faces or edges. With --write, apply them and format.
   makeshift check [--references] FILES...
-      Report syntax errors and undefined names. A file that uses
+      Report syntax errors and undefined names, and warn about a fillet or
+      chamfer subject written with picks that no generator name or
+      selector can name (the file is then evaluated). A file that uses
       manufacturing intent (requirements, a target, `make`, `for:`, spec
       §16) is also evaluated, and for each body its derived material (or
       stock) and settings, the process's design rules (minimum wall,
@@ -303,6 +305,26 @@ fn intent_report(input: &Input, name: &str, src: &str, reporter: &mut Reporter) 
     }
 }
 
+/// `check`'s lint for fillet and chamfer subjects that only picks can name
+/// (concept §3.10). Evaluates the file only when it has a picked subject;
+/// a file that doesn't evaluate is left to the other checks. Returns the
+/// number of warnings.
+fn pick_lint(input: &Input, name: &str, src: &str, reporter: &mut Reporter) -> usize {
+    let mut kernel = makeshift_kernel::OcctKernel::new();
+    let opts = makeshift_eval::Options {
+        base_dir: Some(input.base_dir()),
+        profile_dir: crate::user_profiles(),
+        ..Default::default()
+    };
+    match makeshift_eval::explain::pick_only_subjects(&mut kernel, src, &opts) {
+        Ok(ws) => {
+            reporter.eval_diagnostics(name, src, &ws);
+            ws.len()
+        }
+        Err(_) => 0,
+    }
+}
+
 /// The user's machine profiles (spec §16.7): `$MAKESHIFT_PROFILES`, else
 /// `$XDG_CONFIG_HOME/makeshift/profiles`, else
 /// `~/.config/makeshift/profiles`.
@@ -501,6 +523,11 @@ fn check(args: &[String], reporter: &mut Reporter) -> Result<bool, String> {
                 }
             }
             reporter.problems(&name, &src, &problems);
+            if !problems.iter().any(|p| p.is_error())
+                && !makeshift_eval::explain::picked_subjects(&src).is_empty()
+            {
+                warnings += pick_lint(input, &name, &src, reporter);
+            }
             if !problems.iter().any(|p| p.is_error()) && uses_intent(&parse) {
                 let (e, w) = intent_report(input, &name, &src, reporter);
                 file_errors += e;

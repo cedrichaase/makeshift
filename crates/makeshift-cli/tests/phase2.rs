@@ -362,3 +362,44 @@ fn explain_png_highlights_the_selection() {
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(bytes, std::fs::read(&b).unwrap(), "PNG is deterministic");
 }
+
+#[test]
+fn check_warns_about_a_subject_only_picks_name() {
+    let dir = scratch("pick_lint");
+    // the helper's edges came in with `join`: nothing in `b` names them
+    let src = "\
+makeshift 0.1
+
+body helper
+  box size: (10, 10, 10)
+  move by: (0, 0, 20)
+
+body b
+  p = box size: (40, 30, 20)
+  join helper
+  fillet b.edges.parallel(z).near((5, 5, 25)) r: 1
+  fillet b.edge_near((20, 0, 20)) r: 1
+
+export b
+";
+    let f = dir.join("picks.shift");
+    std::fs::write(&f, src).unwrap();
+    assert!(run(&["fmt", "--check", s(&f)]).status.success());
+    let o = run(&["check", s(&f)]);
+    let err = stderr(&o);
+    assert!(o.status.success(), "{err}");
+    assert_eq!(
+        err.matches("can only be named by picks").count(),
+        1,
+        "{err}"
+    );
+    assert!(
+        err.contains("this subject can only be named by picks: `b.edges.parallel(z).near((5, 5, 25))`; build the faces in this body, or name the feature"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("picks.shift:{}:10", line_of(src, ".near("))),
+        "{err}"
+    );
+    assert!(err.contains("1 warning"), "{err}");
+}

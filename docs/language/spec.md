@@ -578,7 +578,9 @@ body tray
   later. The GUI introduces names only when it needs one (§13).
 - A body may end up as several disjoint solids. That is allowed, with a
   warning, unless `bear` joints join them all into one (parts printed in
-  place, §16.9; added 2026-10-16).
+  place, §16.9; added 2026-10-16), or the body is a tool: used as the
+  operand of `join`, `subtract` or `intersect`, and neither exported (an
+  `export` names other bodies) nor made (added 2026-10-31).
 - Inside its own block, the body's name means **the current state**:
   `bracket.faces`.
 

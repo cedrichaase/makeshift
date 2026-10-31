@@ -1845,6 +1845,7 @@ impl Evaluator<'_> {
         if *other == body {
             return err(format!("a body cannot `{}` itself", args.head), sr);
         }
+        self.tool_bodies.insert(*other);
         let Some(os) = self.bodies[*other].timeline.current() else {
             return err(
                 format!("body `{}` has no material", self.bodies[*other].name),

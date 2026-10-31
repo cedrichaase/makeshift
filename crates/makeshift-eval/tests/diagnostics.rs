@@ -1,6 +1,7 @@
-//! Failure diagnostics of fillets and chamfers (concept
-//! `docs/design/reverse-engineering.md` §3.9, T8): the failing edges are
-//! named, with a point and the earlier fillets they meet.
+//! Diagnostics of reverse engineering phase 2 (concept
+//! `docs/design/reverse-engineering.md` §3.9, §3.10): failing fillet and
+//! chamfer edges are named, with a point and the earlier fillets they meet
+//! (T8); a tool body of several solids doesn't warn (T9, spec §7).
 
 use makeshift_eval::{Diagnostic, Options, evaluate};
 use makeshift_kernel::OcctKernel;
@@ -116,4 +117,52 @@ body b
     let mut k = OcctKernel::new();
     let o = evaluate(&mut k, src, &Options::default()).unwrap();
     assert!(o.warnings.iter().all(|w| w.notes.is_empty()));
+}
+
+/// Spec §7 (2026-10-31): no disjoint-solids warning for a tool body.
+fn disjoint_warnings(src: &str) -> Vec<String> {
+    let mut k = OcctKernel::new();
+    let o = evaluate(&mut k, src, &Options::default()).unwrap_or_else(|f| panic!("{f}"));
+    o.warnings
+        .iter()
+        .filter(|w| w.message.contains("disjoint solids"))
+        .map(|w| w.message.clone())
+        .collect()
+}
+
+const TWO_PINS: &str = "\
+makeshift 0.1
+
+body pins
+  cylinder d: 3 h: 30 at: (-10, 0, -5)
+  cylinder d: 3 h: 30 at: (10, 0, -5)
+
+body plate
+  box size: (40, 20, 5)
+  subtract pins
+";
+
+#[test]
+fn a_tool_body_of_several_solids_does_not_warn() {
+    let src = format!("{TWO_PINS}\nexport plate\n");
+    assert_eq!(disjoint_warnings(&src), Vec::<String>::new());
+    // without an `export` every body is exported, the tool too
+    assert_eq!(
+        disjoint_warnings(TWO_PINS),
+        ["body `pins` consists of 2 disjoint solids"]
+    );
+    // exported, it warns
+    let src = format!("{TWO_PINS}\nexport plate\nexport pins file: \"pins.stl\"\n");
+    assert_eq!(
+        disjoint_warnings(&src),
+        ["body `pins` consists of 2 disjoint solids"]
+    );
+    // a body that is never an operand still warns
+    let src = format!(
+        "{TWO_PINS}\nbody spare\n  box size: (2, 2, 2)\n  box size: (2, 2, 2) at: (10, 0, 0)\n\nexport plate\n"
+    );
+    assert_eq!(
+        disjoint_warnings(&src),
+        ["body `spare` consists of 2 disjoint solids"]
+    );
 }

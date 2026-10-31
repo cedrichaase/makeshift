@@ -325,6 +325,11 @@ pub(crate) struct Evaluator<'a> {
     pub(crate) round_failures: Vec<crate::failure::RoundFailure>,
     /// Whether failed fillets are retried edge by edge (not in probes).
     pub(crate) diagnose: bool,
+    /// The "several disjoint solids" warning of each body that got one
+    /// (§7: dropped at the end for a tool body).
+    pub(crate) disjoint: Vec<(usize, Diagnostic)>,
+    /// Bodies used as the operand of `join`, `subtract` or `intersect`.
+    pub(crate) tool_bodies: std::collections::BTreeSet<usize>,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -600,6 +605,8 @@ impl<'a> Evaluator<'a> {
             round_ops: HashMap::new(),
             round_failures: Vec::new(),
             diagnose: true,
+            disjoint: Vec::new(),
+            tool_bodies: Default::default(),
         }
     }
 
@@ -884,6 +891,7 @@ impl<'a> Evaluator<'a> {
         if let Err(e) = self.unused_overrides(file) {
             errors.push(*e);
         }
+        self.drop_tool_body_warnings();
         // §16.2: links resolve after the whole file is evaluated
         self.flush_links(None, true);
         errors.append(&mut self.link_errors);
@@ -1490,11 +1498,32 @@ impl<'a> Evaluator<'a> {
                 if n > 1 && !self.bears_join_all(idx) {
                     let msg = format!("body `{}` consists of {n} disjoint solids", body.name);
                     let r = body.range;
-                    self.warn(Diagnostic::warning(msg, r));
+                    let d = Diagnostic::warning(msg, r);
+                    self.disjoint.push((idx, d.clone()));
+                    self.warn(d);
                 }
             }
         }
         Ok(())
+    }
+
+    /// §7 (2026-10-31): a body that is only an operand of `join`,
+    /// `subtract` or `intersect`, and is never exported (an `export` names
+    /// other bodies) or made, may be several disjoint solids without a
+    /// warning.
+    fn drop_tool_body_warnings(&mut self) {
+        if self.exports.is_empty() {
+            // without an `export`, every body with material is exported
+            return;
+        }
+        let pending = std::mem::take(&mut self.disjoint);
+        for (b, d) in pending {
+            let exported = self.exports.iter().any(|e| e.bodies.contains(&b));
+            let made = self.makes.iter().any(|m| m.body == b);
+            if self.tool_bodies.contains(&b) && !exported && !made {
+                self.warnings.borrow_mut().retain(|w| *w != d);
+            }
+        }
     }
 
     /// Validate the body's unchecked results (kernel ops that rebuild the

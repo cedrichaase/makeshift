@@ -8,8 +8,9 @@
 //             body), left-drag empty space = orbit, left-drag an editable face
 //             = push/pull, right/middle-drag or shift+left-drag = pan, wheel =
 //             zoom
-//   trackpad: two-finger scroll = orbit, shift+scroll = pan, pinch = zoom
-//             (ctrl+wheel in Chromium/WebKitGTK, GestureEvent in WKWebView)
+//   trackpad: two-finger scroll = zoom, shift+scroll = pan, pinch = zoom
+//             (ctrl+wheel in Chromium/WebKitGTK, GestureEvent in WKWebView);
+//             scrolling never orbits, drag to orbit
 //   touch:    tap toggles selection, double-tap selects the body, one finger
 //             = orbit (fingers never drag faces), two fingers = pinch + pan
 //   pen:      tap toggles, drag an editable face = push/pull, otherwise
@@ -1133,12 +1134,13 @@ export class Viewport {
     });
     if (e.ctrlKey) {
       this.rig.zoom(pinchZoomFactor(dy), ndc); // trackpad pinch (Chromium/WebKitGTK)
-    } else if (kind.kind === "mouse") {
-      this.rig.zoom(notchZoomFactor(kind.notches), ndc); // about 8% per notch
     } else if (e.shiftKey) {
       this.rig.pan(-dx, -dy, this.renderer.domElement.clientHeight);
+    } else if (kind.kind === "mouse") {
+      this.rig.zoom(notchZoomFactor(kind.notches), ndc); // about 8% per notch
     } else {
-      this.rig.orbit(-dx, -dy, this.renderer.domElement.clientHeight);
+      // A trackpad scroll (or a wheel not recognised as one) zooms too.
+      this.rig.zoom(pinchZoomFactor(dy), ndc);
     }
     this.requestRender();
   }

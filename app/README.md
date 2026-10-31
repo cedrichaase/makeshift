@@ -98,7 +98,7 @@ npm run dev              # frontend only, in a browser (fixed fallback cube, no 
   - mouse: left-drag = orbit, or push/pull when it starts on an editable
     face; right/middle-drag or shift+drag = pan; wheel = zoom to cursor;
     click = select a face
-  - trackpad: two-finger scroll = orbit, shift+scroll = pan, pinch = zoom
+  - trackpad: two-finger scroll = zoom, shift+scroll = pan, pinch = zoom
   - touch: one finger = orbit (fingers drag handles, never faces), two
     fingers = pinch-zoom and pan
   - pen: like a finger; hovering highlights faces and the status bar shows

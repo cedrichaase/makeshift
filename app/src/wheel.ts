@@ -1,6 +1,6 @@
 // Tells a mouse wheel from a trackpad scroll. Both arrive as `wheel` events
-// with pointerType-free data, and they mean different things (design doc §8):
-// a mouse wheel zooms, a two-finger trackpad scroll orbits (Shift: pans).
+// with pointerType-free data. Both zoom (design doc §8), but a mouse wheel
+// zooms by a fixed step per notch, a trackpad scroll by its pixel delta.
 //
 // Fingerprints, checked on the first event of a stream:
 // - macOS WebKit (WKWebView): a wheel notch is 0.1 line in 16.16 fixed point

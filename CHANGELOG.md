@@ -7,16 +7,18 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
-- Example `25_rear_light_clamp`: `clip_slot_d` no longer digs the slot
-  floor deeper into the body; it is the channel's total depth from the
-  floor to the rear face, and the floor stays anchored. More depth makes
-  the lips the clip hooks behind thicker (the rear face stands out
-  further, the top face and the cap's top follow it), less makes them
-  thinner. The `clip_lip_t` param is replaced by `clip_gap` (3.5mm, the
-  height of the gap the hook sits in); the lips are `clip_slot_d -
-  clip_gap`. The rear-face fillet is `min(0.5mm, lip / 2)`. Reason: user
-  feedback (lip thickness, not slot depth). At the defaults the geometry
-  and the 3MF are byte-identical to before.
+- Example `25_rear_light_clamp`: `clip_slot_d` is now the depth of the
+  slot the clip's hook sits in (floor to the underside of the lips, 3.5mm),
+  not how deep the channel is cut. The floor and the rear face stay where
+  they are (new fixed param `clip_depth`, 4.7mm, floor to rear face), so the
+  body's outer shape does not change with it. The lips are `clip_depth -
+  clip_slot_d` thick (1.2mm), derived, and an `assert` stops
+  `clip_slot_d >= clip_depth`. A smaller `clip_slot_d` makes the lips thicker
+  (tighter fit), a larger one thins them. The `clip_lip_t` param is gone
+  and the rear-face fillet is `min(0.5mm, lip / 2)`. Reason: user feedback
+  (a smaller slot depth should mean thicker lips, with the floor and rear
+  face fixed). At the defaults the geometry and the 3MF are byte-identical
+  to before.
 
 ### Added
 - Reverse engineering, phase 4 (concept §3.14, T17): `makeshift intents

@@ -359,6 +359,20 @@ pub fn propose(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
                 .unwrap_or(Frame::identity())
         }
     };
+    // the frame as written is rounded (three decimals): square it exactly
+    // on the solids' near-axis directions, so sections are true lines and
+    // circles again
+    let chosen = {
+        let mut turned = Vec::new();
+        for item in &loaded.items {
+            let s = r::rotate(&mut kernel, item.shape, &chosen)?;
+            turned.push(r::to_solid(&kernel, item, s)?);
+            if s != item.shape {
+                kernel.release(s);
+            }
+        }
+        refine_frame(&turned, chosen)
+    };
 
     // where the draft lives: its directory resolves the reference
     let (base_dir, existing) = match (&out, &append) {
@@ -794,11 +808,44 @@ fn draft_solid(
         todos: Vec::new(),
         prism: None,
     };
-    let prism = feats
-        .candidates
-        .iter()
-        .find(|f| matches!(f.data, FeatureData::Prism { axis: Some(_), .. }));
-    let Some(prism) = prism else {
+    // the axis whose slabs come closest to the solid's volume (ties: the
+    // best prism candidate's)
+    let ranked: Vec<usize> = {
+        let mut v: Vec<usize> = feats
+            .candidates
+            .iter()
+            .filter_map(|f| match f.data {
+                FeatureData::Prism { axis: Some(a), .. } => Some(axis_index(a)),
+                _ => None,
+            })
+            .collect();
+        v.extend([2, 0, 1]);
+        let mut seen = Vec::new();
+        v.retain(|k| {
+            let new = !seen.contains(k);
+            seen.push(*k);
+            new
+        });
+        v
+    };
+    let mut best: Option<(f64, usize, Vec<Slab>, Vec<String>)> = None;
+    for k in ranked {
+        let (slabs, todos) = plan_slabs(kernel, shape, solid, k)?;
+        if slabs.is_empty() {
+            continue;
+        }
+        let err = (slab_volume(&slabs) - solid.volume).abs();
+        if best
+            .as_ref()
+            .is_none_or(|b| err < b.0 - 1e-6 * solid.volume.abs().max(1.0))
+        {
+            best = Some((err, k, slabs, todos));
+        }
+    }
+    let usable = best
+        .as_ref()
+        .is_some_and(|b| b.0 <= 0.5 * solid.volume.abs());
+    let Some((_, k, slabs, todos)) = best.filter(|_| usable) else {
         d.todos.push(
             "no prism along a frame axis was found; model this solid by hand (the box is a stand-in: the bounding box)".into(),
         );
@@ -818,116 +865,9 @@ fn draft_solid(
         ));
         return Ok(d);
     };
-    let FeatureData::Prism {
-        axis: Some(axis),
-        from,
-        to,
-        ..
-    } = prism.data
-    else {
-        return Ok(d);
-    };
-    let k = axis_index(axis);
-
-    // slab boundaries: the planes across the axis
-    let mut cuts: Vec<f64> = vec![from, to];
-    for f in &solid.faces {
-        if let Surface::Plane { normal, .. } = &f.surface {
-            let n = norm3(*normal);
-            if n[k].abs() > 1.0 - 1e-6 {
-                let t = (f.bbox.0[k] + f.bbox.1[k]) / 2.0;
-                if t > from + POS_TOL && t < to - POS_TOL {
-                    cuts.push(t);
-                }
-            }
-        }
-    }
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < POS_TOL);
-    // excluded ranges: faces that don't run along the axis
-    let excluded: Vec<(f64, f64)> = solid
-        .faces
-        .iter()
-        .filter(|f| !along(&f.surface, k))
-        .map(|f| (f.bbox.0[k], f.bbox.1[k]))
-        .collect();
-    let station = |a: f64, b: f64| -> f64 {
-        for frac in [0.5, 0.25, 0.75, 0.1, 0.9, 0.4, 0.6, 0.02, 0.98] {
-            let t = a + (b - a) * frac;
-            if excluded
-                .iter()
-                .all(|(lo, hi)| !(t > lo - POS_TOL && t < hi + POS_TOL))
-            {
-                return t;
-            }
-        }
-        a + (b - a) * 0.5
-    };
-    let mut raw: Vec<(f64, f64, Vec<Vec<Seg>>)> = Vec::new();
-    if cuts.len() - 1 > MAX_SLABS {
-        let t = station(from, to);
-        raw.push((from, to, section_at(kernel, shape, k, t)?));
-    } else {
-        for w in cuts.windows(2) {
-            let t = station(w[0], w[1]);
-            raw.push((w[0], w[1], section_at(kernel, shape, k, t)?));
-        }
-    }
-    // a slab whose section doesn't fit a sketch (a countersink's cone, a
-    // B-spline) is drafted with its neighbour's section
-    let fits = |l: &Vec<Vec<Seg>>| {
-        !l.is_empty() && makeshift_reverse::sketchfit::sketch_fit("s", "xy", l).is_ok()
-    };
-    let ok: Vec<bool> = raw.iter().map(|s| fits(&s.2)).collect();
-    if ok.iter().any(|o| *o) {
-        for i in 0..raw.len() {
-            if ok[i] {
-                continue;
-            }
-            let why = match makeshift_reverse::sketchfit::sketch_fit("s", "xy", &raw[i].2) {
-                Err(e) => e.to_string(),
-                Ok(_) => "empty".into(),
-            };
-            // of the two neighbours, the one with less material: the
-            // draft errs on the side of too little
-            let prev = (0..i).rev().find(|&j| ok[j]);
-            let next = (i + 1..raw.len()).find(|&j| ok[j]);
-            let src = match (prev, next) {
-                (Some(p), Some(n)) => {
-                    if net_area(&raw[n].2) < net_area(&raw[p].2) - 1e-9 {
-                        Some(n)
-                    } else {
-                        Some(p)
-                    }
-                }
-                (p, n) => p.or(n),
-            };
-            if let Some(j) = src {
-                d.todos.push(format!(
-                    "slab {} .. {} along {axis} is drafted with the section of slab {} .. {}: its own does not fit a sketch ({})",
-                    num(raw[i].0),
-                    num(raw[i].1),
-                    num(raw[j].0),
-                    num(raw[j].1),
-                    why.lines().next().unwrap_or("")
-                ));
-                raw[i].2 = raw[j].2.clone();
-            }
-        }
-    }
-    let mut slabs: Vec<(f64, f64, Vec<Vec<Seg>>)> = Vec::new();
-    for s in raw {
-        if let Some(last) = slabs.last_mut()
-            && !last.2.is_empty()
-            && !s.2.is_empty()
-            && loops_distance(&last.2, &s.2) <= SAME_SECTION
-        {
-            last.1 = s.1;
-            continue;
-        }
-        slabs.push(s);
-    }
-    slabs.retain(|s| !s.2.is_empty());
+    d.todos.extend(todos);
+    let axis = ['x', 'y', 'z'][k];
+    let (from, to) = (solid.bbox.0[k], solid.bbox.1[k]);
     let mut made = 0;
     let n_slabs = slabs.len();
     for (si, (a, b, loops)) in slabs.iter().enumerate() {
@@ -1117,6 +1057,212 @@ fn net_area(loops: &[Vec<Seg>]) -> f64 {
         .sum()
 }
 
+type Slab = (f64, f64, Vec<Vec<Seg>>);
+
+/// The slabs of the solid along axis `k`: cut at the planes across it,
+/// each with its section (taken clear of the faces that don't run along
+/// it), unfittable ones given a neighbour's section, equal neighbours
+/// merged. With the notes for what was approximated.
+fn plan_slabs(
+    kernel: &OcctKernel,
+    shape: ShapeId,
+    solid: &Solid,
+    k: usize,
+) -> CliResult<(Vec<Slab>, Vec<String>)> {
+    let axis = ['x', 'y', 'z'][k];
+    let (from, to) = (solid.bbox.0[k], solid.bbox.1[k]);
+    let mut todos: Vec<String> = Vec::new();
+    // slab boundaries: the planes across the axis
+    let mut cuts: Vec<f64> = vec![from, to];
+    for f in &solid.faces {
+        if let Surface::Plane { normal, .. } = &f.surface {
+            let n = norm3(*normal);
+            if n[k].abs() > 1.0 - 1e-6 {
+                let t = (f.bbox.0[k] + f.bbox.1[k]) / 2.0;
+                if t > from + POS_TOL && t < to - POS_TOL {
+                    cuts.push(t);
+                }
+            }
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < POS_TOL);
+    // excluded ranges: faces that don't run along the axis
+    let excluded: Vec<(f64, f64)> = solid
+        .faces
+        .iter()
+        .filter(|f| !along(&f.surface, k))
+        .map(|f| (f.bbox.0[k], f.bbox.1[k]))
+        .collect();
+    let station = |a: f64, b: f64| -> f64 {
+        for frac in [0.5, 0.25, 0.75, 0.1, 0.9, 0.4, 0.6, 0.02, 0.98] {
+            let t = a + (b - a) * frac;
+            if excluded
+                .iter()
+                .all(|(lo, hi)| !(t > lo - POS_TOL && t < hi + POS_TOL))
+            {
+                return t;
+            }
+        }
+        a + (b - a) * 0.5
+    };
+    let mut raw: Vec<(f64, f64, Vec<Vec<Seg>>)> = Vec::new();
+    if cuts.len() - 1 > MAX_SLABS {
+        let t = station(from, to);
+        raw.push((from, to, section_at(kernel, shape, k, t)?));
+    } else {
+        for w in cuts.windows(2) {
+            let t = station(w[0], w[1]);
+            raw.push((w[0], w[1], section_at(kernel, shape, k, t)?));
+        }
+    }
+    // a slab whose section doesn't fit a sketch (a countersink's cone, a
+    // B-spline) is drafted with its neighbour's section
+    let fits = |l: &Vec<Vec<Seg>>| {
+        !l.is_empty() && makeshift_reverse::sketchfit::sketch_fit("s", "xy", l).is_ok()
+    };
+    let ok: Vec<bool> = raw.iter().map(|s| fits(&s.2)).collect();
+    if ok.iter().any(|o| *o) {
+        for i in 0..raw.len() {
+            if ok[i] {
+                continue;
+            }
+            let why = match makeshift_reverse::sketchfit::sketch_fit("s", "xy", &raw[i].2) {
+                Err(e) => e.to_string(),
+                Ok(_) => "empty".into(),
+            };
+            // of the two neighbours, the one with less material: the
+            // draft errs on the side of too little
+            let prev = (0..i).rev().find(|&j| ok[j]);
+            let next = (i + 1..raw.len()).find(|&j| ok[j]);
+            let src = match (prev, next) {
+                (Some(p), Some(n)) => {
+                    if net_area(&raw[n].2) < net_area(&raw[p].2) - 1e-9 {
+                        Some(n)
+                    } else {
+                        Some(p)
+                    }
+                }
+                (p, n) => p.or(n),
+            };
+            if let Some(j) = src {
+                todos.push(format!(
+                    "slab {} .. {} along {axis} is drafted with the section of slab {} .. {}: its own does not fit a sketch ({})",
+                    num(raw[i].0),
+                    num(raw[i].1),
+                    num(raw[j].0),
+                    num(raw[j].1),
+                    why.lines().next().unwrap_or("")
+                ));
+                raw[i].2 = raw[j].2.clone();
+            }
+        }
+    }
+    let mut slabs: Vec<(f64, f64, Vec<Vec<Seg>>)> = Vec::new();
+    for s in raw {
+        if let Some(last) = slabs.last_mut()
+            && !last.2.is_empty()
+            && !s.2.is_empty()
+            && loops_distance(&last.2, &s.2) <= SAME_SECTION
+        {
+            last.1 = s.1;
+            continue;
+        }
+        slabs.push(s);
+    }
+    slabs.retain(|s| !s.2.is_empty());
+    Ok((slabs, todos))
+}
+
+/// `frame` composed with the small rotation that turns the solids'
+/// near-axis directions (plane normals, cylinder axes within 1e-3 rad of a
+/// frame axis, weighted by area) exactly onto the axes. Unchanged when they
+/// already are, or when fewer than two axes have any.
+fn refine_frame(solids: &[Solid], frame: Frame) -> Frame {
+    let cos_tol = (1e-3f64).cos();
+    let mut acc = [[0.0f64; 3]; 3];
+    let mut weight = [0.0f64; 3];
+    for s in solids {
+        for f in &s.faces {
+            let d = match &f.surface {
+                Surface::Plane { normal, .. } => *normal,
+                Surface::Cylinder { axis, .. } => *axis,
+                _ => continue,
+            };
+            let d = norm3(d);
+            for k in 0..3 {
+                if d[k].abs() >= cos_tol {
+                    let sg = d[k].signum();
+                    for c in 0..3 {
+                        acc[k][c] += sg * d[c] * f.area;
+                    }
+                    weight[k] += f.area;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..3).filter(|&k| weight[k] > 0.0).collect();
+    if order.is_empty() {
+        return frame;
+    }
+    if order.len() == 1 {
+        // one axis: the smallest rotation taking it onto its frame axis
+        let k = order[0];
+        let v = norm3(acc[k]);
+        let mut e = [0.0; 3];
+        e[k] = 1.0;
+        let w = [
+            v[1] * e[2] - v[2] * e[1],
+            v[2] * e[0] - v[0] * e[2],
+            v[0] * e[1] - v[1] * e[0],
+        ];
+        let c = v[0] * e[0] + v[1] * e[1] + v[2] * e[2];
+        if w.iter().all(|x| x.abs() < 1e-15) || c <= 0.0 {
+            return frame;
+        }
+        let kx = [[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]];
+        let k2 = makeshift_reverse::vec::mat_mul(&kx, &kx);
+        let mut m = [[0.0f64; 3]; 3];
+        for a in 0..3 {
+            for b in 0..3 {
+                m[a][b] = if a == b { 1.0 } else { 0.0 } + kx[a][b] + k2[a][b] / (1.0 + c);
+            }
+        }
+        return Frame::from_matrix(&makeshift_reverse::vec::mat_mul(&m, &frame.matrix()));
+    }
+    order.sort_by(|a, b| weight[*b].total_cmp(&weight[*a]).then(a.cmp(b)));
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut rows = [[0.0f64; 3]; 3];
+    let (k0, k1) = (order[0], order[1]);
+    let v0 = norm3(acc[k0]);
+    let a1 = acc[k1];
+    let p = dot(a1, v0);
+    let v1 = norm3([a1[0] - p * v0[0], a1[1] - p * v0[1], a1[2] - p * v0[2]]);
+    rows[k0] = v0;
+    rows[k1] = v1;
+    let k2 = 3 - k0 - k1;
+    // a right-handed basis: e_k2 = e_k0 x e_k1 up to the cyclic order
+    let c = [
+        v0[1] * v1[2] - v0[2] * v1[1],
+        v0[2] * v1[0] - v0[0] * v1[2],
+        v0[0] * v1[1] - v0[1] * v1[0],
+    ];
+    let cyclic = (k0 + 1) % 3 == k1;
+    rows[k2] = if cyclic { c } else { [-c[0], -c[1], -c[2]] };
+    let exact =
+        (0..3).all(|k| (0..3).all(|c| (rows[k][c] - if k == c { 1.0 } else { 0.0 }).abs() < 1e-15));
+    if exact {
+        return frame;
+    }
+    let total = makeshift_reverse::vec::mat_mul(&rows, &frame.matrix());
+    Frame::from_matrix(&total)
+}
+
+/// Volume the slabs give: each section's net area times its thickness.
+fn slab_volume(slabs: &[Slab]) -> f64 {
+    slabs.iter().map(|(a, b, l)| net_area(l) * (b - a)).sum()
+}
+
 fn todo_text(f: &Feature) -> String {
     format!("{} {} (faces {})", f.kind.name(), f.text, list(&f.faces))
 }
@@ -1166,6 +1312,24 @@ fn hole_tool(
         .collect();
     let mut note = None;
     let mut through = through;
+    // a "floor" much larger than the hole is a face the hole ends on (a
+    // plate's far side), not a floor: the hole goes through
+    let floor_area: f64 = solid
+        .faces
+        .iter()
+        .filter(|x| floor.contains(&x.index) && matches!(x.surface, Surface::Plane { .. }))
+        .map(|x| x.area)
+        .sum();
+    let cone_floor = solid
+        .faces
+        .iter()
+        .any(|x| floor.contains(&x.index) && matches!(x.surface, Surface::Cone { .. }));
+    if !through
+        && ((floor_area == 0.0 && !cone_floor)
+            || floor_area > 1.1 * std::f64::consts::PI * radius * radius)
+    {
+        through = true;
+    }
     if !sinks.is_empty() {
         for c in &sinks {
             lo = lo.min(c.bbox.0[j]);

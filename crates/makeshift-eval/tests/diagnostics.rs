@@ -166,3 +166,31 @@ fn a_tool_body_of_several_solids_does_not_warn() {
         ["body `spare` consists of 2 disjoint solids"]
     );
 }
+
+/// OCCT's `BRepFilletAPI_MakeFillet::Build` dies of SIGSEGV on this second
+/// fillet (a null 2D curve in `BRepBlend_SurfRstConstRad`, where its
+/// rounds meet the r 0.5 fillet across a 2 mm wall). The facade turns the
+/// fault into an error, so this is a diagnostic at the fillet, not a
+/// crashed process (which would kill this test binary).
+#[test]
+fn a_fillet_that_crashes_occt_is_a_diagnostic() {
+    let src = "\
+makeshift 0.1
+
+body b
+  p = box size: (40, 30, 20)
+  sketch s on: p.top
+    rect at: (0, 0) size: (10, 26)
+  ch = cut s depth: 5
+  fillet ch.end.edges r: 0.5
+  fillet p.top.edges r: 2
+";
+    let ds = errors(src);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    let d = &ds[0];
+    let start = usize::from(d.range.start());
+    assert_eq!(&src[start..start + 23], "fillet p.top.edges r: 2", "{d:?}");
+    assert!(d.message.starts_with("fillet r: 2"), "{}", d.message);
+    // and again: the handler stays usable after a caught fault
+    assert_eq!(errors(src), ds);
+}

@@ -75,6 +75,9 @@
 #include <Message_Report.hxx>
 #include <Poly_Triangulation.hxx>
 #include <Standard_Failure.hxx>
+#include <Standard_ErrorHandler.hxx>
+#include <OSD_SIGBUS.hxx>
+#include <OSD_SIGSEGV.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
@@ -107,7 +110,10 @@
 #include <Message.hxx>
 #include <Message_Printer.hxx>
 #include <Message_SequenceOfPrinters.hxx>
+#include <csetjmp>
+#include <cstring>
 #include <cstdint>
+#include <signal.h>
 #include <limits>
 #include <mutex>
 
@@ -137,6 +143,84 @@ auto guarded(const char* what, F&& f) -> decltype(f()) {
     throw std::runtime_error(m);
   }
 }
+
+// Some OCCT algorithms (seen in BRepFilletAPI_MakeFillet::Build, which
+// dereferences a null 2D curve inside BRepBlend_SurfRstConstRad on some
+// fillets that meet another fillet) crash with SIGSEGV on input that passes
+// every check we can make up front. OCCT is built with OCC_CONVERT_SIGNALS on
+// Linux and macOS: its own signal handlers turn a fault into a longjmp to the
+// nearest Standard_ErrorHandler. We don't install those process-wide
+// (OSD::SetSignal replaces the handlers for a dozen signals, including the
+// one Rust uses to report stack overflows). Instead SIGSEGV/SIGBUS get a
+// handler, installed once, that converts the fault into an OCCT exception
+// only while the faulting thread is inside `catching_signals`, and otherwise
+// hands it to the handler that was there before (Rust's, or the default,
+// which then dumps core as it would have).
+#ifndef _WIN32
+thread_local int t_signal_scope = 0;
+struct sigaction g_prev_segv, g_prev_bus;
+
+void on_fault(int sig, siginfo_t* info, void* ctx) {
+  if (t_signal_scope > 0) {
+    if (sig == SIGBUS) OSD_SIGBUS::NewInstance("SIGBUS inside OCCT")->Jump();
+    OSD_SIGSEGV::NewInstance("SIGSEGV inside OCCT")->Jump();
+  }
+  const struct sigaction& prev = sig == SIGBUS ? g_prev_bus : g_prev_segv;
+  if ((prev.sa_flags & SA_SIGINFO) && prev.sa_sigaction) {
+    prev.sa_sigaction(sig, info, ctx);
+  } else if (prev.sa_handler == SIG_DFL || prev.sa_handler == SIG_IGN) {
+    // restore the default and return: the faulting instruction runs again
+    // and the process dies of the signal as it would without us
+    sigaction(sig, &prev, nullptr);
+  } else {
+    prev.sa_handler(sig);
+  }
+}
+
+void install_fault_handlers() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_fault;
+    // SA_NODEFER: the handler leaves by longjmp, which (setjmp, not
+    // sigsetjmp) doesn't restore the signal mask
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &g_prev_segv);
+    sigaction(SIGBUS, &sa, &g_prev_bus);
+  });
+}
+
+struct SignalScope {
+  SignalScope() { ++t_signal_scope; }
+  ~SignalScope() { --t_signal_scope; }
+};
+
+// Runs `f`; returns "" or, if it died of SIGSEGV/SIGBUS, a description.
+// After a fault the objects `f` was working on are in an unknown state: the
+// caller must not touch (or destroy) them again, only leak them.
+template <class F>
+std::string catching_signals(F&& f) {
+  install_fault_handlers();
+  Standard_ErrorHandler handler;
+  SignalScope scope;
+  if (setjmp(handler.Label())) {
+    handler.Catches(STANDARD_TYPE(Standard_Failure));
+    Handle(Standard_Failure) e = handler.Error();
+    std::string m = e.IsNull() ? "signal" : e->DynamicType()->Name();
+    return m.empty() ? std::string("signal") : m;
+  }
+  f();
+  return {};
+}
+#else
+template <class F>
+std::string catching_signals(F&& f) {
+  f();
+  return {};
+}
+#endif
 
 gp_Pnt P(const V3& v) { return gp_Pnt(v.x, v.y, v.z); }
 gp_Dir D(const V3& v) {
@@ -508,13 +592,20 @@ std::unique_ptr<Shape> fillet(const Shape& s, rust::Slice<const uint32_t> edges,
   return guarded("fillet", [&] {
     if (radius <= 0) fail("fillet: radius must be positive");
     if (edges.empty()) fail("fillet: no edges");
-    BRepFilletAPI_MakeFillet mk(s.shape);
+    // on the heap: leaked, not destroyed, if Build crashes (see catching_signals)
+    auto owner = std::make_unique<BRepFilletAPI_MakeFillet>(s.shape);
+    BRepFilletAPI_MakeFillet& mk = *owner;
     for (uint32_t e : edges) {
       if (int(e) >= s.edges.Extent()) fail("fillet: edge index out of range");
       mk.Add(radius, TopoDS::Edge(s.edges(int(e) + 1)));
     }
     Handle(CancelIndicator) progress = new CancelIndicator(cancel);
-    mk.Build(progress->Start());
+    std::string crash = catching_signals([&] { mk.Build(progress->Start()); });
+    if (!crash.empty()) {
+      (void)owner.release();
+      new Handle(CancelIndicator)(progress);  // its scopes on the abandoned stack are gone
+      fail("fillet failed (OCCT crashed building it: " + crash + "; radius too large where it meets another rounding?)");
+    }
     fail_if_cancelled(cancel);
     if (!mk.IsDone()) fail("fillet failed (BRepFilletAPI_MakeFillet not done; radius too large?)");
     auto out = std::make_unique<Shape>(mk.Shape());
@@ -536,9 +627,17 @@ std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_
     if (rm.IsEmpty()) {
       // nothing open: a closed hollow, the solid minus its inward offset
       // (MakeThickSolid with no face to remove returns the solid as is)
-      BRepOffsetAPI_MakeOffsetShape off;
-      off.PerformByJoin(s.shape, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
-                        progress->Start());
+      auto owner = std::make_unique<BRepOffsetAPI_MakeOffsetShape>();
+      BRepOffsetAPI_MakeOffsetShape& off = *owner;
+      std::string crash = catching_signals([&] {
+        off.PerformByJoin(s.shape, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
+                          progress->Start());
+      });
+      if (!crash.empty()) {
+        (void)owner.release();
+        new Handle(CancelIndicator)(progress);
+        fail("shell failed (OCCT crashed offsetting the faces: " + crash + ")");
+      }
       fail_if_cancelled(cancel);
       if (!off.IsDone()) fail("shell failed (the inward offset is not done)");
       BRepAlgoAPI_Cut cut;
@@ -553,9 +652,17 @@ std::unique_ptr<Shape> shell(const Shape& s, rust::Slice<const uint32_t> remove_
       collect_history(cut, s, 0, *out, hist);
       return out;
     }
-    BRepOffsetAPI_MakeThickSolid mk;
-    mk.MakeThickSolidByJoin(s.shape, rm, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
-                            progress->Start());
+    auto owner = std::make_unique<BRepOffsetAPI_MakeThickSolid>();
+    BRepOffsetAPI_MakeThickSolid& mk = *owner;
+    std::string crash = catching_signals([&] {
+      mk.MakeThickSolidByJoin(s.shape, rm, -thickness, 1e-3, BRepOffset_Skin, false, false, GeomAbs_Arc, false,
+                              progress->Start());
+    });
+    if (!crash.empty()) {
+      (void)owner.release();
+      new Handle(CancelIndicator)(progress);
+      fail("shell failed (OCCT crashed offsetting the faces: " + crash + ")");
+    }
     fail_if_cancelled(cancel);
     mk.Build();
     if (!mk.IsDone()) fail("shell failed (BRepOffsetAPI_MakeThickSolid not done)");
@@ -1038,13 +1145,19 @@ std::unique_ptr<Shape> chamfer(const Shape& s, rust::Slice<const uint32_t> edges
   return guarded("chamfer", [&] {
     if (dist <= 0) fail("chamfer: distance must be positive");
     if (edges.empty()) fail("chamfer: no edges");
-    BRepFilletAPI_MakeChamfer mk(s.shape);
+    auto owner = std::make_unique<BRepFilletAPI_MakeChamfer>(s.shape);
+    BRepFilletAPI_MakeChamfer& mk = *owner;
     for (uint32_t e : edges) {
       if (int(e) >= s.edges.Extent()) fail("chamfer: edge index out of range");
       mk.Add(dist, TopoDS::Edge(s.edges(int(e) + 1)));
     }
     Handle(CancelIndicator) progress = new CancelIndicator(cancel);
-    mk.Build(progress->Start());
+    std::string crash = catching_signals([&] { mk.Build(progress->Start()); });
+    if (!crash.empty()) {
+      (void)owner.release();
+      new Handle(CancelIndicator)(progress);  // its scopes on the abandoned stack are gone
+      fail("chamfer failed (OCCT crashed building it: " + crash + "; distance too large?)");
+    }
     fail_if_cancelled(cancel);
     if (!mk.IsDone()) fail("chamfer failed (BRepFilletAPI_MakeChamfer not done; distance too large?)");
     auto out = std::make_unique<Shape>(mk.Shape());

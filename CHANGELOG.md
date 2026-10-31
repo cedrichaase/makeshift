@@ -1046,6 +1046,16 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- **A fillet that crashed OCCT is now a diagnostic.** On some fillets that
+  meet an earlier fillet (e.g. `fillet p.top.edges r: 2` after rounding the
+  floor of a pocket 2 mm from the outer wall),
+  `BRepFilletAPI_MakeFillet::Build` dies of SIGSEGV inside OCCT (a null 2D
+  curve in `BRepBlend_SurfRstConstRad`), which killed `render`, `check`
+  and the app. The facade now turns a SIGSEGV/SIGBUS inside a fillet,
+  chamfer or shell build into an error (OCCT's own signal-to-exception
+  mechanism, scoped to that call; faults elsewhere still go to the previous
+  handler), so the fillet reports "too large" at its line with the edges
+  that fail.
 - **The app names edges on offsets and rounded polyline corners.** Their
   faces have no member to name them by (`offset` exposes none, a rounded
   corner isn't a segment), so the reference writer fell back to a

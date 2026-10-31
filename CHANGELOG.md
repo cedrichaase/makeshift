@@ -26,6 +26,45 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`makeshift propose REF.step`** (reverse engineering, phase 3, T13;
+  concept §3.12): a draft `.shift` from a STEP file, `[--solid N | all]
+  [--frame auto|rx,ry,rz] [--name NAME] [-o DRAFT.shift | --append
+  MODEL.shift] [--json]`. Per solid: a body with a `reference` statement
+  (its own frame, `--frame auto` by default, squared exactly on the
+  solid's near-axis faces before sectioning); the solid along the frame
+  axis whose slabs best reproduce its volume, as one verified sketch and
+  extrude per slab between the planes across that axis (sections taken
+  clear of the faces across it; a B-spline run is drafted as a straight
+  line, and a slab that still doesn't fit takes its leaner neighbour's
+  section, each noted as a `# TODO`); full holes across it as subtracted
+  `cylinder` tool bodies; round and fillet families across it as `fillet`
+  statements where the reference writer names their edges on the draft
+  (largest first, before the cuts); params for round values that occur in
+  more than one place (`width`, `hole_d`, `fillet_r`, else `p1`…); and a
+  `# TODO` with the faces for every candidate it doesn't express. Each
+  hole and fillet is kept only while the draft evaluates; the draft is
+  formatted, evaluated and compared with the reference (volume, common
+  volume, max deviation at the statement's `tol:`), the comparison on
+  stderr; `--json` gives `makeshift.propose/1`. Synthetic benchmark: the
+  2.5D corpus parts, exported and turned, come within 1 % volume
+  (`docs/research/reverse-engineering-benchmarks.md`, phase 3b).
+- **`makeshift remedies` for evaluation failures** (reverse engineering,
+  phase 3, T14; concept §3.9): when a fillet or chamfer fails (the kernel
+  rejects it, or the body check finds the result invalid), `remedies FILE`
+  prints the diagnostic and offers rewrites, each verified by evaluating
+  the rewritten file (at most 40 evaluations in all, without the
+  edge-by-edge diagnosis, through a memo kernel): `fillet-earlier` (the
+  statement, with the value bindings it uses, moved before the latest
+  `subtract`/`cut`/`join`/`intersect`/`hole`/`pocket` of its body where
+  the file then evaluates: log 2.1's fix, offered first), `fillet-split`
+  (one statement per `+` term of the subject, or per face pair as the
+  reference writer names them, neighbours merged back while it works) and
+  `fillet-smaller` (the largest radius in 0.1 mm steps below `r:` that
+  works, by bisection; flagged as changing geometry); `chamfer-*` for
+  chamfers. Same shape as the design-rule remedies (id `kind@line`, rule
+  `evaluation`, `--apply ID`, `--json`); the exit code stays 1 while the
+  file doesn't evaluate. The T8 failure diagnostic's help now ends with
+  "`makeshift remedies FILE` tries other orders and sizes".
 - **`makeshift render FILE --png OUT.png`** (reverse engineering, phase
   3, T16; concept §3.13): a picture of the exported bodies (or `--body
   NAME`) instead of the exports, from the software view renderer (the
@@ -1046,6 +1085,11 @@ yet, so changes are grouped by date until 0.1.0.
   exported. The default is 2 × 2 cells (see Changed).
 
 ### Fixed
+- `section --sketch` wrote an arc in the `r: at: start: end:` form when its
+  end points came within 1e-4 mm of the rounded ones, but the evaluator
+  chains entities at 1e-6 mm, so such a sketch could fail with "open
+  outline" (the R 3.175 router corners of example 19): the form is now
+  kept only within 1e-7 mm, else the arc is written `from: to: through:`.
 - **A fillet that crashed OCCT is now a diagnostic.** On some fillets that
   meet an earlier fillet (e.g. `fillet p.top.edges r: 2` after rounding the
   floor of a pocket 2 mm from the outer wall),

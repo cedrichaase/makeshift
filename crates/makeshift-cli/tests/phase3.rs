@@ -513,3 +513,97 @@ body clamp
     ok(&["remedies", s(&file), "--apply", "fillet-earlier@23"]);
     ok(&["check", s(&file)]);
 }
+
+/// T13: `propose` drafts the spacer exactly, deterministically, with the
+/// header and the `reference` statement, and the draft evaluates.
+#[test]
+fn propose_drafts_the_spacer() {
+    let dir = scratch("propose_spacer");
+    let step = dir.join("spacer.step");
+    to_step(&examples().join("01_spacer.shift"), &step);
+    let draft = dir.join("draft.shift");
+    let j = json(&["propose", s(&step), "-o", s(&draft), "--json"]);
+    assert_eq!(j["schema"], "makeshift.propose/1");
+    let b = &j["bodies"][0];
+    assert_eq!(b["body"], "spacer");
+    assert!(num(&b["volume_delta_percent"]).abs() < 0.01, "{b}");
+    assert_eq!(b["pass"], true, "{b}");
+    let text = std::fs::read_to_string(&draft).unwrap();
+    assert!(
+        text.contains("# Draft by makeshift propose: spacer.step"),
+        "{text}"
+    );
+    assert!(
+        text.contains("reference \"spacer.step\" solid: 1"),
+        "{text}"
+    );
+    assert!(text.contains("extrude spacer_profile by: 5mm"), "{text}");
+    assert_eq!(j["text"].as_str(), Some(text.as_str()));
+    ok(&["fmt", "--check", s(&draft)]);
+    ok(&["check", "--references", s(&draft)]);
+    // deterministic
+    let again = json(&["propose", s(&step), "-o", s(&draft), "--json"]);
+    assert_eq!(again, j);
+}
+
+/// The synthetic benchmark's turn: a 2.5D part exported turned by an
+/// arbitrary rotation is drafted within 1 % volume in the frame `--frame
+/// auto` finds (squared exactly before sectioning).
+#[test]
+fn propose_finds_a_turned_prism() {
+    let dir = scratch("propose_turned");
+    let src = std::fs::read_to_string(examples().join("17_bag_hook.shift")).unwrap();
+    // turn the body as its last statement
+    let mut out = String::new();
+    let mut in_body = false;
+    for l in src.lines() {
+        if in_body && !l.is_empty() && !l.starts_with(' ') && !l.starts_with('#') {
+            out.push_str("  rotate by: (17deg, 31deg, 9deg)\n\n");
+            in_body = false;
+        }
+        if l.starts_with("body ") {
+            in_body = true;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    if in_body {
+        out.push_str("  rotate by: (17deg, 31deg, 9deg)\n");
+    }
+    let turned = dir.join("hook.shift");
+    std::fs::write(&turned, out).unwrap();
+    let step = dir.join("hook.step");
+    to_step(&turned, &step);
+    let j = json(&["propose", s(&step), "--json"]);
+    let b = &j["bodies"][0];
+    assert!(num(&b["volume_delta_percent"]).abs() < 1.0, "{b}");
+    assert!(b["prism"].as_str().unwrap_or("").contains("along"), "{b}");
+    // the frame is not the identity, and the statement carries it
+    let text = j["text"].as_str().unwrap();
+    assert!(text.contains(" rotate: ("), "{text}");
+}
+
+/// `--append` adds the draft to a model under a free name; `--name` names
+/// the body; bad usage exits 2.
+#[test]
+fn propose_appends_to_a_model() {
+    let dir = scratch("propose_append");
+    let step = dir.join("spacer.step");
+    to_step(&examples().join("01_spacer.shift"), &step);
+    let model = dir.join("model.shift");
+    std::fs::write(
+        &model,
+        "makeshift 0.1\n\nbody post\n  box size: (10, 10, 10)\n\nexport post\n",
+    )
+    .unwrap();
+    ok(&["propose", s(&step), "--name", "post", "--append", s(&model)]);
+    let text = std::fs::read_to_string(&model).unwrap();
+    assert!(text.contains("body post\n  box size"), "{text}");
+    assert!(text.contains("body post_2\n"), "{text}");
+    assert!(text.contains("export post_2"), "{text}");
+    ok(&["check", s(&model)]);
+    let o = run(&["propose", s(&model)]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    let o = run(&["propose", s(&step), "--name", "9x"]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+}

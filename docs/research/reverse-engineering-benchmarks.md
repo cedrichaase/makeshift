@@ -591,10 +591,12 @@ decode: 146 values (91 round, 29 derived, 9 relation, 0 noise, 17 unround)
 
 Against the concept's expectation (§6): R 6.75 round, its pair on the
 cap a relation; the clamp's prism along y (22 mm, symmetric) and the
-R 0.5 / 1 / 2 families are found; R 6.5 is not listed, because in this
-frame the cap's outer R 6.5 blends are B-spline faces in the export
-(the cap's `other 4`), not cylinders; and the cap gets no prism (its
-flanges and blends leave the side and cap area under the 0.5 threshold).
+R 0.5 / 1 / 2 families are found. The cap's two R 6.5 rounds decode as
+round (`#101`, `#102`, axes at x = −19.5, y = ±4.5) but are no round
+family: features takes a blend only up to a quarter of the solid's
+smallest extent (20.75 mm / 4 = 5.19 mm, `FILLET_REL`), so they stay
+plain faces. The cap gets no prism (its flanges and blends leave the
+side and cap area under the 0.5 threshold).
 `cap_tilt` 1.274° is unround on both parts (a relation on the second).
 `foot_tilt` 6.883° shows as 23.117° (= 30° − 6.883°): decode measures a
 tilt from the nearest axis of the chosen frame, and the foot is tilted

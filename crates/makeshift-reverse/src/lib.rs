@@ -4,7 +4,11 @@
 //! Kernel- and evaluator-independent: the CLI converts kernel face tables and
 //! section loops into the types of [`types`] and gets grouped faces, frame
 //! proposals, mirror planes, solid relations, comparison summaries and section
-//! analysis/SVG/PNG back, as data plus text and JSON renderers.
+//! analysis/SVG/PNG back, as data plus text and JSON renderers. Phase 3
+//! (concept section 3.11 and 3.4): [`decode`] classifies measured values
+//! (T10), [`features`] proposes feature candidates (T11), and [`sketchfit`]
+//! turns section loops into a rounded `sketch` block (T12; the caller
+//! verifies it with the kernel).
 //!
 //! Phase 2 works on plain triangle meshes ([`mesh::Mesh`], with the B-rep
 //! face of each triangle): deterministic surface samples ([`sample`]), a BVH
@@ -21,8 +25,10 @@
 
 pub mod align;
 pub mod bvh;
+pub mod decode;
 pub mod deviation;
 pub mod facematch;
+pub mod features;
 pub mod fmt;
 pub mod frame;
 pub mod group;
@@ -30,6 +36,7 @@ pub mod mesh;
 pub mod relations;
 pub mod sample;
 pub mod section;
+pub mod sketchfit;
 pub mod summary;
 pub mod symmetry;
 pub mod types;

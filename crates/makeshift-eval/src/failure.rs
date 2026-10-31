@@ -308,7 +308,22 @@ pub(crate) fn add_notes(
             });
         }
     }
+    // T14: the remedies try these rewrites and verify them
+    for f in failures {
+        if let Some(d) = diags
+            .iter_mut()
+            .find(|d| d.range == f.range && d.message == f.message)
+        {
+            d.help = Some(match d.help.take() {
+                Some(h) => format!("{h}; `{REMEDIES}` tries other orders and sizes"),
+                None => format!("`{REMEDIES}` tries other orders and sizes"),
+            });
+        }
+    }
 }
+
+/// The command the help points to.
+const REMEDIES: &str = "makeshift remedies FILE";
 
 /// One line per edge: its name (or index), a point, the earlier
 /// fillets it meets.

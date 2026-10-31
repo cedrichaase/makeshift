@@ -345,34 +345,29 @@ pub fn propose(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         return r::io(format!("{}: no solids", loaded.name));
     }
 
-    // the frame, from every selected solid together (as inspect)
-    let chosen = match frame {
-        FrameArg::Given(f) => f,
-        _ => {
-            let mut world = Vec::new();
-            for item in &loaded.items {
-                world.push(r::to_solid(&kernel, item, item.shape)?);
+    // the frame per solid (each body has its own `reference` statement):
+    // given, or proposed from the solid's faces; then squared exactly on
+    // its near-axis directions, since the frame as written is rounded
+    // (three decimals) and sections must be true lines and circles
+    let mut frames: Vec<Frame> = Vec::new();
+    for item in &loaded.items {
+        let f = match frame {
+            FrameArg::Given(f) => f,
+            _ => {
+                let world = r::to_solid(&kernel, item, item.shape)?;
+                makeshift_reverse::propose_frames_solids(std::slice::from_ref(&world))
+                    .first()
+                    .map(|c| c.frame)
+                    .unwrap_or(Frame::identity())
             }
-            makeshift_reverse::propose_frames_solids(&world)
-                .first()
-                .map(|c| c.frame)
-                .unwrap_or(Frame::identity())
+        };
+        let s = r::rotate(&mut kernel, item.shape, &f)?;
+        let turned = r::to_solid(&kernel, item, s)?;
+        if s != item.shape {
+            kernel.release(s);
         }
-    };
-    // the frame as written is rounded (three decimals): square it exactly
-    // on the solids' near-axis directions, so sections are true lines and
-    // circles again
-    let chosen = {
-        let mut turned = Vec::new();
-        for item in &loaded.items {
-            let s = r::rotate(&mut kernel, item.shape, &chosen)?;
-            turned.push(r::to_solid(&kernel, item, s)?);
-            if s != item.shape {
-                kernel.release(s);
-            }
-        }
-        refine_frame(&turned, chosen)
-    };
+        frames.push(refine_frame(std::slice::from_ref(&turned), f));
+    }
 
     // where the draft lives: its directory resolves the reference
     let (base_dir, existing) = match (&out, &append) {
@@ -397,6 +392,7 @@ pub fn propose(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
     let mut solids: Vec<Solid> = Vec::new();
     let many = loaded.items.len() > 1;
     for (n, item) in loaded.items.iter().enumerate() {
+        let chosen = frames[n];
         let shape = r::rotate(&mut kernel, item.shape, &chosen)?;
         let solid = r::to_solid(&kernel, item, shape)?;
         let mut bname = match (&name, many) {
@@ -430,19 +426,19 @@ pub fn propose(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         solids.push(solid);
     }
 
-    let header = format!(
-        "makeshift 0.1\n\n# Draft by makeshift propose: {}, {}.\n# A starting point, not the design: names, structure and params are the author's to fix.\n",
-        loaded.name.rsplit('/').next().unwrap_or(&loaded.name),
-        if chosen.is_identity() {
-            "in the file's frame".to_string()
+    let frame_text = |f: &Frame| {
+        if f.is_identity() {
+            "the file's frame".to_string()
         } else {
-            format!(
-                "in frame rotate ({}, {}, {})",
-                deg(chosen.rx),
-                deg(chosen.ry),
-                deg(chosen.rz)
-            )
+            format!("frame rotate ({}, {}, {})", deg(f.rx), deg(f.ry), deg(f.rz))
         }
+    };
+    let mut where_ = frames.iter().map(frame_text).collect::<Vec<_>>();
+    where_.dedup();
+    let header = format!(
+        "makeshift 0.1\n\n# Draft by makeshift propose: {}, in {}.\n# A starting point, not the design: names, structure and params are the author's to fix.\n",
+        loaded.name.rsplit('/').next().unwrap_or(&loaded.name),
+        where_.join(" / ")
     );
     let opts = Options {
         base_dir: Some(base_dir.clone()),
@@ -602,7 +598,10 @@ pub fn propose(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         let j = Json::obj(vec![
             ("schema", Json::str("makeshift.propose/1")),
             ("file", Json::str(loaded.name.clone())),
-            ("frame", r::frame_json(&chosen)),
+            (
+                "frames",
+                Json::Arr(frames.iter().map(r::frame_json).collect()),
+            ),
             (
                 "output",
                 match &model_name {
@@ -1109,11 +1108,19 @@ fn plan_slabs(
     let mut raw: Vec<(f64, f64, Vec<Vec<Seg>>)> = Vec::new();
     if cuts.len() - 1 > MAX_SLABS {
         let t = station(from, to);
-        raw.push((from, to, section_at(kernel, shape, k, t)?));
+        let l = chorded(section_at(kernel, shape, k, t)?, &mut todos, axis, from, to);
+        raw.push((from, to, l));
     } else {
         for w in cuts.windows(2) {
             let t = station(w[0], w[1]);
-            raw.push((w[0], w[1], section_at(kernel, shape, k, t)?));
+            let l = chorded(
+                section_at(kernel, shape, k, t)?,
+                &mut todos,
+                axis,
+                w[0],
+                w[1],
+            );
+            raw.push((w[0], w[1], l));
         }
     }
     // a slab whose section doesn't fit a sketch (a countersink's cone, a
@@ -1256,6 +1263,64 @@ fn refine_frame(solids: &[Solid], frame: Frame) -> Frame {
     }
     let total = makeshift_reverse::vec::mat_mul(&rows, &frame.matrix());
     Frame::from_matrix(&total)
+}
+
+/// Section loops with each run of sampled pieces (a B-spline) replaced by
+/// one straight line from its start to its end, so the section fits a
+/// sketch; each replacement is noted as a TODO.
+fn chorded(
+    loops: Vec<Vec<Seg>>,
+    todos: &mut Vec<String>,
+    axis: char,
+    a: f64,
+    b: f64,
+) -> Vec<Vec<Seg>> {
+    let mut out = Vec::new();
+    for l in loops {
+        let mut v: Vec<Seg> = Vec::new();
+        let mut run: Option<([f64; 2], [f64; 2])> = None;
+        let flush = |v: &mut Vec<Seg>,
+                     run: &mut Option<([f64; 2], [f64; 2])>,
+                     todos: &mut Vec<String>| {
+            if let Some((p, q)) = run.take() {
+                todos.push(format!(
+                    "slab {} .. {} along {axis}: a B-spline from ({}, {}) to ({}, {}) is drafted as a straight line",
+                    num(a),
+                    num(b),
+                    num(p[0]),
+                    num(p[1]),
+                    num(q[0]),
+                    num(q[1])
+                ));
+                v.push(Seg::Line {
+                    a: p,
+                    b: q,
+                    sampled: false,
+                });
+            }
+        };
+        for sg in l {
+            match sg {
+                Seg::Line {
+                    a: p,
+                    b: q,
+                    sampled: true,
+                } => {
+                    run = Some(match run {
+                        Some((s0, _)) => (s0, q),
+                        None => (p, q),
+                    });
+                }
+                other => {
+                    flush(&mut v, &mut run, todos);
+                    v.push(other);
+                }
+            }
+        }
+        flush(&mut v, &mut run, todos);
+        out.push(v);
+    }
+    out
 }
 
 /// Volume the slabs give: each section's net area times its thickness.
@@ -1474,7 +1539,8 @@ fn name_blends(
     out
 }
 
-/// Params for values that occur in more than one place: role places
+/// Params for round values (0.05mm steps, at least 1mm) that occur in
+/// more than one place: role places
 /// (`extrude … by:`, `cylinder d:`, `fillet r:`) count one each, a sketch
 /// counts once however often it uses the value. Named by role, else
 /// `p1`, ….
@@ -1505,7 +1571,11 @@ fn with_params(text: &str, drafts: &[Draft]) -> String {
         if n.ends_with(|c: char| c.is_ascii_alphabetic()) {
             return None;
         }
-        n.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+        // round values only (0.05mm steps, decode's rule), from 1mm: the
+        // rest are measured and stay literals
+        n.parse::<f64>().ok().filter(|v| {
+            v.is_finite() && *v >= 1.0 && ((v / 0.05).round() * 0.05 - v).abs() <= 1e-3
+        })
     };
     for node in root.descendants() {
         if let Some(sk) = ast::Sketch::cast(node.clone()) {

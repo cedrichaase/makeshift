@@ -550,7 +550,8 @@ and offered `fillet-earlier` first.
   That is an evaluator rule change with a one-sentence spec edit in §7
   ("A body may end up as several disjoint solids…"), not a syntax change.
   It lets example 25's `sockets_pos`/`sockets_neg` become one mirrored
-  body again. Independent of reverse engineering; can land any time.
+  body again (done in phase 3: `body sockets`). Independent of reverse
+  engineering; can land any time.
 
 ### 3.11 T10, T11 — decode values, recognise features
 
@@ -1057,6 +1058,43 @@ print poses (benchmarks, phase 2). Deviations from §3.5/§3.6:
   `edge_near`, `.near(…)`), so `check` evaluates a plain file only when it
   has one; the corpus has none and stays warning-free. A body without
   any `export` exports every body, so a tool body there still warns.
+
+**Phase 3 status (in progress, 2026-10-31, branch `re-phase3`).** Done:
+**T10** (`inspect --decode`), **T11** (`inspect --features`), **T12**
+(`section --sketch NAME`, verified, with `--into FILE` as a `sketch@LINE`
+rewrite), **T16** (`render FILE --png` with `--ghost`, `--heatmap`,
+`--highlight`), the `--frame auto` scoring of §8.3 (planar area, plane
+count and axial area), and example 25's hook slots moved 1 mm to match
+the reference (found by `compare --deviation`; `sockets_pos` /
+`sockets_neg` are one tool body `sockets` again). Not yet: **T13**
+(`propose`), **T14** (failure remedies), **T15** (the app). Deviations
+from §3.4, §3.11, §3.13:
+- `inspect --decode` decodes all selected solids together (a value of
+  the second may be derived from the first's); positions are relative
+  to the file's origin, so the derived search finds the first sum that
+  reproduces a value, not necessarily the meant one (benchmarks, phase 3
+  (c): rail x = 15.25 decodes as `1 + 14.25`). Tilts are from the
+  chosen frame's nearest axis (`foot_tilt` shows as 23.117° in the tube
+  frame). The JSON gains a top-level `decode` and a `features` object per
+  solid (still `makeshift.inspect/1`).
+- `inspect --features` takes blends only up to a quarter of the solid's
+  smallest extent: the cap's R 6.5 rounds decode as round but stay plain
+  faces.
+- `section --sketch` verifies by evaluating the sketch on the section's
+  plane (`xz.offset(AT)`; its (u, v) are the section's), extruding it
+  0.2 mm symmetrically and cutting it again: the two sections must lie
+  within `--tol` (0.01 mm) both ways. Stdout is the sketch alone (the
+  verification note goes to stderr), so it pastes; under `--frame` the
+  sketch is in the turned frame (a note says so). `--into FILE` inserts
+  before the first body and the comments right above it, and is offered
+  only when FILE still evaluates (a name already bound is not offered,
+  exit 1).
+- `render --png` draws without writing exports; `--ghost` and
+  `--heatmap` take the body's first `reference` statement (a note names
+  it when there are several), and the heatmap colours the **final** body
+  against the reference carried by the rigid steps after the statement
+  (so features after the statement show as deviation). `--highlight`
+  resolves on the finished body (`explain_final`).
 
 ---
 

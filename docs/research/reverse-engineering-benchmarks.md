@@ -606,3 +606,68 @@ x = −15.250 (rail_x) decodes as the first sum that reproduces it,
 `1 + 14.25`, not as the meant `6.75 + 8.5`; the derived search takes the
 first pair of earlier values (concept: hints only, never applied).
 
+### d) `section --sketch` (T12)
+
+Synthetic (the CLI tests): example 25's cap, exported and cut by
+`--plane xz --at 32` in its print pose, gives a sketch of four lines and
+two arcs, verified within 0.003 mm; pasted with `--into` into a fresh file
+(`sketch@5`, before the first body and its comment) it is fmt-clean, and
+extruded it gives the same section (loop areas within 0.05 mm²). An
+oblique cut of a cylinder (an ellipse, sampled) is refused:
+
+```
+$ makeshift section rod.shift --plane xy --at 0 --sketch cut
+error: rod.shift: unsupported: loop 1 has a sampled curve (B-spline) from (-5.000, 0.069) to (-5.000, 0.069); it is not fitted (model it, for example as a fillet, and section again)
+(exit 1)
+```
+
+The light mount in the tube frame (0.15 s each):
+
+```
+$ makeshift section light.stp --solid 1 --frame 0,-30,0 --plane xz --at 0 --sketch clamp_side
+note: the sketch is in frame (0, -30deg, 0) (the section's): place it in a body turned the same way
+sketch clamp_side on: xz
+  line from: (-8.5, -35) to: (-6.39, -34.96)
+  arc from: (-6.39, -34.96) to: (-5.65, -34.8) through: (-6.01, -34.91)
+  line from: (-5.65, -34.8) to: (10.65, -27.84)
+  line from: (10.65, -27.84) to: (-4.19, -2.14)
+  arc from: (-4.19, -2.14) to: (-4.81, -1.92) through: (-4.46, -1.92)
+  line from: (-4.81, -1.92) to: (-8.5, -3.4)
+  line from: (-8.5, -3.4) to: (-8.5, -35)
+light.stp: sketch `clamp_side` verified: its section is within 0.004 mm of the original (tol 0.010 mm)
+$ makeshift section light.stp --solid 2 --frame 0,-30,0 --plane xy --at -20 --sketch x
+  …
+  arc r: 6.5mm at: (-19.5, 4.5) start: 90deg end: 180deg
+  line from: (-26, 4.5) to: (-26, -4.5)
+light.stp: sketch `x` verified: its section is within 0.001 mm of the original (tol 0.010 mm)
+```
+
+The R 1 blends of the clamp's side profile come out as `arc from: to:
+through:` with 0.01 mm points: the tangent points of a blend between two
+unround tilted lines are unround, so the rounded centre and radius don't
+put both rounded ends on the arc within 1e-4 mm (`AT_FORM_TOL`). The
+cap's R 6.5 round, between square lines, keeps the `at:` form.
+
+### e) `render --png` (T16)
+
+A `/tmp` copy of example 25 with the phase 2 (d) statements, 1.2 s for
+`--ghost`, 2.5 s for `--heatmap` (release); two runs give identical
+bytes:
+
+```
+$ makeshift render clamp_ref.shift --png r1.png --body clamp --ghost --heatmap
+wrote r1.png (clamp; 800x600, iso view, ghost, heatmap +-0.020mm)
+$ makeshift render clamp_ref.shift --png hl.png --body clamp --highlight "c.side(rear).edges"
+wrote hl.png (clamp; 800x600, iso view, highlight `c.side(rear).edges`: 0 faces, 18 edges)
+```
+
+The ghost lies on the body everywhere (the statement places it, the
+print pose's `rotate` and `move` carry it). With `--heatmap --view
+bottom` (the rear face on the bed in the print pose) the body is white
+except a red band along the rear face's top edge and its corners: the
+blends of phase 3 (a)'s remaining regions (`c.side(top)`, `subtract
+channel`, `fillet c.side(rear).edges`). The first heatmap, with values
+on the kernel's mesh vertices only, coloured whole planar faces by their
+corners (a box 0.5 mm off came out red on faces that coincide); long
+edges are now split to 1/150 of the body's diagonal first.
+

@@ -969,3 +969,116 @@ limits of the design, not of `flex`:
 `flex` costs one evaluation per run through the memo kernel: under 1 s
 for most examples, 24 s for the gridfinity baseplate (16 runs) and 26 s
 for example 25 (44 runs).
+
+## D4 measurement (2026-10-31)
+
+Decision D4 (concept §8.1): should booleans merge coplanar faces and
+collinear edges (`Kernel::unify`) by default? The user's decision was to
+measure first and not change the default. The evaluator has an
+**experimental** switch for it, `Options::unify` (`makeshift_eval::Unify`,
+default `Off`; nothing in the CLI or the app sets it):
+- `BodyBooleans`: unify after `join`, `subtract` and `intersect` (the D4
+  option as written);
+- `AllBooleans`: unify after every boolean a feature makes (a body's
+  extrudes and primitives fused together, `cut`, `hole`, `pocket` …).
+
+The measurement is an ignored test that evaluates every example with the
+switch off and on, each on a fresh kernel:
+
+```sh
+cargo test -p makeshift-eval --release --test d4_unify -- --ignored --nocapture
+```
+
+Columns: "Booleans" counts the `join`/`subtract`/`intersect` statements;
+"Faces" is the sum over the bodies with material; "Refs at end" are the
+source's face and edge references resolved in their body's final shape
+(`Outcome::refs`), changed when the set differs by geometry (each face's
+area and centroid, each edge's length and midpoint, at 1e-3); "Refs at
+use" are the §8.1 counts (`Outcome::ref_counts`: how many faces or edges
+each reference, fillet and chamfer subjects included, named where it was
+used), changed when the count differs; "Max volume Δ" is the largest
+change of a body's volume. 10 s / 21 s for the two runs (release).
+
+**`BodyBooleans`** (D4 as written):
+
+| Example | Booleans | Faces (off → on) | Bodies changed | Refs at end changed | Refs at use changed | Failing statements | Max volume Δ (mm³) |
+|---|---|---|---|---|---|---|---|
+| 01_spacer | 0 | 4 → 4 | 0 / 1 | 0 / 1 | 0 / 1 | 0 | 0.000 |
+| 02_calibration_cube | 0 | 62 → 62 | 0 / 1 | 0 / 3 | 0 / 3 | 0 | 0.000 |
+| 03_shelf_bracket | 0 | 22 → 22 | 0 / 1 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 04_enclosure | 0 | 95 → 95 | 0 / 2 | 0 / 7 | 0 / 12 | 0 | 0.000 |
+| 05_name_tag | 0 | 167 → 167 | 0 / 2 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 06_knob | 0 | 93 → 93 | 0 / 1 | 0 / 7 | 0 / 9 | 0 | 0.000 |
+| 07_gridfinity_bin | 0 | 93 → 93 | 0 / 1 | 0 / 6 | 0 / 14 | 0 | 0.000 |
+| 08_cable_clip | 0 | 14 → 14 | 0 / 1 | 0 / 1 | 0 / 1 | 0 | 0.000 |
+| 09_phone_stand | 0 | 19 → 19 | 0 / 1 | 0 / 3 | 0 / 4 | 0 | 0.000 |
+| 10_hex_bit_holder | 0 | 166 → 166 | 0 / 1 | 0 / 4 | 0 / 6 | 0 | 0.000 |
+| 11_funnel | 0 | 6 → 6 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 12_wall_hook | 0 | 22 → 22 | 0 / 1 | 0 / 2 | 0 / 3 | 0 | 0.000 |
+| 13_gridfinity_baseplate | 1 | 442 → 442 | 0 / 2 | 0 / 9 | 0 / 50 | 0 | 0.000 |
+| 14_coaster | 0 | 144 → 144 | 0 / 2 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 15_bearing_block | 0 | 27 → 27 | 0 / 1 | 0 / 11 | 0 / 14 | 0 | 0.000 |
+| 16_tool_rack | 0 | 23 → 23 | 0 / 1 | 0 / 2 | 0 / 3 | 0 | 0.000 |
+| 17_bag_hook | 0 | 30 → 30 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 18_keycap | 0 | 38 → 38 | 0 / 1 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 19_tool_tray | 0 | 43 → 43 | 0 / 1 | 0 / 2 | 0 / 2 | 0 | 0.000 |
+| 20_strap_clip | 0 | 18 → 18 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 21_motor_mount | 0 | 58 → 58 | 0 / 1 | 0 / 8 | 0 / 8 | 0 | 0.000 |
+| 22_carabiner | 0 | 57 → 57 | 0 / 1 | 0 / 28 | 0 / 42 | 0 | 0.000 |
+| 23_spring_carabiner | 0 | 55 → 55 | 0 / 1 | 0 / 33 | 0 / 53 | 0 | 0.000 |
+| 24_climbing_hold | 1 | 54 → 53 | 1 / 2 | 2 / 8 | 1 / 11 | 0 | 0.004 |
+| 25_rear_light_clamp | 4 | 189 → 189 | 0 / 5 | 0 / 32 | 0 / 39 | 0 | 0.000 |
+| **all** | 6 | 1941 → 1940 | 1 / 34 | 2 / 179 | 1 / 290 | 0 | 0.004 |
+
+**`AllBooleans`**:
+
+| Example | Booleans | Faces (off → on) | Bodies changed | Refs at end changed | Refs at use changed | Failing statements | Max volume Δ (mm³) |
+|---|---|---|---|---|---|---|---|
+| 01_spacer | 0 | 4 → 4 | 0 / 1 | 0 / 1 | 0 / 1 | 0 | 0.000 |
+| 02_calibration_cube | 0 | 62 → 62 | 0 / 1 | 0 / 3 | 0 / 3 | 0 | 0.000 |
+| 03_shelf_bracket | 0 | 22 → 22 | 0 / 1 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 04_enclosure | 0 | 95 → 95 | 0 / 2 | 0 / 7 | 0 / 12 | 0 | 0.000 |
+| 05_name_tag | 0 | 167 → 167 | 0 / 2 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 06_knob | 0 | 93 → 83 | 1 / 1 | 2 / 7 | 3 / 9 | 0 | 0.000 |
+| 07_gridfinity_bin | 0 | 93 → 93 | 0 / 1 | 0 / 6 | 0 / 14 | 0 | 0.000 |
+| 08_cable_clip | 0 | 14 → 14 | 0 / 1 | 0 / 1 | 0 / 1 | 0 | 0.000 |
+| 09_phone_stand | 0 | 19 → 19 | 0 / 1 | 0 / 3 | 0 / 4 | 0 | 0.000 |
+| 10_hex_bit_holder | 0 | 166 → 166 | 0 / 1 | 0 / 4 | 0 / 6 | 0 | 0.000 |
+| 11_funnel | 0 | 6 → 6 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 12_wall_hook | 0 | 22 → 22 | 0 / 1 | 0 / 2 | 0 / 3 | 0 | 0.000 |
+| 13_gridfinity_baseplate | 1 | — | — | — | — | line 62: extrude by: 1 failed: the result is not a valid solid (BRepCheck failed) | — |
+| 14_coaster | 0 | 144 → 144 | 0 / 2 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 15_bearing_block | 0 | 27 → 19 | 1 / 1 | 2 / 11 | 2 / 14 | 0 | 0.000 |
+| 16_tool_rack | 0 | 23 → 23 | 0 / 1 | 0 / 2 | 0 / 3 | 0 | 0.000 |
+| 17_bag_hook | 0 | 30 → 30 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 18_keycap | 0 | 38 → 34 | 1 / 1 | 0 / 4 | 0 / 5 | 0 | 0.000 |
+| 19_tool_tray | 0 | 43 → 43 | 0 / 1 | 0 / 2 | 0 / 2 | 0 | 0.000 |
+| 20_strap_clip | 0 | 18 → 18 | 0 / 1 | 0 / 0 | 0 / 0 | 0 | 0.000 |
+| 21_motor_mount | 0 | 58 → 58 | 0 / 1 | 0 / 8 | 1 / 8 | 0 | 0.000 |
+| 22_carabiner | 0 | 57 → 57 | 0 / 1 | 0 / 28 | 0 / 42 | 0 | 0.000 |
+| 23_spring_carabiner | 0 | 55 → 55 | 0 / 1 | 0 / 33 | 0 / 53 | 0 | 0.000 |
+| 24_climbing_hold | 1 | 54 → 53 | 1 / 2 | 2 / 8 | 2 / 11 | 0 | 0.004 |
+| 25_rear_light_clamp | 4 | 189 → 185 | 1 / 5 | 3 / 32 | 1 / 39 | 0 | 0.000 |
+| **all** | 6 | 1499 → 1472 | 5 / 32 | 9 / 170 | 9 / 240 | 1 | 0.004 |
+
+(The `AllBooleans` totals leave out example 13, which fails: the
+gridfinity baseplate's last drafted extrude, line 62, is not a valid solid
+after the faces before it were unified.)
+
+What it says:
+- The corpus barely uses body booleans: 6 statements in 3 examples.
+  Unifying after them changes one body (the climbing hold, 54 → 53 faces),
+  2 of 179 references at the end and 1 of 290 counts at use; nothing fails
+  and volumes stay within 0.004 mm³ (the hold's sphere caps). The splits
+  the light mount's log met came from a `subtract` of a helper body, a
+  pattern the corpus has only in example 25 (where unify finds nothing to
+  merge: 189 → 189).
+- Unifying after **every** boolean reaches further (27 faces fewer in 5
+  bodies: the knob's grooves, the bearing block's bores, the keycap's
+  slabs, example 25), changes 9 of 170 references at the end and 9 of 240
+  counts at use, and breaks one example (13: an extrude of a face after
+  unify is not a valid solid).
+- In both, references change only where faces were merged, which is the
+  point; but a reference written against the split faces (an `edge(…)`
+  between two of them, a face count) would silently name something else.
+The default is unchanged; the decision is the user's.

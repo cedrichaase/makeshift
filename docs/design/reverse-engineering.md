@@ -1193,11 +1193,25 @@ recommendation; see the outcomes below.
 | **D1** | C: a `reference` statement in the body, shipped after phase 1's CLI flags; the flags (A) stay as overrides. |
 | **D2** | STEP reading in the `Kernel` trait. |
 | **D3** | A reference never becomes geometry. |
-| **D4** | Measure first: run the corpus with unify-after-boolean and report how many references have their face sets change. The default is not changed now; changing it is a later user decision on that data. |
+| **D4** | Measure first: run the corpus with unify-after-boolean and report how many references have their face sets change. The default is not changed now; changing it is a later user decision on that data. Measured 2026-10-31, see below. |
 | **D5** | Only synthetic reference files in the repo (corpus examples exported to STEP and transformed); no third-party STEPs. |
 | **D6** | No iPad/iOS work now; wait for OCCT 8 on iOS. |
 | **D7** | No local frames or `rotate … about:` now; revisit with spec §15.8. |
 | **D8** | Versioned JSON schemas from the start (`makeshift.<tool>/1`); breaking changes bump the number. |
+
+**D4 outcome (measured 2026-10-31).** With an experimental evaluator
+switch (`Options::unify`, off by default, set by nothing but the
+measurement test `crates/makeshift-eval/tests/d4_unify.rs`), the corpus was
+evaluated with `Kernel::unify` after every `join`/`subtract`/`intersect`
+and, separately, after every boolean any feature makes (benchmarks, "D4
+measurement"). After the body booleans only (6 statements in the corpus):
+1 of 34 bodies changes (1941 → 1940 faces), 2 of 179 references resolve to
+a different face or edge set in the final shape and 1 of 290 reference
+counts at use changes; no statement fails and volumes change by at most
+0.004 mm³. After every boolean: 5 bodies change (27 faces fewer), 9 of 170
+final references and 9 of 240 counts change, and one example (13, the
+gridfinity baseplate) fails with an invalid extrude. The default is
+unchanged; whether to change it is the user's decision.
 
 ### 8.2 Risks
 

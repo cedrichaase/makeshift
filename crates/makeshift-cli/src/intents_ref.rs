@@ -175,12 +175,9 @@ impl Verifier<'_> {
         reporter: &mut Reporter,
     ) -> Result<Found, String> {
         let text = cleanup::prepare(src, c).ok_or("the rewrite does not format")?;
-        let o = self.eval(&text).map_err(|f| {
-            if std::env::var_os("MAKESHIFT_DEBUG_INTENTS").is_some() {
-                eprintln!("{text}\n{:?}", f.diagnostics);
-            }
-            "the rewritten file does not evaluate".to_string()
-        })?;
+        let o = self
+            .eval(&text)
+            .map_err(|_| "the rewritten file does not evaluate".to_string())?;
         let after = intent::signature(&self.kernel, &o)?;
         if intent::identical(sig, &after) {
             return Ok(Found {

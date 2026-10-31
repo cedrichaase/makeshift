@@ -1573,9 +1573,9 @@ fn with_params(text: &str, drafts: &[Draft]) -> String {
         }
         // round values only (0.05mm steps, decode's rule), from 1mm: the
         // rest are measured and stay literals
-        n.parse::<f64>().ok().filter(|v| {
-            v.is_finite() && *v >= 1.0 && ((v / 0.05).round() * 0.05 - v).abs() <= 1e-3
-        })
+        n.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 1.0 && ((v / 0.05).round() * 0.05 - v).abs() <= 1e-3)
     };
     for node in root.descendants() {
         if let Some(sk) = ast::Sketch::cast(node.clone()) {

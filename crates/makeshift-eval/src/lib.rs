@@ -12,6 +12,7 @@
 //! independent error is reported, each a [`Diagnostic`] with a
 //! source span; it never panics on bad input.
 
+pub mod cleanup;
 pub mod diag;
 mod entities;
 mod eval;
@@ -32,8 +33,8 @@ pub mod provenance;
 pub mod reference;
 pub mod refwriter;
 pub mod remedy;
-pub mod reverse;
 pub mod render;
+pub mod reverse;
 pub mod sketch;
 pub mod solver;
 pub mod suggest;
@@ -45,7 +46,7 @@ use std::time::{Duration, Instant};
 
 pub use diag::{Diagnostic, Level};
 pub use eval::{
-    ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeValue, Progress, StepMeta,
+    ExportReq, LabelSource, Lit, Options, Probe, ProbeResult, ProbeValue, Progress, StepMeta, Unify,
 };
 use makeshift_kernel::naming::Timeline;
 use makeshift_kernel::{Kernel, ShapeId};

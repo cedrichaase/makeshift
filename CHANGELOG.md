@@ -7,6 +7,42 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
+- Reverse engineering, phase 4 (concept §3.14, T17): `makeshift intents
+  --reference FILE [--json] [--top N] [--apply ID|all]`: cleanup for a
+  model re-made from a reference, each rewrite verified against the
+  file's `reference` statements: `repeated-literal` and `feature-size`
+  (a value written in several places, or a feature's size, as a `param`
+  with a `##` line saying where it was found; a radius becomes a
+  diameter), `derived` (a literal that is a param, half or twice one, or
+  the sum or difference of two), `round-within-tol` (an unround value to
+  the nearest 0.05 mm), `measured` (kept as a param with `## … Measured
+  from the reference.`), `rect` / `circle` (a closed run of lines and arcs
+  that is an axis-aligned, possibly rounded rect, or arcs of one circle)
+  and `symmetric` (mirrored extrude pairs as one half and `mirror plane:`).
+  Class `exact` when every body stays identical, `within-reference` when
+  each changed body keeps its max deviation within `tol:` and raises it by
+  at most half of it (a body already over `tol:` gets only exact
+  rewrites). `--apply all` applies the best verified candidate and looks
+  again (at most 60 rounds); `--json` gives `makeshift.intents-reference/1`.
+  Detectors in `makeshift_eval::cleanup`; `intent::Class` gains
+  `WithinReference`.
+- `makeshift flex FILE [--param NAME=LO..HI]... [--steps N] [--json]`
+  (concept §3.14, T18): each numeric param at ×0.9 and ×1.1 (or a sweep),
+  one evaluation per run through the memo kernel; reports bodies whose
+  solid count or validity changed, failing statements with lines and
+  references whose face or edge count changed (§8.1). Exit 1 when a run
+  breaks; `--json` gives `makeshift.flex/1`. On the corpus: 227 runs, 5
+  breaks (benchmarks, phase 4).
+- Agent guide `.claude/skills/reverse-engineering/SKILL.md`: the
+  reverse-engineering loop as commands, JSON and exit codes, pitfalls.
+- `makeshift_eval::Options::unify` (`Unify::Off` by default,
+  `BodyBooleans`, `AllBooleans`): **experimental**, unifies faces after
+  booleans to measure decision D4; nothing sets it but the measurement
+  test (`crates/makeshift-eval/tests/d4_unify.rs`, ignored). Results in
+  the benchmarks ("D4 measurement"); the default is unchanged.
+- `tools/re-bench/params_recovered.py`: the phase 4 acceptance metric
+  (47 % of 47 params recovered by value on the 2.5D set; the target of
+  80 % is not met, see the benchmarks).
 - App, reverse engineering (concept §3.13, T15; desktop only; built and
   unit-tested, not yet tried in a real window): a body with a `reference` statement gets a **reference
   ghost** (translucent, unpickable, in the reference colour, placed as the

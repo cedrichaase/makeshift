@@ -219,6 +219,26 @@ pub struct Options {
     /// The user's machine profiles (§16.7), searched after `profiles/` next
     /// to the source and before the bundled ones. `None`: not searched.
     pub profile_dir: Option<std::path::PathBuf>,
+    /// **Experimental, off by default** (concept
+    /// `docs/design/reverse-engineering.md` §8.1 D4): merge coplanar faces
+    /// and collinear edges ([`Kernel::unify`]) after booleans, to measure
+    /// what that would change. The language's behaviour is unchanged;
+    /// nothing in the CLI or the app sets it (the measurement is
+    /// `crates/makeshift-eval/tests/d4_unify.rs`).
+    pub unify: Unify,
+}
+
+/// Which booleans [`Options::unify`] merges after (experimental, D4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unify {
+    /// None: the language as specified.
+    #[default]
+    Off,
+    /// After `join`, `subtract` and `intersect`.
+    BodyBooleans,
+    /// After every boolean a feature makes: also a body's extrudes,
+    /// revolves and primitives fused together, `cut`, `hole`, `pocket` …
+    AllBooleans,
 }
 
 /// How far an evaluation has got, for a progress bar: the start of the
@@ -305,6 +325,8 @@ pub(crate) struct Evaluator<'a> {
     pub base_dir: Option<std::path::PathBuf>,
     /// See [`Options::profile_dir`].
     pub profile_dir: Option<std::path::PathBuf>,
+    /// See [`Options::unify`].
+    pub unify: Unify,
     /// Manufacturing intent (§16): requirements, targets, `make`s, `for:`
     /// links still to resolve and the errors resolving them gave.
     pub reqs: Vec<crate::manufacture::ReqRec>,
@@ -594,6 +616,7 @@ impl<'a> Evaluator<'a> {
             progress: opts.progress.clone().map(|p| (p, 0)),
             base_dir: opts.base_dir.clone(),
             profile_dir: opts.profile_dir.clone(),
+            unify: opts.unify,
             reqs: Vec::new(),
             targets: Vec::new(),
             makes: Vec::new(),

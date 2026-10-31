@@ -18,6 +18,7 @@ pub fn intents(args: &[String], reporter: &mut Reporter) -> Result<bool, String>
     let mut as_json = false;
     let mut top = None;
     let mut apply = None;
+    let mut reference = false;
     let mut overrides = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -28,6 +29,7 @@ pub fn intents(args: &[String], reporter: &mut Reporter) -> Result<bool, String>
         };
         match a.as_str() {
             "--near" => near = true,
+            "--reference" => reference = true,
             "--json" => as_json = true,
             "--top" => {
                 top = Some(
@@ -53,6 +55,14 @@ pub fn intents(args: &[String], reporter: &mut Reporter) -> Result<bool, String>
     let Some(path) = file else {
         return Err("no input file".into());
     };
+    if reference {
+        if near {
+            return Err("`--near` and `--reference` don't go together".into());
+        }
+        return crate::intents_ref::intents_reference(
+            &path, as_json, top, apply, overrides, reporter,
+        );
+    }
     let name = path.display().to_string();
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
     let opts = Options {
@@ -132,7 +142,7 @@ fn line(src: &str, at: u32) -> usize {
 /// One intent for the terminal.
 fn describe(n: usize, src: &str, i: &Intent, alternatives: bool) -> String {
     let what = match i.class {
-        Class::Exact => "same shape".to_string(),
+        Class::Exact | Class::WithinReference => "same shape".to_string(),
         Class::NearMiss => {
             let mut s = "changes shape".to_string();
             if let Some(m) = i.moved {

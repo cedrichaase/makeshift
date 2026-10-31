@@ -82,6 +82,11 @@ impl Composite {
                 self.named = named;
                 self.chain(h0);
                 self.shape = Some(r.shape);
+                // experimental (D4)
+                if ev.unify == crate::eval::Unify::AllBooleans {
+                    let u = ev.k.unify(r.shape)?;
+                    self.unary(u);
+                }
             }
         }
         Ok(())
@@ -1868,6 +1873,14 @@ impl Evaluator<'_> {
         let mut c = self.composite(body);
         c.tool(self, op, tool)
             .map_err(|e| self.kfail(args, &[], e))?;
+        // experimental (D4): merge the coplanar splits the boolean left
+        // (AllBooleans did it in `tool`)
+        if self.unify == crate::eval::Unify::BodyBooleans
+            && let Some(shape) = c.shape
+        {
+            let merged = self.k.unify(shape).map_err(|e| self.kfail(args, &[], e))?;
+            c.unary(merged);
+        }
         self.commit(body, c, name, args, vec![])
     }
 }

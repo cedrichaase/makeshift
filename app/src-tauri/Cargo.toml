@@ -35,6 +35,8 @@ makeshift-freehand = { path = "../../crates/makeshift-freehand" }
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 makeshift-eval = { path = "../../crates/makeshift-eval" }
 makeshift-kernel = { path = "../../crates/makeshift-kernel" }
+# Bvh for the heatmap (T15); kernel-free, but only used with the evaluator.
+makeshift-reverse = { path = "../../crates/makeshift-reverse" }
 
 [profile.release]
 codegen-units = 1

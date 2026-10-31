@@ -392,6 +392,98 @@ fn fit_arc(a: Vec2, b: Vec2, c: Vec2, r: f64, sweep: f64, a0: f64) -> Option<(St
     Some((line, Seg::Arc { a, m, b }))
 }
 
+/// Points sampled on each segment for [`loops_distance`].
+const SAMPLES_PER_SEG: usize = 32;
+
+fn sample_seg(s: &Seg) -> Vec<Vec2> {
+    match s {
+        Seg::Line { a, b, .. } => (0..=SAMPLES_PER_SEG)
+            .map(|i| {
+                let t = i as f64 / SAMPLES_PER_SEG as f64;
+                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+            })
+            .collect(),
+        Seg::Arc { a, m, b } => match arc_geom(*a, *m, *b) {
+            Some(g) => (0..=SAMPLES_PER_SEG)
+                .map(|i| {
+                    let t = g.a0 + g.sweep * i as f64 / SAMPLES_PER_SEG as f64;
+                    [g.c[0] + g.r * t.cos(), g.c[1] + g.r * t.sin()]
+                })
+                .collect(),
+            None => vec![*a, *m, *b],
+        },
+    }
+}
+
+fn dist_pt(p: Vec2, q: Vec2) -> f64 {
+    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt()
+}
+
+/// Distance from `p` to a segment (exact for lines and arcs).
+fn dist_to_seg(p: Vec2, s: &Seg) -> f64 {
+    match s {
+        Seg::Line { a, b, .. } => {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            if !(l2 > 1e-24) {
+                return dist_pt(p, *a);
+            }
+            let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0);
+            dist_pt(p, [a[0] + d[0] * t, a[1] + d[1] * t])
+        }
+        Seg::Arc { a, m, b } => {
+            let Some(g) = arc_geom(*a, *m, *b) else {
+                return dist_pt(p, *a).min(dist_pt(p, *b));
+            };
+            let ang = (p[1] - g.c[1]).atan2(p[0] - g.c[0]);
+            // the angle from the start along the sweep's direction
+            let rel = if g.sweep >= 0.0 {
+                (ang - g.a0).rem_euclid(TAU)
+            } else {
+                (g.a0 - ang).rem_euclid(TAU)
+            };
+            if rel <= g.sweep.abs() + 1e-12 {
+                (dist_pt(p, g.c) - g.r).abs()
+            } else {
+                dist_pt(p, *a).min(dist_pt(p, *b))
+            }
+        }
+    }
+}
+
+/// The largest distance, both ways, between the curves of two sets of loops
+/// (every segment sampled at 33 points, measured exactly to the nearest
+/// segment of the other set). Infinite when one set is empty and the other
+/// is not. Used to verify a fitted sketch against the section it came from.
+pub fn loops_distance(a: &[Vec<Seg>], b: &[Vec<Seg>]) -> f64 {
+    let sa: Vec<&Seg> = a.iter().flatten().collect();
+    let sb: Vec<&Seg> = b.iter().flatten().collect();
+    if sa.is_empty() || sb.is_empty() {
+        return if sa.is_empty() && sb.is_empty() {
+            0.0
+        } else {
+            f64::INFINITY
+        };
+    }
+    let one_way = |from: &[&Seg], to: &[&Seg]| {
+        let mut worst = 0.0f64;
+        for s in from {
+            for p in sample_seg(s) {
+                let d = to
+                    .iter()
+                    .map(|t| dist_to_seg(p, t))
+                    .fold(f64::INFINITY, f64::min);
+                if d.is_nan() {
+                    return f64::INFINITY;
+                }
+                worst = worst.max(d);
+            }
+        }
+        worst
+    };
+    one_way(&sa, &sb).max(one_way(&sb, &sa))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,5 +758,50 @@ mod tests {
         assert_eq!(round_len(1.2345), 1.23);
         assert_eq!(round_deg(29.9996), 30.0);
         assert_eq!(round_deg(1.27412345), 1.2741);
+    }
+
+    #[test]
+    fn loops_distance_measures_both_ways() {
+        let sq = |h: f64| {
+            vec![
+                Seg::Line {
+                    a: [0.0, 0.0],
+                    b: [10.0, 0.0],
+                    sampled: false,
+                },
+                Seg::Line {
+                    a: [10.0, 0.0],
+                    b: [10.0, h],
+                    sampled: false,
+                },
+                Seg::Line {
+                    a: [10.0, h],
+                    b: [0.0, h],
+                    sampled: false,
+                },
+                Seg::Line {
+                    a: [0.0, h],
+                    b: [0.0, 0.0],
+                    sampled: false,
+                },
+            ]
+        };
+        assert_eq!(loops_distance(&[sq(5.0)], &[sq(5.0)]), 0.0);
+        assert!((loops_distance(&[sq(5.0)], &[sq(5.01)]) - 0.01).abs() < 1e-9);
+        // a half circle against its arc: zero; against a chord: its sagitta
+        let arc = vec![Seg::Arc {
+            a: [5.0, 0.0],
+            m: [0.0, 5.0],
+            b: [-5.0, 0.0],
+        }];
+        assert!(loops_distance(&[arc.clone()], &[arc.clone()]) < 1e-9);
+        let chord = vec![Seg::Line {
+            a: [5.0, 0.0],
+            b: [-5.0, 0.0],
+            sampled: false,
+        }];
+        assert!((loops_distance(&[arc], &[chord]) - 5.0).abs() < 1e-9);
+        assert_eq!(loops_distance(&[], &[]), 0.0);
+        assert!(loops_distance(&[sq(1.0)], &[]).is_infinite());
     }
 }

@@ -26,6 +26,17 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`makeshift section --sketch NAME`** (reverse engineering, phase 3,
+  T12; concept §3.4): the section's loops as a `sketch NAME on: PLANE`
+  block (lines, `arc r: at: start: end:` or `arc from: to: through:`,
+  circles; values rounded to 0.5 / 0.1 / 0.05 mm, else 0.01 mm), printed
+  only after it is verified: evaluated, extruded 0.2 mm about the same
+  plane and cut again, its section within `--tol` (default 0.01 mm) of
+  the original both ways. Sampled (B-spline) pieces are refused as
+  `unsupported: …` with their span (exit 1). `--into FILE.shift` offers it
+  as a rewrite (id `sketch@LINE`, inserted before the first body and its
+  comments; FILE must still evaluate), `--apply ID` writes it; `--json`
+  adds a `sketch` object to `makeshift.section/1`.
 - **`makeshift inspect --decode`** (reverse engineering, phase 3, T10;
   concept §3.11): every measured value in the chosen frame (radii,
   distances between parallel planes, plane offsets, axis positions,

@@ -31,6 +31,7 @@ mod remedies;
 mod render;
 mod report;
 mod section;
+mod section_sketch;
 mod suggest;
 
 use std::io::{IsTerminal, Read, Write};
@@ -135,7 +136,8 @@ Usage:
   makeshift section FILE [--solid N | --body NAME] [--frame auto|ref|rx,ry,rz]
                     --plane xy|xz|yz --at OFFSET [--against FILE2
                     [--against-solid M | --against-body B] [--against-frame ..]]
-                    [--svg OUT.svg] [--png OUT.png [--width PX]] [--json]
+                    [--svg OUT.svg] [--png OUT.png [--width PX]]
+                    [--sketch NAME [--tol L] [--into FILE.shift [--apply ID]]] [--json]
       The section by the plane `xy`, `xz` or `yz` offset by OFFSET mm along
       its normal (as `xz.offset(OFFSET)`), as closed loops of lines and
       arcs in the plane's sketch coordinates (spec §6.2): outer loops
@@ -143,6 +145,13 @@ Usage:
       both sections and their difference hatched). --frame ref, with
       --ref-of/--ref-body (and --against-ref-of/--against-ref-body), as for
       inspect. Nothing is written unless an output path is given.
+      --sketch NAME prints the loops as a `sketch NAME on: PLANE` block of
+      lines and arcs with rounded values, verified first: the sketch is
+      evaluated and extruded on the same plane, and its section must lie
+      within --tol (default 0.01mm) of this one both ways. A B-spline
+      (sampled) piece is refused as `unsupported` (exit 1). --into FILE
+      offers it as a rewrite of FILE (id `sketch@LINE`, before the first
+      body; FILE must still evaluate); --apply ID writes it.
   makeshift compare MODEL [--body NAME] [--ref REF.step [--solid N]]
                     [--ref-frame rx,ry,rz] [--ref-move x,y,z] [--summary]
                     [--deviation [--tol L] [--except REF]...] [--faces]

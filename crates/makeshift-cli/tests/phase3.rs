@@ -113,7 +113,10 @@ fn decode_and_features_of_the_spacer() {
     assert!(text.contains("  features: "), "{text}");
     assert!(text.contains("hole D 3.400, through"), "{text}");
     assert!(text.contains("\ndecode: "), "{text}");
-    assert!(text.contains("round     R 1.700 concave cylinder"), "{text}");
+    assert!(
+        text.contains("round     R 1.700 concave cylinder"),
+        "{text}"
+    );
     assert_eq!(text, ok(&["inspect", s(&step), "--decode", "--features"]));
 
     // without the flags, neither appears
@@ -134,4 +137,196 @@ fn a_prism_is_found_along_its_extrude_direction() {
         .unwrap_or_else(|| panic!("no prism: {f:?}"));
     assert_eq!(prism["axis"], "y", "{prism}");
     assert!((num(&prism["length"]) - 24.0).abs() < 0.002, "{prism}");
+}
+
+fn loop_areas(j: &Value) -> Vec<f64> {
+    j["section"]["loops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| num(&l["area"]))
+        .collect()
+}
+
+#[test]
+fn section_sketch_is_verified_and_pastes_into_a_fresh_file() {
+    let dir = scratch("p3_sketch");
+    let step = dir.join("25.step");
+    to_step(&examples().join("25_rear_light_clamp.shift"), &step);
+    // the cap in its print pose, cut across its bore: lines and arcs
+    let base = [
+        "section",
+        s(&step),
+        "--solid",
+        "2",
+        "--plane",
+        "xz",
+        "--at",
+        "32",
+    ];
+    macro_rules! with {
+        ($($e:expr),*) => {{
+            let mut v: Vec<&str> = base.to_vec();
+            $(v.push($e);)*
+            v
+        }};
+    }
+    let o = run(&with!("--sketch", "cap"));
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.starts_with("sketch cap on: xz.offset(32mm)\n"),
+        "{text}"
+    );
+    assert!(text.contains("  arc "), "{text}");
+    assert!(
+        stderr(&o).contains("sketch `cap` verified"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(text, stdout(&run(&with!("--sketch", "cap"))));
+
+    let j = json(&with!("--sketch", "cap", "--json"));
+    assert_eq!(j["sketch"]["text"].as_str(), Some(text.as_str()));
+    assert!(num(&j["sketch"]["verified_max"]) <= 0.01);
+
+    // offered as a rewrite of a fresh file, before its first body and the
+    // comment above it
+    let fresh = dir.join("fresh.shift");
+    let orig =
+        "makeshift 0.1\n\nw = 5mm\n\n# a cube\nbody other\n  box size: (w, w, w)\n\nexport other\n";
+    std::fs::write(&fresh, orig).unwrap();
+    let out = ok(&with!("--sketch", "cap", "--into", s(&fresh)));
+    assert!(out.contains("[sketch@5] insert sketch `cap` into"), "{out}");
+    assert_eq!(std::fs::read_to_string(&fresh).unwrap(), orig);
+    // a wrong id is an error, the right one writes
+    let o = run(&with!(
+        "--sketch",
+        "cap",
+        "--into",
+        s(&fresh),
+        "--apply",
+        "sketch@1"
+    ));
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    ok(&with!(
+        "--sketch",
+        "cap",
+        "--into",
+        s(&fresh),
+        "--apply",
+        "sketch@5"
+    ));
+    let written = std::fs::read_to_string(&fresh).unwrap();
+    assert!(
+        written.contains(&format!("w = 5mm\n\n{text}\n# a cube\n")),
+        "{written}"
+    );
+    ok(&["fmt", "--check", s(&fresh)]);
+    // a second time: the name is taken, not offered (exit 1)
+    let o = run(&with!("--sketch", "cap", "--into", s(&fresh)));
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stdout(&o).contains("not offered"), "{}", stdout(&o));
+
+    // the pasted sketch extrudes to the same section
+    let mut src = written.clone();
+    src.push_str("\nbody p\n  extrude cap by: 2mm symmetric: true\n");
+    std::fs::write(&fresh, &src).unwrap();
+    let a = json(&with!("--json"));
+    let b = json(&[
+        "section",
+        s(&fresh),
+        "--body",
+        "p",
+        "--plane",
+        "xz",
+        "--at",
+        "32",
+        "--json",
+    ]);
+    let (aa, ba) = (loop_areas(&a), loop_areas(&b));
+    assert_eq!(aa.len(), ba.len());
+    for (x, y) in aa.iter().zip(&ba) {
+        assert!((x - y).abs() < 0.05, "{aa:?} vs {ba:?}");
+    }
+}
+
+#[test]
+fn section_sketch_refuses_sampled_curves_and_bad_usage() {
+    let dir = scratch("p3_sketch_refuse");
+    let rod = dir.join("rod.shift");
+    std::fs::write(
+        &rod,
+        "makeshift 0.1\n\nbody rod\n  cylinder d: 10mm h: 40mm at: (0, 0, -20mm)\n  rotate by: (30deg, 0, 0)\n\nexport rod\n",
+    )
+    .unwrap();
+    // an oblique cut of a cylinder is an ellipse: sampled, refused
+    let o = run(&[
+        "section",
+        s(&rod),
+        "--plane",
+        "xy",
+        "--at",
+        "0",
+        "--sketch",
+        "cut",
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stdout(&o).is_empty());
+    assert!(
+        stderr(&o).contains("unsupported: loop 1 has a sampled curve"),
+        "{}",
+        stderr(&o)
+    );
+
+    let spacer = examples().join("01_spacer.shift");
+    for args in [
+        vec![
+            "section",
+            s(&spacer),
+            "--plane",
+            "xy",
+            "--at",
+            "1",
+            "--into",
+            "x.shift",
+        ],
+        vec![
+            "section",
+            s(&spacer),
+            "--plane",
+            "xy",
+            "--at",
+            "1",
+            "--sketch",
+            "1bad",
+        ],
+        vec![
+            "section",
+            s(&spacer),
+            "--plane",
+            "xy",
+            "--at",
+            "1",
+            "--sketch",
+            "a",
+            "--apply",
+            "sketch@1",
+        ],
+    ] {
+        let o = run(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+    }
+    // the plane misses: no loops, exit 1
+    let o = run(&[
+        "section",
+        s(&spacer),
+        "--plane",
+        "xy",
+        "--at",
+        "50",
+        "--sketch",
+        "a",
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
 }

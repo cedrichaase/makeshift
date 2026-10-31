@@ -1,12 +1,14 @@
 //! `makeshift section FILE [--solid N | --body NAME] [--frame rx,ry,rz|auto]
 //! --plane xy|xz|yz --at OFFSET [--against FILE2 [--against-solid M |
 //! --against-body B] [--against-frame ..]] [--svg OUT.svg] [--png OUT.png
-//! [--width PX]] [--json] [-D name=value]...`
+//! [--width PX]] [--sketch NAME [--tol L] [--into FILE.shift [--apply ID]]]
+//! [--json] [-D name=value]...`
 //!
 //! A planar section as closed loops of lines and arcs (concept §3.4, T2).
 //! The plane is a standard plane of spec §6.2 offset along its normal, as
 //! `xz.offset(OFFSET)`, and coordinates are its (u, v), so they paste into a
-//! sketch `on:` that plane.
+//! sketch `on:` that plane. `--sketch` fits them as a verified `sketch`
+//! block (T12, `section_sketch.rs`).
 
 use std::path::PathBuf;
 
@@ -16,6 +18,7 @@ use makeshift_reverse::{Frame, Json, Seg, SvgOptions, frame as rframe, section a
 
 use crate::reference::{self as r, CliError, CliResult, FrameArg, Select};
 use crate::report::Reporter;
+use crate::section_sketch as sketch_mod;
 
 /// A standard plane: name, normal, u axis, v axis (spec §6.2).
 fn standard_plane(name: &str) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
@@ -73,6 +76,10 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
     let mut png = None::<PathBuf>;
     let mut width: u32 = 800;
     let mut json = false;
+    let mut sketch = None::<String>;
+    let mut into = None::<PathBuf>;
+    let mut apply = None::<String>;
+    let mut tol = None::<f64>;
     let mut overrides = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -111,8 +118,15 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
                 }
             }
             "--json" => json = true,
-            "--sketch" | "--into" => {
-                return r::usage(format!("unsupported: `section {a}` (phase 3)"));
+            "--sketch" => sketch = Some(r::value(&mut it, a)?),
+            "--into" => into = Some(PathBuf::from(r::value(&mut it, a)?)),
+            "--apply" => apply = Some(r::value(&mut it, a)?),
+            "--tol" => {
+                let v = r::value(&mut it, a)?;
+                match v.trim().trim_end_matches("mm").parse::<f64>() {
+                    Ok(x) if x.is_finite() && x > 0.0 => tol = Some(x),
+                    _ => return r::usage(format!("`--tol` takes a length in mm, got `{v}`")),
+                }
             }
             s => {
                 if r::define(s, &mut it, &mut overrides)? {
@@ -146,6 +160,12 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             "`--against-solid`, `--against-body` and `--against-frame` need `--against FILE`",
         );
     }
+    if sketch.is_none() && (into.is_some() || apply.is_some() || tol.is_some()) {
+        return r::usage("`--into`, `--apply` and `--tol` go with `--sketch NAME`");
+    }
+    if apply.is_some() && into.is_none() {
+        return r::usage("`--apply` needs `--into FILE.shift`");
+    }
     let kplane = Plane {
         origin: [normal[0] * at, normal[1] * at, normal[2] * at],
         normal,
@@ -157,6 +177,21 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         Some(_) => Some(cut(&mut kernel, &other, &kplane, &overrides, reporter)?),
         None => None,
     };
+    if let Some(name) = &sketch {
+        return sketch_out(
+            &mut kernel,
+            &first,
+            name,
+            plane_name.trim(),
+            at,
+            &kplane,
+            tol.unwrap_or(sketch_mod::DEFAULT_TOL),
+            into.as_deref(),
+            apply.as_deref(),
+            json,
+            reporter,
+        );
+    }
     let infos = rsection::analyse_loops(&first.loops);
     let other_infos = second.as_ref().map(|c| rsection::analyse_loops(&c.loops));
 
@@ -233,6 +268,98 @@ pub fn section(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         print!("{out}");
     }
     Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sketch_out(
+    kernel: &mut OcctKernel,
+    first: &Cut,
+    name: &str,
+    plane: &str,
+    at: f64,
+    kplane: &Plane,
+    tol: f64,
+    into: Option<&std::path::Path>,
+    apply: Option<&str>,
+    json: bool,
+    reporter: &mut Reporter,
+) -> CliResult<bool> {
+    let v = match sketch_mod::fit_and_verify(kernel, name, plane, at, kplane, &first.loops, tol)? {
+        Ok(v) => v,
+        Err(msg) => {
+            eprintln!("error: {}: {msg}", first.name);
+            return Ok(false);
+        }
+    };
+    if !first.frame.is_identity() {
+        reporter.note(&format!(
+            "note: the sketch is in frame {} (the section's): place it in a body turned the same way",
+            r::frame_text(&first.frame)
+        ));
+    }
+    let rw = match into {
+        Some(f) => Some(sketch_mod::rewrite_into(kernel, f, &v)?),
+        None => None,
+    };
+    if let (Some(id), Some(f), Some(rw)) = (apply, into, &rw) {
+        let fname = f.display().to_string();
+        return match rw {
+            Ok(r) if r.id == id => {
+                std::fs::write(f, &r.text).map_err(|e| CliError::Io(format!("{fname}: {e}")))?;
+                reporter.note(&format!(
+                    "{fname}: applied {id} (sketch `{}` before line {})",
+                    v.name, r.line
+                ));
+                Ok(true)
+            }
+            Ok(r) => r::io(format!("{fname}: no rewrite `{id}` (offered: {})", r.id)),
+            Err(why) => r::io(format!("{fname}: `{id}` is not offered: {why}")),
+        };
+    }
+    if json {
+        let j = Json::obj(vec![
+            ("schema", Json::str("makeshift.section/1")),
+            ("plane", Json::str(plane.to_string())),
+            ("at", Json::num(at)),
+            ("frame", r::frame_json(&first.frame)),
+            ("file", Json::str(first.name.clone())),
+            ("of", Json::str(first.what.clone())),
+            ("sketch", sketch_mod::to_json(&v, into, rw.as_ref())),
+        ]);
+        print!("{}", j.render());
+    } else {
+        print!("{}", v.text);
+        reporter.note(&format!(
+            "{}: sketch `{}` verified: its section is within {} mm of the original (tol {} mm)",
+            first.name,
+            v.name,
+            f3(v.max),
+            f3(v.tol)
+        ));
+        if let (Some(f), Some(rw)) = (into, &rw) {
+            let fname = f.display().to_string();
+            match rw {
+                Ok(r) => {
+                    println!(
+                        "\n[{}] insert sketch `{}` into {fname} before line {}",
+                        r.id, v.name, r.line
+                    );
+                    reporter.note(&format!(
+                        "{fname}: apply it with `--apply {}` (same arguments)",
+                        r.id
+                    ));
+                }
+                Err(why) => {
+                    println!("\nnot offered for {fname}: {why}");
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(match &rw {
+        Some(Err(_)) => false,
+        _ => true,
+    })
 }
 
 fn indent(s: &str) -> String {
@@ -322,7 +449,7 @@ fn cut(
 
 /// Kernel segments to plain ones; a Bézier (never made by a section, but
 /// part of the type) becomes eight sampled lines.
-fn convert_seg(s: makeshift_kernel::Seg) -> Vec<Seg> {
+pub(crate) fn convert_seg(s: makeshift_kernel::Seg) -> Vec<Seg> {
     use makeshift_kernel::Seg as K;
     match s {
         K::Line { a, b, tag } => vec![Seg::Line {

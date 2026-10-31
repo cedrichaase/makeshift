@@ -17,6 +17,9 @@ pub struct Diagnostic {
     pub label: Option<String>,
     pub help: Option<String>,
     pub secondary: Vec<(TextRange, String)>,
+    /// Further explanation printed before the help, one entry per note
+    /// (an entry may span lines).
+    pub notes: Vec<String>,
 }
 
 impl Diagnostic {
@@ -28,6 +31,7 @@ impl Diagnostic {
             label: None,
             help: None,
             secondary: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -45,6 +49,11 @@ impl Diagnostic {
 
     pub fn with_help(mut self, h: impl Into<String>) -> Self {
         self.help = Some(h.into());
+        self
+    }
+
+    pub fn with_note(mut self, n: impl Into<String>) -> Self {
+        self.notes.push(n.into());
         self
     }
 

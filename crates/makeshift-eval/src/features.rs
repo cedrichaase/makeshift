@@ -806,6 +806,14 @@ impl Evaluator<'_> {
             return err(format!("`{op} {label}:` must be positive"), r);
         }
         let shape = self.bodies[body].timeline.current().expect("non-empty");
+        let round = crate::failure::RoundOp {
+            op,
+            body,
+            input: shape,
+            input_step: self.bodies[body].timeline.steps.len().saturating_sub(1),
+            edges: edges.clone(),
+            size,
+        };
         let run = |ev: &mut Self, s: f64| {
             if op == "fillet" {
                 ev.k.fillet(shape, &edges, s)
@@ -836,9 +844,11 @@ impl Evaluator<'_> {
                     );
                     d.label = Some(d.label.take().unwrap_or_default());
                 }
+                self.diagnose_round(&round, &d);
                 return Err(d);
             }
         };
+        self.round_ops.insert(res.shape, round);
         let mut c = self.composite(body);
         c.unary(res);
         self.commit(body, c, op, args, vec![])

@@ -16,6 +16,7 @@ pub mod diag;
 mod entities;
 mod eval;
 pub mod explain;
+mod failure;
 pub mod fastener;
 mod features;
 pub mod geom;
@@ -346,6 +347,20 @@ fn run(
     opts: &Options,
     probe: Option<Probe>,
 ) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
+    // probes evaluate cut-off or verified sources: no failure diagnosis
+    let diagnose = probe.is_none();
+    run_with(k, src, opts, probe, diagnose)
+}
+
+/// [`run`], with or without the edge-by-edge diagnosis of failed fillets
+/// and chamfers ([`failure`]).
+pub(crate) fn run_with(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+    probe: Option<Probe>,
+    diagnose: bool,
+) -> Result<(Outcome, Vec<ProbeResult>), Failure> {
     let start = Instant::now();
     k.begin_evaluation();
     let parse = makeshift_syntax::parse(src);
@@ -365,9 +380,15 @@ fn run(
     }
     let mut ev = eval::Evaluator::new(k, src, opts);
     ev.probe = probe;
-    let errors = ev.run(&parse.tree());
+    ev.diagnose = diagnose;
+    let mut errors = ev.run(&parse.tree());
     let mut warnings = ev.warnings.take();
     if !errors.is_empty() {
+        let failures = std::mem::take(&mut ev.round_failures);
+        if !failures.is_empty() {
+            drop(ev);
+            failure::add_notes(k, src, opts, &failures, &mut errors);
+        }
         // every independent error, in source order (§14)
         warnings.extend(errors);
         warnings.sort_by_key(|d| d.range.start());

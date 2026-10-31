@@ -318,6 +318,13 @@ pub(crate) struct Evaluator<'a> {
     pub(crate) references: Vec<crate::reference::ReferenceRec>,
     /// The transforms of each `move` / `rotate` step, by (body, step).
     pub(crate) rigid_steps: std::collections::BTreeMap<(usize, usize), Vec<Transform>>,
+    /// Fillets and chamfers by their result, for naming the edges when the
+    /// body check blames one (concept §3.9, T8).
+    pub(crate) round_ops: HashMap<ShapeId, crate::failure::RoundOp>,
+    /// What retrying failed fillets one edge at a time found.
+    pub(crate) round_failures: Vec<crate::failure::RoundFailure>,
+    /// Whether failed fillets are retried edge by edge (not in probes).
+    pub(crate) diagnose: bool,
 }
 
 /// The text of a "poisoned" diagnostic: a use of a name whose statement
@@ -590,6 +597,9 @@ impl<'a> Evaluator<'a> {
             intent: Default::default(),
             references: Vec::new(),
             rigid_steps: Default::default(),
+            round_ops: HashMap::new(),
+            round_failures: Vec::new(),
+            diagnose: true,
         }
     }
 
@@ -1504,6 +1514,9 @@ impl<'a> Evaluator<'a> {
         // the newest is invalid: report the first one that is
         for (i, (s, d)) in unchecked.into_iter().enumerate() {
             if i + 1 == n || !valid(self, s) {
+                if let Some(op) = self.round_ops.get(&s).cloned() {
+                    self.diagnose_round(&op, &d);
+                }
                 return Err(d);
             }
         }

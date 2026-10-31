@@ -3,6 +3,7 @@
 //! Evaluates the file with the OCCT kernel and writes its exports (§11):
 //! with `-o`, everything goes into OUT; otherwise each `export` statement
 //! names its file, written next to the source (or into `--out-dir`).
+//! `render FILE --png OUT.png …` draws a picture instead (`render_view.rs`).
 
 use std::path::PathBuf;
 use std::time::Instant;

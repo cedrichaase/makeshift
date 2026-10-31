@@ -330,3 +330,133 @@ fn section_sketch_refuses_sampled_curves_and_bad_usage() {
     ]);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
 }
+
+/// Pixels well away from white and grey in the picture's top 85 % (the
+/// heatmap legend is drawn at the bottom right).
+fn coloured_pixels(png: &Path) -> usize {
+    let bytes = std::fs::read(png).unwrap();
+    let p = resvg::tiny_skia::Pixmap::decode_png(&bytes).unwrap();
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let data = p.data();
+    let mut n = 0;
+    for y in 0..h * 85 / 100 {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let (r, b) = (data[i] as i32, data[i + 2] as i32);
+            if (r - b).abs() > 80 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn render_png_views_ghost_heatmap_and_highlight() {
+    let dir = scratch("p3_render_png");
+    // a part turned after its reference statement: the reference (its own
+    // export, in the final pose; turned about z so the export, which sits
+    // on the bed, is not moved) is turned back by the statement and carried
+    // forward by the `rotate`
+    let part = |mv: &str| {
+        format!(
+            "makeshift 0.1\n\nbody part\n  b = box size: (30mm, 20mm, 10mm)\n  hole m3 at: (5mm, 5mm) on: b.top\n  reference \"part.step\" rotate: (0, 0, -30deg) move: {mv} tol: 0.1mm\n  rotate by: (0, 0, 30deg)\n\nexport part\n"
+        )
+    };
+    let src = dir.join("part.shift");
+    std::fs::write(&src, part("(0, 0, 0)")).unwrap();
+    to_step(&src, &dir.join("part.step"));
+
+    let png = |name: &str, extra: &[&str]| {
+        let out = dir.join(name);
+        let mut args = vec!["render", s(&src), "--png", s(&out)];
+        args.extend_from_slice(extra);
+        let o = run(&args);
+        assert!(o.status.success(), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("wrote "), "{}", stderr(&o));
+        out
+    };
+    let a = png("a.png", &[]);
+    let b = png("b.png", &[]);
+    let bytes = std::fs::read(&a).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(bytes, std::fs::read(&b).unwrap(), "deterministic bytes");
+    let p = resvg::tiny_skia::Pixmap::decode_png(&bytes).unwrap();
+    assert_eq!((p.width(), p.height()), (800, 600));
+    let small = png(
+        "small.png",
+        &["--view", "top", "--width", "200", "--height", "100"],
+    );
+    let p = resvg::tiny_skia::Pixmap::decode_png(&std::fs::read(&small).unwrap()).unwrap();
+    assert_eq!((p.width(), p.height()), (200, 100));
+    // no export was written by --png
+    assert!(!dir.join("part.3mf").exists());
+
+    let ghost = png("ghost.png", &["--ghost"]);
+    assert_ne!(std::fs::read(&ghost).unwrap(), bytes);
+    // in place, the heatmap is white; a reference 0.5mm off is coloured
+    let hm = png("heat.png", &["--heatmap"]);
+    assert_eq!(coloured_pixels(&hm), 0);
+    std::fs::write(&src, part("(0.5mm, 0, 0)")).unwrap();
+    let off = png("off.png", &["--heatmap"]);
+    assert!(coloured_pixels(&off) > 1000, "{}", coloured_pixels(&off));
+    std::fs::write(&src, part("(0, 0, 0)")).unwrap();
+
+    // highlight: the top face (orange), and its edges (four and the hole)
+    let hl = png("hl.png", &["--highlight", "b.top"]);
+    assert!(coloured_pixels(&hl) > 1000);
+    let o = run(&[
+        "render",
+        s(&src),
+        "--png",
+        s(&dir.join("e.png")),
+        "--highlight",
+        "b.top.edges",
+    ]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stderr(&o).contains("0 faces, 5 edges"), "{}", stderr(&o));
+
+    // errors: no reference, a bad view, an unresolved reference
+    let plain = dir.join("plain.shift");
+    std::fs::write(
+        &plain,
+        "makeshift 0.1\n\nbody part\n  box size: (3mm, 2mm, 1mm)\n\nexport part\n",
+    )
+    .unwrap();
+    let o = run(&[
+        "render",
+        s(&plain),
+        "--png",
+        s(&dir.join("x.png")),
+        "--ghost",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(
+        stderr(&o).contains("no `reference` statement"),
+        "{}",
+        stderr(&o)
+    );
+    let o = run(&[
+        "render",
+        s(&plain),
+        "--png",
+        s(&dir.join("x.png")),
+        "--view",
+        "up",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = run(&[
+        "render",
+        s(&plain),
+        "--png",
+        s(&dir.join("x.png")),
+        "--highlight",
+        "nothing.top",
+    ]);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(!stderr(&o).contains("panicked"));
+    // render without --png still writes exports
+    let o = run(&["render", s(&plain), "-o", s(&dir.join("plain.stl")), "-q"]);
+    assert!(o.status.success());
+    assert!(dir.join("plain.stl").exists());
+}

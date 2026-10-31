@@ -252,6 +252,42 @@ pub fn explain_expr(
     }
 }
 
+/// [`explain_expr`] at the end of body `body` (its final state, after its
+/// last statement), for drawing a reference on the finished body
+/// (`render --png --highlight`). The source after the body is not
+/// evaluated.
+pub fn explain_final(
+    k: &mut dyn Kernel,
+    src: &str,
+    opts: &Options,
+    body: &str,
+    expr: &str,
+) -> Result<Explained, String> {
+    let parse = makeshift_syntax::parse(src);
+    if !parse.errors().is_empty() {
+        return Err("the file has syntax errors".into());
+    }
+    let node = parse
+        .syntax()
+        .descendants()
+        .filter_map(ast::Body::cast)
+        .find(|b| b.name().is_some_and(|n| n.text() == body))
+        .ok_or_else(|| format!("no body `{body}`"))?;
+    let end = usize::from(trim(node.syntax()).end());
+    // the line after the body's last one: the probe sees the whole body
+    let (src, pos) = match src.get(end..).and_then(|t| t.find('\n')) {
+        Some(i) => (src.to_string(), end + i + 1),
+        None => (format!("{src}\n"), src.len() + 1),
+    };
+    let at = TextRange::empty(TextSize::from(pos as u32));
+    let mut res = resolve(k, &src, opts, body, at, &[(expr.trim().to_string(), at)])?;
+    let one = res.pop().ok_or("nothing evaluated")?;
+    match &one.result {
+        Ok(_) => Ok(one),
+        Err(e) => Err(format!("`{}`: {e}", expr.trim())),
+    }
+}
+
 fn line_range(src: &str, lines: &LineIndex, line: u32) -> Option<TextRange> {
     if line == 0 {
         return None;

@@ -26,6 +26,17 @@ yet, so changes are grouped by date until 0.1.0.
   the fingers 1:1).
 
 ### Added
+- **`makeshift render FILE --png OUT.png`** (reverse engineering, phase
+  3, T16; concept §3.13): a picture of the exported bodies (or `--body
+  NAME`) instead of the exports, from the software view renderer (the
+  same bytes for the same input): `--view iso|front|back|top|bottom|left|right`,
+  `--width`/`--height`; `--ghost` adds the body's `reference` solid,
+  translucent, where the statement places it and carried by the `move`s
+  and `rotate`s after it; `--heatmap` colours the body by its signed
+  distance to that solid (blue −tol, white, red +tol; long triangles are
+  split first so a colour doesn't smear across a face); `--highlight REF`
+  marks the faces or edges a reference expression names on the finished
+  body (resolved as `explain` does, `makeshift_eval::explain::explain_final`).
 - **`makeshift section --sketch NAME`** (reverse engineering, phase 3,
   T12; concept §3.4): the section's loops as a `sketch NAME on: PLANE`
   block (lines, `arc r: at: start: end:` or `arc from: to: through:`,

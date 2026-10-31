@@ -29,6 +29,7 @@ mod measure;
 mod reference;
 mod remedies;
 mod render;
+mod render_view;
 mod report;
 mod section;
 mod section_sketch;
@@ -96,6 +97,16 @@ Usage:
       `<body>.order.md` for a service or when the target's profile asks
       for an order sheet (spec §16.7, §16.8). -D
       overrides a parameter, e.g. `-D wall=3mm`.
+  makeshift render FILE --png OUT.png [--view iso|front|back|top|bottom|left|right]
+                  [--width PX] [--height PX] [--body NAME] [--ghost] [--heatmap]
+                  [--highlight REF] [-D name=value]...
+      Draw the exported bodies (or --body NAME) as a PNG instead of
+      writing exports: a software view, the same bytes for the same input.
+      --ghost adds the body's `reference` solid, translucent, where the
+      statement places it (and the moves and turns after it carry it);
+      --heatmap colours the body by its signed distance to it (blue -tol,
+      white, red +tol, the statement's `tol:`); --highlight REF marks the
+      faces or edges a reference names on the finished body.
   makeshift measure FILE [--json] [-D name=value]...
       Evaluate FILE and print, for each exported body, its volume (mm3),
       surface area (mm2), bounding box (min, max, size in mm), solid and
@@ -208,6 +219,22 @@ next to the file, then in $MAKESHIFT_PROFILES (default
 Directories are searched for *.shift files. Exit status: 0 when everything
 is fine, 1 when there are problems, 2 for usage errors.";
 
+/// Exit status of a reverse-engineering command (and `render --png`).
+fn reverse_exit(r: reference::CliResult<bool>) -> ExitCode {
+    match r {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) | Err(reference::CliError::Failed) => ExitCode::from(1),
+        Err(reference::CliError::Usage(m)) => {
+            eprintln!("error: {m}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(reference::CliError::Io(m)) => {
+            eprintln!("error: {m}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((cmd, rest)) = args.split_first() else {
@@ -221,6 +248,9 @@ fn main() -> ExitCode {
         "intents" => intents::intents(rest, &mut reporter),
         "remedies" => remedies::remedies(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
+        "render" if rest.iter().any(|a| a == "--png") => {
+            return reverse_exit(render_view::render(rest, &mut reporter));
+        }
         "render" => render::render(rest, &mut reporter),
         "measure" => measure::measure(rest, &mut reporter),
         "make" => make::make(rest, &mut reporter),
@@ -232,18 +262,7 @@ fn main() -> ExitCode {
                 "explain" => explain::explain(rest, &mut reporter),
                 _ => compare::compare(rest, &mut reporter),
             };
-            return match r {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) | Err(reference::CliError::Failed) => ExitCode::from(1),
-                Err(reference::CliError::Usage(m)) => {
-                    eprintln!("error: {m}\n\n{USAGE}");
-                    ExitCode::from(2)
-                }
-                Err(reference::CliError::Io(m)) => {
-                    eprintln!("error: {m}");
-                    ExitCode::from(2)
-                }
-            };
+            return reverse_exit(r);
         }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");

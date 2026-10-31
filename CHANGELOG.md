@@ -7,9 +7,8 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Added
-- App, reverse engineering (concept §3.13, T15; desktop only, the Rust
-  side `app/src-tauri/src/reference_view.rs` is written but not yet
-  compiled): a body with a `reference` statement gets a **reference
+- App, reverse engineering (concept §3.13, T15; desktop only; built and
+  unit-tested, not yet tried in a real window): a body with a `reference` statement gets a **reference
   ghost** (translucent, unpickable, in the reference colour, placed as the
   statement and the rigid steps after it put it; toggled per body in the
   Bodies menu or the new Reference panel, view state only), a **deviation
@@ -21,6 +20,10 @@ yet, so changes are grouped by date until 0.1.0.
   pickable, hovering a face shows its type, radius, angles and a literal,
   "Copy value" copies it). New command `reference_view(source, body,
   heat)`; STEP files are read once per content through the memo kernel.
+  Placing the reference, the per-vertex deviation and the heatmap's mesh
+  refinement are shared with the CLI in `makeshift_eval::reverse`
+  (`compare --heatmap` and `render --png --ghost --heatmap` give the same
+  output as before).
 
 ### Changed
 - `inspect --frame auto` (and `section --frame auto`) score a frame by

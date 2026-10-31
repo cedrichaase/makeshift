@@ -19,14 +19,27 @@
 export const MAC_NOTCH_PX = 4.000244140625;
 const STREAM_GAP_MS = 250;
 
-/** Zoom exponent per mouse-wheel notch (was 0.15, ×1.16; now ×1.08). */
-export const ZOOM_PER_NOTCH = 0.08;
-/** Zoom exponent per pixel of a ctrl+wheel trackpad pinch (was 0.01). */
-export const ZOOM_PER_PINCH_PX = 0.005;
+/** Zoom exponent per mouse-wheel notch (was 0.15, ×1.16; then 0.08, ×1.08; now ×1.04). */
+export const ZOOM_PER_NOTCH = 0.04;
+/** Zoom exponent per pixel of a ctrl+wheel pinch (was 0.01, then 0.005). */
+export const ZOOM_PER_PINCH_PX = 0.003;
+/**
+ * Zoom exponent per pixel of a plain scroll that is not a recognised mouse
+ * wheel (trackpad, or a wheel WebKitGTK/Chromium reports as ~50-100 px per
+ * notch): 75 px lands near one notch. Was ZOOM_PER_PINCH_PX (0.005), which
+ * made one such notch ×1.3 or more.
+ */
+export const ZOOM_PER_SCROLL_PX = 0.0005;
+/** One event never zooms by more than this many notches. */
+export const MAX_NOTCHES_PER_EVENT = 2;
+const MAX_EXPONENT = MAX_NOTCHES_PER_EVENT * ZOOM_PER_NOTCH;
 
-/** Camera zoom factor (< 1 zooms in) for a wheel notch count or pinch delta. */
-export const notchZoomFactor = (notches: number): number => Math.exp(notches * ZOOM_PER_NOTCH);
-export const pinchZoomFactor = (dy: number): number => Math.exp(dy * ZOOM_PER_PINCH_PX);
+const clampExp = (x: number): number => Math.max(-MAX_EXPONENT, Math.min(MAX_EXPONENT, x));
+
+/** Camera zoom factor (< 1 zooms in) for a wheel notch count or pixel delta. */
+export const notchZoomFactor = (notches: number): number => Math.exp(clampExp(notches * ZOOM_PER_NOTCH));
+export const pinchZoomFactor = (dy: number): number => Math.exp(clampExp(dy * ZOOM_PER_PINCH_PX));
+export const scrollZoomFactor = (dy: number): number => Math.exp(clampExp(dy * ZOOM_PER_SCROLL_PX));
 
 export interface WheelSample {
   deltaX: number;

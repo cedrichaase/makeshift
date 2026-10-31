@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAC_NOTCH_PX, WheelClassifier, notchZoomFactor, pinchZoomFactor, type WheelSample } from "./wheel";
+import { MAC_NOTCH_PX, WheelClassifier, notchZoomFactor, pinchZoomFactor, scrollZoomFactor, type WheelSample } from "./wheel";
 
 const ev = (t: number, deltaY: number, more: Partial<WheelSample> = {}): WheelSample => ({
   deltaX: 0,
@@ -45,8 +45,16 @@ describe("WheelClassifier", () => {
 
 describe("zoom steps", () => {
   it("a notch zooms about 8%, a pinch pixel about 0.5%, and they invert", () => {
-    expect(notchZoomFactor(1)).toBeCloseTo(1.083, 3);
+    expect(notchZoomFactor(1)).toBeCloseTo(1.0408, 3);
     expect(notchZoomFactor(-1) * notchZoomFactor(1)).toBeCloseTo(1, 10);
-    expect(pinchZoomFactor(10)).toBeCloseTo(Math.exp(0.05), 10);
+    expect(pinchZoomFactor(10)).toBeCloseTo(Math.exp(0.03), 10);
+    // A typical 53-100 px wheel notch that is not recognised lands near one notch.
+    expect(scrollZoomFactor(53)).toBeCloseTo(1.027, 3);
+    expect(scrollZoomFactor(100)).toBeCloseTo(1.051, 3);
+    // One event never jumps more than two notches.
+    expect(scrollZoomFactor(5000)).toBeCloseTo(notchZoomFactor(2), 10);
+    expect(scrollZoomFactor(-5000)).toBeCloseTo(1 / notchZoomFactor(2), 10);
+    expect(notchZoomFactor(50)).toBeCloseTo(notchZoomFactor(2), 10);
+    expect(pinchZoomFactor(1000)).toBeCloseTo(notchZoomFactor(2), 10);
   });
 });

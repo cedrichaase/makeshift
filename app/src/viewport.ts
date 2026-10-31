@@ -56,7 +56,7 @@ import { CameraRig, type Pose } from "./camera-rig";
 import type { FaceEdit, FaceInfo, MeshData } from "./mesh";
 import { dragEdit } from "./face-push";
 import { formatLiteral, pushPullValue, travelFor } from "./numbers";
-import { WheelClassifier, notchZoomFactor, pinchZoomFactor } from "./wheel";
+import { WheelClassifier, notchZoomFactor, pinchZoomFactor, scrollZoomFactor } from "./wheel";
 import { PreviewLoop, type PreviewResult } from "./preview-loop";
 import { facePrism } from "./prism";
 import { EDGE_BAND, clickSelect, remapSelection, sameItem, segmentsNear, type Item } from "./selection";
@@ -1137,10 +1137,10 @@ export class Viewport {
     } else if (e.shiftKey) {
       this.rig.pan(-dx, -dy, this.renderer.domElement.clientHeight);
     } else if (kind.kind === "mouse") {
-      this.rig.zoom(notchZoomFactor(kind.notches), ndc); // about 8% per notch
+      this.rig.zoom(notchZoomFactor(kind.notches), ndc); // about 4% per notch
     } else {
       // A trackpad scroll (or a wheel not recognised as one) zooms too.
-      this.rig.zoom(pinchZoomFactor(dy), ndc);
+      this.rig.zoom(scrollZoomFactor(dy), ndc);
     }
     this.requestRender();
   }

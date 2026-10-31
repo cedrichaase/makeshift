@@ -304,5 +304,76 @@ export part
 fn intents_reference_usage() {
     let o = run(&["intents", "--reference", "--near", "x.shift"]);
     assert_eq!(o.status.code(), Some(2));
-    let _ = examples();
+}
+
+#[test]
+fn flex_reports_breaks_and_sweeps() {
+    let dir = scratch("p4_flex");
+    let model = dir.join("plate.shift");
+    std::fs::write(
+        &model,
+        "makeshift 0.1
+
+param t = 2mm
+param r = 1.9mm
+param n = 3 min: 3
+
+body plate
+  p = box size: (20, 10, t)
+  fillet p.top.edges r: r
+",
+    )
+    .unwrap();
+    let o = run(&["flex", s(&model), "--json"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(j["schema"], "makeshift.flex/1");
+    let params = j["params"].as_array().unwrap();
+    let names: Vec<&str> = params.iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["t", "r", "n"]);
+    // t = 1.8mm: the r 1.9 fillet no longer fits
+    let t = &params[0]["runs"];
+    assert_eq!(t[0]["value"], "1.8mm");
+    assert_eq!(t[0]["status"], "breaks");
+    assert_eq!(t[0]["errors"][0]["line"], 9);
+    assert_eq!(t[1]["status"], "ok");
+    // n: 3 * 0.9 is clamped to its min, so only 4 is tried
+    let n = params[2]["runs"].as_array().unwrap();
+    assert_eq!(n.len(), 1);
+    assert_eq!(n[0]["value"], "4");
+    assert!(j["breaks"].as_u64().unwrap() >= 1);
+    // two runs give the same bytes
+    let again = run(&["flex", s(&model), "--json"]);
+    assert_eq!(o.stdout, again.stdout);
+
+    // a sweep of one param
+    let o = run(&["flex", s(&model), "--param", "t=2mm..4mm", "--steps", "3"]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(text.contains("t = 2mm"), "{text}");
+    assert!(text.contains("3mm") && text.contains("4mm"), "{text}");
+    assert!(!text.contains("r = "), "{text}");
+
+    // usage errors
+    assert_eq!(
+        run(&["flex", s(&model), "--param", "x=1..2"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        run(&["flex", s(&model), "--param", "t=1..2", "--steps", "1"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn flex_the_spacer() {
+    let o = run(&["flex", s(&examples().join("01_spacer.shift"))]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let text = stdout(&o);
+    assert!(
+        text.contains("h = 5mm") && text.contains("4.5mm") && text.contains("ok"),
+        "{text}"
+    );
 }

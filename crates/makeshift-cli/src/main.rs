@@ -6,6 +6,7 @@
 //! makeshift check [--references] FILES...
 //! makeshift intents FILE [--near] [--json] [--top N] [--apply ID] [-D name=value]...
 //! makeshift intents --reference FILE [--json] [--top N] [--apply ID|all] [-D name=value]...
+//! makeshift flex FILE [--param NAME=LO..HI]... [--steps N] [--json] [-D name=value]...
 //! makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
 //! makeshift freehand STROKE.json [--source FILE] [--json] [--top N]
 //! makeshift render FILE [-o OUT] [--out-dir DIR] [-D name=value]...
@@ -23,6 +24,7 @@ mod align;
 mod check;
 mod compare;
 mod explain;
+mod flex;
 mod freehand;
 mod inspect;
 mod intents;
@@ -88,6 +90,17 @@ Usage:
       max deviation within `tol:` and raises it by at most half of it.
       --apply all applies the best one, looks again, and repeats. --json
       gives `makeshift.intents-reference/1`.
+  makeshift flex FILE [--param NAME=LO..HI]... [--steps N] [--json] [-D name=value]...
+      Does the model survive changing its params? Each numeric param is set
+      to ×0.9 and ×1.1 of its value, one at a time (whole numbers stay
+      whole; literal min:/max: clamp, step: snaps), or --param sweeps one
+      from LO to HI in --steps values (default 5). Each run reports whether
+      every exported body is still as many valid solids as before (one,
+      for a body that is one part), which statements fail (with lines) and
+      which references resolve to a different number of faces or edges
+      than before (spec §8.1). Exit 1 when a run breaks (no evaluation, or
+      a body whose solid count or validity changed). --json gives
+      `makeshift.flex/1`.
   makeshift remedies FILE [--json] [--apply ID] [-D name=value]...
       Evaluate FILE and list rewrites that fix the findings of its `make`
       targets' design rules (a wall too thin, an overhang, a plate that
@@ -278,6 +291,7 @@ fn main() -> ExitCode {
         "check" => check(rest, &mut reporter),
         "intents" => intents::intents(rest, &mut reporter),
         "remedies" => remedies::remedies(rest, &mut reporter),
+        "flex" => flex::flex(rest, &mut reporter),
         "freehand" => freehand::freehand(rest),
         "render" if rest.iter().any(|a| a == "--png") => {
             return reverse_exit(render_view::render(rest, &mut reporter));

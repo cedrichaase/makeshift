@@ -281,6 +281,37 @@ face).
   extrude below zero flips direction (`by:` goes negative) rather than
   turning the extrude into a cut; that's a different feature and needs a
   deliberate redraw.
+- **Several faces at once** *(2026-10-31)*. When two or more faces are
+  selected and the drag starts on one of them, they all move: the pointer's
+  travel is measured along the grabbed face's normal, snapped to the grid
+  (Alt: 0.01 mm), and every selected face moves by that same travel along
+  its own outward normal. Selecting the two opposite sides of a block and
+  pulling one thickens it on both sides. Pressing an unselected face (or
+  a single selected one) drags just that face, as before.
+  - Each face writes what its own drag would (its literal, its param, its
+    `push`, or a new `push`), and all of it is **one text transaction**,
+    one undo step. New `push` statements for one body are appended
+    together, in selection order (the grabbed face first).
+  - **One number, one value.** Faces driven by the same literal or the
+    same `param` (a centred box's opposite sides, `by: height` on two
+    caps) can't each set it: the first of them (the grabbed face if it is
+    one) sets it from its own travel, and the others follow wherever that
+    puts them. For a centred size that is exactly the shared travel. A
+    face whose linked numbers collide with an earlier face's edit is left
+    to that face too; where both would write the same text, it's written
+    once.
+  - **Faces that aren't draggable** (no literal, no `push`) are skipped
+    and stay where they are, as long as one selected face is draggable;
+    the drag may even start on such a face. If none is, the press orbits
+    as usual.
+  - The travel stops where the first size or depth would reach its
+    minimum, so the faces keep moving together.
+  - Preview: each moving face's highlight is offset, every flat one gets
+    its swept-prism ghost, and the combined source renders as one
+    candidate; the label reads `3 faces  +2 mm`, plus notes for a param,
+    shared numbers and skipped faces. A value that doesn't evaluate falls
+    back to the last one that did, and only an evaluated model is
+    committed. A click (no movement) on a selected face is still a click.
 
 ### 4.2 Fillet and chamfer
 
@@ -919,6 +950,7 @@ Opening Fix, Simplify or Parameters closes the others.
 | Copy reference | ⌘C | same | ⌘C (keyboard) | ⌘C (keyboard) |
 
 \* Left-drag on a *selected, draggable* face moves it; elsewhere it orbits.
+On one face of a multi-face selection it moves all of them (§4.1).
 Hover tells which one will happen (cursor changes to ↕ over a draggable
 face).
 

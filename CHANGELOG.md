@@ -29,6 +29,17 @@ yet, so changes are grouped by date until 0.1.0.
   to before.
 
 ### Added
+- App viewport: dragging one face of a selection of two or more faces moves
+  them all (design doc §4.1). Each face moves by the same travel, measured
+  along the grabbed face's normal and snapped to the grid, along its own
+  outward normal; selecting a block's two opposite sides and pulling
+  thickens it on both sides. All the edits (literals, params, `push`
+  statements, new `push`es appended per body) are one text transaction and
+  one undo step. Faces one number drives share it (the grabbed face, or the
+  first of them, sets it); faces that are not draggable stay put and the
+  label says so. The preview offsets every face, shows a prism ghost per
+  flat face and renders the combined source, falling back to the last value
+  that evaluated. Pressing an unselected face still drags only that face.
 - Reverse engineering, phase 4 (concept §3.14, T17): `makeshift intents
   --reference FILE [--json] [--top N] [--apply ID|all]`: cleanup for a
   model re-made from a reference, each rewrite verified against the

@@ -1059,7 +1059,7 @@ print poses (benchmarks, phase 2). Deviations from §3.5/§3.6:
   has one; the corpus has none and stays warning-free. A body without
   any `export` exports every body, so a tool body there still warns.
 
-**Phase 3 status (in progress, 2026-10-31, branch `re-phase3`).** Done:
+**Phase 3 status (2026-10-31, branch `re-phase3`; completed by phase 3b and T15, below).** Done:
 **T10** (`inspect --decode`), **T11** (`inspect --features`), **T12**
 (`section --sketch NAME`, verified, with `--into FILE` as a `sketch@LINE`
 rewrite), **T16** (`render FILE --png` with `--ghost`, `--heatmap`,
@@ -1099,7 +1099,7 @@ from §3.4, §3.11, §3.13:
 
 
 **Phase 3b (2026-10-31, branch `re-phase3b`).** Done: **T14** (failure
-remedies) and **T13** (`propose`); **T15** (the app) is still open.
+remedies) and **T13** (`propose`); **T15** (the app) followed, below.
 Acceptance: on example 25's first draft `remedies` offers the log 2.1 fix
 first (`fillet-earlier@220`, verified), and `propose` drafts every 2.5D
 example of the corpus within 1 % volume, as exported and turned by
@@ -1136,6 +1136,34 @@ example of the corpus within 1 % volume, as exported and turned by
   when it is the only one), `hole_d`, `fillet_r`.
 - T13: the comparison goes to stderr (`--json`: `makeshift.propose/1`,
   with the text and the comparison per body).
+
+**Phase 3 complete (2026-10-31, branch `re-app`).** **T15** (the app) is
+done: `reference_view` (`app/src-tauri/src/reference_view.rs`) and the
+reference layer in the frontend, on `makeshift_eval::reverse`, which the
+CLI's `compare --heatmap` and `render --png --ghost --heatmap` now share
+(their output unchanged). Deviations from §3.13:
+- Only a body's **first** `reference` statement is drawn (as `render
+  --png`); `scale` and `mirror` after it are not followed, and a note
+  says so. Only STEP references are drawn (a `.shift` reference is the
+  CLI's).
+- The heatmap is the final body's mesh (refined to edges under 1/150 of
+  its diagonal, at most 400 000 triangles), each vertex coloured by its
+  signed distance to the placed reference's mesh, as `compare
+  --heatmap`; not T4's exact two-way deviation. The worst regions are
+  listed in the Reference panel, not the Fix panel, with "show" but no
+  verified rewrite next to them.
+- Inspect shows the face's kind, radius, angles, axis or normal and
+  plane offset in the document's frame, and copies a literal; no decoded
+  value or derived expression.
+- **Untested in a real window**: the Rust side is unit-tested (payload
+  layout, a shared Rust/TS byte fixture, an end-to-end view of a box's
+  own STEP export carried by a `move`), the frontend's pure modules are
+  tested, and the frontend type-checks; the ghost, heatmap, section
+  clipping and Alt-inspect have not been seen in the app (no window on
+  the build machine). The first manual run should check: the ghost's
+  placement against the body, colours and legend, the clipping plane on
+  both, Alt-hover rows, and that a render after a cancelled one still
+  shows the ghost.
 
 ---
 

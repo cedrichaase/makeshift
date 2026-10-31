@@ -18,8 +18,8 @@ use std::path::PathBuf;
 
 use makeshift_eval::Options;
 use makeshift_eval::explain::{Kind, explain_final};
+use makeshift_eval::reverse;
 use makeshift_kernel::{Kernel, OcctKernel, ShapeId};
-use makeshift_reverse::Bvh;
 use makeshift_reverse::view::{ViewDir, ViewMesh, ViewOptions, render_png};
 
 use crate::compare::{self, ANGULAR, Overrides};
@@ -166,20 +166,12 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
             compare::reference_shape(&mut kernel, &mut refs, &path, &job, &overrides, reporter)?;
         let mut s = r::rotate(&mut kernel, r_item.shape, &job.frame)?;
         s = r::translate(&mut kernel, s, job.move_by)?;
-        for t in d.carried() {
-            s = kernel
-                .transform(s, t)
-                .map_err(|e| CliError::Io(format!("placing the reference: {e}")))?
-                .shape;
-        }
-        for a in &d.after {
-            if let makeshift_eval::AfterStep::Other { op, line } = a
-                && matches!(*op, "scale" | "mirror")
-            {
-                reporter.note(&format!(
-                    "note: the reference doesn't follow `{op}` (line {line})"
-                ));
-            }
+        s = reverse::carry(&mut kernel, s, d)
+            .map_err(|e| CliError::Io(format!("placing the reference: {e}")))?;
+        for (op, line) in reverse::not_followed(d) {
+            reporter.note(&format!(
+                "note: the reference doesn't follow `{op}` (line {line})"
+            ));
         }
         placed_ref = Some((s, job.tol));
     }
@@ -215,16 +207,19 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
         tol = t;
         if heat {
             let lin_ref = compare::deflection(t);
-            let rm = compare::to_mesh(&kernel.mesh_with(rs, lin_ref, ANGULAR).map_err(kfail)?)?;
-            let bvh = Bvh::new(&rm).map_err(|e| CliError::Io(format!("--heatmap: {e}")))?;
+            let rm = kernel.mesh_with(rs, lin_ref, ANGULAR).map_err(kfail)?;
             // values are per vertex: split long triangles (a plane is two)
             // so a colour doesn't smear across a whole face
-            refine(&mut vm, diag / REFINE_DIVISIONS);
+            reverse::refine(
+                &mut vm.positions,
+                &mut vm.triangles,
+                &mut vm.highlight_tris,
+                diag / reverse::REFINE_DIVISIONS,
+                REFINE_MAX_TRIS,
+            );
             vm.vertex_values = Some(
-                vm.positions
-                    .iter()
-                    .map(|&p| bvh.signed_nearest(p).map_or(0.0, |n| n.distance))
-                    .collect(),
+                reverse::vertex_deviation(&rm, &vm.positions)
+                    .map_err(|e| CliError::Io(format!("--heatmap: {e}")))?,
             );
         }
         if ghost {
@@ -291,136 +286,5 @@ pub fn render(args: &[String], reporter: &mut Reporter) -> CliResult<bool> {
     Ok(true)
 }
 
-/// `--heatmap` splits triangle edges longer than the body's diagonal over
-/// this.
-const REFINE_DIVISIONS: f64 = 150.0;
-/// At most this many split passes, and triangles.
-const REFINE_PASSES: usize = 8;
+/// At most this many triangles after `--heatmap`'s refinement.
 const REFINE_MAX_TRIS: usize = 2_000_000;
-
-/// Split every edge longer than `target` at its midpoint, conformingly
-/// (a triangle splits into 2, 3 or 4 by how many of its edges split), until
-/// none is or a cap is reached. Midpoints are shared through an ordered map,
-/// so the result is deterministic. Highlight flags follow their triangles.
-fn refine(vm: &mut ViewMesh, target: f64) {
-    if !(target.is_finite() && target > 0.0) {
-        return;
-    }
-    let t2 = target * target;
-    let len2 = |p: [f64; 3], q: [f64; 3]| {
-        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
-    };
-    for _ in 0..REFINE_PASSES {
-        let mut mids: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        for t in &vm.triangles {
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                let key = (a.min(b), a.max(b));
-                if !mids.contains_key(&key)
-                    && len2(vm.positions[a as usize], vm.positions[b as usize]) > t2
-                {
-                    mids.insert(key, u32::MAX);
-                }
-            }
-        }
-        if mids.is_empty() || vm.triangles.len() * 4 > REFINE_MAX_TRIS {
-            return;
-        }
-        for (&(a, b), m) in mids.iter_mut() {
-            let (p, q) = (vm.positions[a as usize], vm.positions[b as usize]);
-            *m = vm.positions.len() as u32;
-            vm.positions.push([
-                (p[0] + q[0]) / 2.0,
-                (p[1] + q[1]) / 2.0,
-                (p[2] + q[2]) / 2.0,
-            ]);
-        }
-        let flags = !vm.highlight_tris.is_empty();
-        let mut tris = Vec::with_capacity(vm.triangles.len() * 2);
-        let mut hl = Vec::new();
-        for (i, t) in vm.triangles.iter().enumerate() {
-            let mid = |k: usize| {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                mids.get(&(a.min(b), a.max(b))).copied()
-            };
-            let m = [mid(0), mid(1), mid(2)];
-            let before = tris.len();
-            match m {
-                [None, None, None] => tris.push(*t),
-                [Some(x), Some(y), Some(z)] => {
-                    tris.push([t[0], x, z]);
-                    tris.push([x, t[1], y]);
-                    tris.push([z, y, t[2]]);
-                    tris.push([x, y, z]);
-                }
-                _ => {
-                    // rotate so that edge 0 (t[r], t[r+1]) is split and,
-                    // with two splits, edge 1 is the other one
-                    let r = (0..3)
-                        .find(|&r| m[r].is_some() && (m[(r + 2) % 3].is_none()))
-                        .unwrap_or(0);
-                    let (a, b, c) = (t[r], t[(r + 1) % 3], t[(r + 2) % 3]);
-                    let (m0, m1) = (m[r], m[(r + 1) % 3]);
-                    match (m0, m1) {
-                        (Some(x), None) => {
-                            tris.push([a, x, c]);
-                            tris.push([x, b, c]);
-                        }
-                        (Some(x), Some(y)) => {
-                            tris.push([a, x, c]);
-                            tris.push([x, b, y]);
-                            tris.push([x, y, c]);
-                        }
-                        _ => tris.push(*t),
-                    }
-                }
-            }
-            if flags {
-                let f = vm.highlight_tris.get(i).copied().unwrap_or(false);
-                hl.extend(std::iter::repeat_n(f, tris.len() - before));
-            }
-        }
-        vm.triangles = tris;
-        if flags {
-            vm.highlight_tris = hl;
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refine_splits_long_edges_conformingly() {
-        let mut vm = ViewMesh {
-            positions: vec![
-                [0.0, 0.0, 0.0],
-                [10.0, 0.0, 0.0],
-                [10.0, 10.0, 0.0],
-                [0.0, 10.0, 0.0],
-            ],
-            triangles: vec![[0, 1, 2], [0, 2, 3]],
-            vertex_values: None,
-            highlight_tris: vec![true, false],
-        };
-        refine(&mut vm, 3.0);
-        assert_eq!(vm.highlight_tris.len(), vm.triangles.len());
-        // every edge is short, and the area is kept
-        let mut area = 0.0;
-        for t in &vm.triangles {
-            let p = t.map(|i| vm.positions[i as usize]);
-            for k in 0..3 {
-                let (a, b) = (p[k], p[(k + 1) % 3]);
-                assert!(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() <= 3.0);
-            }
-            area += ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1])
-                - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]))
-                .abs()
-                / 2.0;
-        }
-        assert!((area - 100.0).abs() < 1e-9);
-        let lit = vm.highlight_tris.iter().filter(|f| **f).count();
-        assert_eq!(lit * 2, vm.triangles.len());
-    }
-}

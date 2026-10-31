@@ -55,6 +55,8 @@ import { DEFAULT_EXAMPLE, EXAMPLES, EXTRUDE_DEMO, FILLET_DEMO } from "./examples
 import type { MeshData } from "./mesh";
 import { Viewport } from "./viewport";
 import { BodiesMenu } from "./bodies-menu";
+import { ReferenceLayer } from "./reference-layer";
+import { ReferenceState } from "./reference-state";
 import { BodyVisibility } from "./visibility";
 import { RenderProgress, barView } from "./render-progress";
 import { Vector3 } from "three/webgpu";
@@ -158,6 +160,15 @@ async function main(): Promise<void> {
   attachPointerLog(viewport.renderer.domElement, log);
   $("status-renderer").textContent = `three.js ${viewport.backendName()}${forceWebGL ? " (forced)" : ""}`;
 
+  // --- reference layer (concept §3.13): ghost, heatmap, section, Alt-inspect; view state only
+  const referenceState = new ReferenceState();
+  const referenceLayer = new ReferenceLayer({
+    viewport,
+    container: $("viewport"),
+    state: referenceState,
+    status: (t, e) => setStatus(t, e),
+  });
+
   // --- render pipeline: edit → debounce → render → viewport ----------------
   // `current` is the mesh on screen plus the change tracker that maps its
   // source spans onto the live document.
@@ -228,6 +239,7 @@ async function main(): Promise<void> {
       void fixPanel.refresh(source);
       visibility.rendered(data.meta);
       viewport.setMesh(data, { fit, hidden: visibility.hidden(data.meta) });
+      referenceLayer.update(source, data.meta);
       applyVisibility();
       edgeTool.afterRender(current);
       sketchTool.afterRender();
@@ -450,6 +462,15 @@ async function main(): Promise<void> {
     visibility,
     meta: () => current?.data.meta ?? null,
     changed: applyVisibility,
+    references: {
+      bodies: () => referenceLayer.referenceBodies,
+      ghostOn: (b) => referenceState.ghostOn(b),
+      toggle: (b) => {
+        referenceState.toggleGhost(b);
+        void referenceLayer.refresh();
+        bodiesMenu.refresh();
+      },
+    },
     hover(name) {
       menuBody = name;
       applyVisibility();
@@ -630,6 +651,7 @@ async function main(): Promise<void> {
     Object.assign(docState, { name, path, savedText: text });
     exampleSwitched = true;
     visibility.reset();
+    referenceLayer.reset();
     deleteFlow.reset();
     editor.setText(text);
     updateTitle(text);

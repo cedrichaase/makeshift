@@ -22,6 +22,9 @@
 //! - `remedies(source)` → `RemediesResult`: the Fix panel's verified
 //!   rewrites for the design-rule findings of the file's `make`s (spec
 //!   §16.6, `makeshift_eval::remedy`), scheduled like `intents`.
+//! - `reference_view(source, body, heat)` → binary payload: the reference
+//!   ghost, its face rows and (with `heat`) the body with its signed deviation
+//!   per vertex (`reference_view.rs`, concept §3.13).
 //! - `bench_mesh(triangles)` / `bench_mesh_json(triangles)` → a synthetic
 //!   torus as the binary payload or as JSON arrays (IPC benchmark only).
 //! - `new_file`, `open_file`, `save_file`, `forget_file`: File → New /
@@ -50,6 +53,8 @@ pub mod files;
 pub mod mesh;
 #[cfg(not(target_os = "ios"))]
 pub mod model;
+#[cfg(not(target_os = "ios"))]
+pub mod reference_view;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -229,6 +234,30 @@ fn failed_bytes(msg: &str) -> Vec<u8> {
         ..Default::default()
     };
     mesh::Mesh::default().encode(&meta)
+}
+
+/// The reference ghost, and with `heat` the deviation heatmap, of `body`'s
+/// first `reference` statement (concept §3.13, `reference_view.rs`): a binary
+/// payload `app/src/reference-view.ts` decodes. Runs on the engine thread, so
+/// the STEP file is read once per content (memo kernel) and the ghost is
+/// meshed by the cached shape. Not a render: it never cancels one.
+#[cfg(not(target_os = "ios"))]
+#[tauri::command]
+async fn reference_view(source: String, body: String, heat: bool) -> Response {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let _turn = EVAL.lock().unwrap_or_else(|e| e.into_inner());
+        model::on_engine(move |k| reference_view::view(k, &source, &body, heat))
+            .unwrap_or_else(|e| reference_view::failed(&e))
+    })
+    .await
+    .unwrap_or_default();
+    Response::new(bytes)
+}
+
+#[cfg(target_os = "ios")]
+#[tauri::command]
+async fn reference_view(_source: String, _body: String, _heat: bool) -> Response {
+    Response::new(Vec::new())
 }
 
 /// The reference for edges selected in the viewport (design doc §3.4).
@@ -538,6 +567,7 @@ pub fn run() {
             cancel_render,
             select_reference,
             select_faces,
+            reference_view,
             intents,
             remedies,
             files::new_file,

@@ -161,6 +161,7 @@ triangles) to stderr and quits.
 | `src/rename.ts`, `src/delete-feature.ts` | F2 rename; delete a feature, marking uses and "delete dependants" |
 | `src/customizer.ts` | the Parameters drawer |
 | `src/intents.ts` | the Simplify panel: verified intent suggestions (ADR 0003) |
+| `src/reference-layer.ts`, `reference-state.ts`, `reference-view.ts`, `heat-ramp.ts`, `section-outline.ts`, `worst-regions.ts`, `reference-inspect.ts` | the reference layer (reverse engineering, concept §3.13): ghost, deviation heatmap, section view, Alt-inspect; pure modules tested, `reference_view` command in `src-tauri/src/reference_view.rs` |
 | `src/remedies.ts` | the Fix panel: verified remedies for a `make`'s design-rule findings (spec §16.6) |
 | `src/error-locate.ts` | where a diagnostic is in the last good model |
 | `src/selftest-lines.ts`, `src/selftest-text.ts` | the `selftest-lines` and `selftest-text` bench modes |

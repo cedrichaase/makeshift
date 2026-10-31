@@ -10,6 +10,13 @@ export interface BodiesMenuDeps {
   meta: () => MeshMeta | null;
   /** Visibility changed: re-apply it. */
   changed(): void;
+  /** The reference ghost per body (concept §3.13): view state, like visibility. */
+  references?: {
+    /** Bodies that have a `reference` statement. */
+    bodies(): string[];
+    ghostOn(name: string): boolean;
+    toggle(name: string): void;
+  };
   /** Pointer over a row: ghost that body if it is hidden (null: none). */
   hover(name: string | null): void;
 }
@@ -80,7 +87,20 @@ export class BodiesMenu {
         e.preventDefault();
         this.update(() => this.d.visibility.preset({ solo: b.name }, meta));
       });
-      row.append(box, name, tag, solo);
+      row.append(box, name, tag);
+      if (this.d.references?.bodies().includes(b.name)) {
+        const ghost = document.createElement("button");
+        ghost.type = "button";
+        ghost.className = "bodies-solo";
+        ghost.textContent = this.d.references.ghostOn(b.name) ? "ref ✓" : "ref";
+        ghost.title = `Show the reference of ${b.name} as a ghost`;
+        ghost.addEventListener("click", (e) => {
+          e.preventDefault();
+          this.d.references?.toggle(b.name);
+        });
+        row.append(ghost);
+      }
+      row.append(solo);
       row.addEventListener("pointerenter", () => this.d.hover(b.name));
       row.addEventListener("pointerleave", () => this.d.hover(null));
       this.panel.append(row);

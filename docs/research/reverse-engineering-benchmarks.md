@@ -820,3 +820,152 @@ auto`). Against concept §3.12's expectation:
 - The params are 18 round values that recur (`p1 = 14.25mm` … `p18`); no
   role names, since there is more than one extrude per body and no
   `hole` or `fillet` was drafted.
+
+## Phase 4 benchmark (2026-10-31)
+
+T17 (`intents --reference`) and T18 (`flex`). Release build
+(`cargo build --release -p makeshift-cli`), temporary files in `/tmp/p4`,
+one run at a time on the 12-core Linux machine.
+
+### a) Acceptance: params recovered by value
+
+For each 2.5D example of the phase 3b table: `render NAME.shift -o
+NAME.step`, `propose NAME.step -o NAME.draft.shift` (frame `auto`,
+unturned), then a copy `NAME.clean.shift` cleaned with `intents --reference
+NAME.clean.shift --apply all` (apply the best verified candidate, detect
+again, at most 60 rounds; deterministic). The metric is
+`tools/re-bench/params_recovered.py`: the share of the original's params
+whose **values** are among the cleaned file's params, within 1e-3 mm or
+degrees, names ignored. Counted are params with a length or angle unit
+(47 in the 14 files); counts (`grips = 18`), tuples (`pcb = (70, 50)`) and
+fastener names (`screw = m4`) are left out.
+
+```sh
+python3 -I tools/re-bench/params_recovered.py examples /tmp/p4 01_spacer 03_shelf_bracket ...
+```
+
+| Example | Params | Recovered | Missed | Draft params | Cleaned params | Applied | Time | Max dev draft → clean (mm) |
+|---|---|---|---|---|---|---|---|---|
+| 01_spacer | 2 | 2 | — | 0 | 3 | 5 | 1 s | 0.000 → 0.000 |
+| 03_shelf_bracket | 3 | 2 | width | 7 | 15 | 13 | 6 s | 1.577 → 1.577 |
+| 04_enclosure | 7 | 5 | clearance, fit | 12 | 25 | 49 | 64 s | 0.000 / 0.005 → 0.000 / 0.027 |
+| 06_knob | 6 | 1 | d, h, shaft_d, flat, shaft_fit | 14 | 18 | 6 | 22 s | 0.995 → 0.995 |
+| 08_cable_clip | 3 | 2 | cable_d | 1 | 7 | 9 | 3 s | 1.481 → 1.481 |
+| 09_phone_stand | 4 | 0 | lean, phone_t, depth, width | 7 | 8 | 2 | 1 s | 0.826 → 0.826 |
+| 10_hex_bit_holder | 4 | 1 | pitch, bit_af, fit | 5 | 6 | 2 | 3 s | 0.354 → 0.354 |
+| 15_bearing_block | 2 | 1 | wall | 10 | 14 | 9 | 5 s | 0.006 → 0.001 |
+| 16_tool_rack | 1 | 1 | — | 1 | 7 | 16 | 6 s | 0.000 → 0.000 |
+| 17_bag_hook | 3 | 1 | table, wall | 1 | 2 | 1 | 0 s | 0.000 → 0.000 |
+| 18_keycap | 3 | 2 | height | 5 | 12 | 17 | 12 s | 0.007 → 0.021 |
+| 19_tool_tray | 3 | 1 | slot_w, slot_l | 4 | 9 | 16 | 15 s | 0.003 → 0.029 |
+| 20_strap_clip | 4 | 2 | strap, strap_t | 0 | 6 | 8 | 2 s | 0.000 → 0.000 |
+| 22_carabiner | 2 | 1 | bar | 8 | 16 | 38 | 47 s | 0.006 / 0.005 → 0.023 / 0.024 |
+| **all** | **47** | **22 (47 %)** | | | | | | |
+
+**The target (≥ 80 %) is not met: 47 %.** The drafts alone (propose's
+params) recover 10 of 47 (21 %); the cleanup adds 12. Every cleaned file
+is fmt-clean and passes `check --references` where its draft did (the max
+deviations above; a body over its `tol:` before stays as it was, since
+only exact rewrites are offered there).
+
+Why the rest is out of reach of a cleanup of these drafts: only 25 of the
+47 values occur as a literal anywhere in the drafts (the ceiling of any
+literal-to-param rewrite), and the cleanup finds 22 of them. The other 22
+are not in the text:
+- **sums and clearances**: `clearance`, `fit`, `shaft_fit`, `strap`
+  (the opening is `strap + 2 * shop.clearance` = 26), `bit_af + fit`;
+- **extents across slabs**: the bracket's `width` (24 = 9.75 + 0.25 + 4 +
+  0.25 + 9.75), the knob's `h`, the keycap's `height`, the phone stand's
+  `width` are the sum of a body's extrudes;
+- **features `propose` does not draft** (phase 3b): the knob's `d` (the
+  outline is 18 grooves, not a circle), its shaft (a D-hole across the
+  slabs), the phone stand's `lean` and `phone_t` (a tilted slot drafted
+  as an outline), the hex holder's `pitch` (a pattern of cells), the tray's
+  slots (stadiums: two lines and two half arcs);
+- coordinates that happen to be a param (`table`, `wall` of the bag hook
+  are corners of the outline).
+Reaching 80 % needs `propose` to recognise more features (cylinders and
+their diameters, patterns with pitch, slots, a body's extent as one
+extrude with cuts) rather than more cleanup detectors; this is listed as
+follow-up in concept §7.
+
+What changed during the benchmark:
+- **outlines** (`rect`, `circle`): propose writes a rounded rect as four
+  lines and four arcs and a circle as two half arcs, so their size never
+  appears as a literal; recognising them as `rect at: size: round:` and
+  `circle at: d:` added 3 recovered values (spacer `od`, keycap `size`,
+  strap clip `wall`) and makes the drafts much shorter (22 entities in the
+  enclosure, 8 in the tool rack);
+- **feature-size**: a round value used once as a feature's size (`extrude
+  by:`, `cylinder d:`, a radius as a diameter `d1 / 2`, `rect size:` and
+  `round:`, `fillet r:`) becomes a param; this found the spacer's `h`, the
+  tool rack's `shank` (circle `d:`), the cable clip's `t`;
+- literals inside an expression (`d1 / 2`) are left alone: the first run
+  made `d1 / 2` → `d2 / 2` … for 60 rounds;
+- an unround coordinate repeated in several slab sketches is not made a
+  param (it repeats because the profile does); `measured` takes only
+  sizes. Before, the knob got 54 params, 36 of them groove coordinates
+  marked "measured";
+- the OCCT kernel under the memo kernel must not keep meshes
+  (`set_keep_meshes(false)`): a comparison's fine mesh stayed on a cached
+  shape and made the next signature differ, so exact rewrites showed as
+  within-reference.
+
+Where `symmetric` applies: the bracket's slabs are mirror pairs about xz
+(`symmetric` is found), but the body is over its tolerance (1.577 mm, the
+countersinks are TODOs), so the change can't be verified and is not
+offered. Determinism: two `--apply all` runs on the keycap draft give the
+same bytes.
+
+### b) `flex` on the corpus
+
+`makeshift flex examples/NAME.shift --json` for every example (each
+numeric param ×0.9 and ×1.1, one at a time). Bodies are checked against
+the unchanged file's solid count (the name tag's `letters` are 9 solids,
+the carabiner's `frame` 2, by design). "Refs changed" counts the §8.1
+stability warnings of a run (references whose face or edge count
+changed). Nothing was fixed in the examples.
+
+| Example | Params | Runs | Breaks | What breaks | Refs changed | Time (s) |
+|---|---|---|---|---|---|---|
+| 01_spacer | 2 | 4 | 0 | — | — | 0.0 |
+| 02_calibration_cube | 3 | 6 | 0 | — | — | 0.6 |
+| 03_shelf_bracket | 3 | 6 | 0 | — | — | 0.2 |
+| 04_enclosure | 7 | 14 | 0 | — | — | 1.4 |
+| 05_name_tag | 3 | 6 | 1 | `text_size` = 5.5mm (line 20: assertion failed: name is too long for the tag; lower text_size) | — | 0.5 |
+| 06_knob | 7 | 14 | 1 | `grips` = 20 (line 33: chamfer d: 0.4 is too large for these edges (max ≈ 0.1mm)) | `grips` = 16 (2) | 4.9 |
+| 07_gridfinity_bin | 5 | 9 | 0 | — | — | 2.4 |
+| 08_cable_clip | 3 | 6 | 0 | — | — | 0.1 |
+| 09_phone_stand | 4 | 8 | 0 | — | — | 0.2 |
+| 10_hex_bit_holder | 6 | 12 | 0 | — | `cols` = 5 (1), `cols` = 7 (1), `rows` = 1 (1), `rows` = 3 (1) | 2.6 |
+| 11_funnel | 5 | 10 | 0 | — | — | 0.0 |
+| 12_wall_hook | 1 | 2 | 0 | — | — | 0.1 |
+| 13_gridfinity_baseplate | 8 | 16 | 0 | — | — | 23.7 |
+| 14_coaster | 2 | 4 | 0 | — | — | 1.1 |
+| 15_bearing_block | 2 | 4 | 0 | — | — | 0.4 |
+| 16_tool_rack | 2 | 4 | 0 | — | — | 0.2 |
+| 17_bag_hook | 3 | 6 | 0 | — | — | 0.2 |
+| 18_keycap | 3 | 6 | 0 | — | — | 0.3 |
+| 19_tool_tray | 4 | 8 | 0 | — | — | 0.7 |
+| 20_strap_clip | 4 | 8 | 0 | — | — | 0.1 |
+| 21_motor_mount | 2 | 4 | 0 | — | — | 0.8 |
+| 22_carabiner | 2 | 4 | 0 | — | — | 0.9 |
+| 23_spring_carabiner | 2 | 4 | 0 | — | — | 1.4 |
+| 24_climbing_hold | 9 | 18 | 2 | `floor_h` = 24.2mm (line 82: fillet r: 1.5mm is too large for these edges (max ≈ 1.2mm)); `scoop_w` = 50.6mm (line 82: fillet r: 1.5mm is too large for these edges (max ≈ 0.1mm)) | `width` = 90mm (1), `length` = 81mm (1), `scoop_r` = 26.4mm (1) | 9.5 |
+| 25_rear_light_clamp | 22 | 44 | 1 | `rail_h` = 27mm (line 227: fillet r: 2mm is too large for these edges (max ≈ 1.2mm)) | — | 26.3 |
+
+Totals: 114 params, 227 runs, 5 breaks in 5 examples. All five are real
+limits of the design, not of `flex`:
+- the knob's chamfer `d: 0.4` on the groove edges (line 33) has no room
+  with 20 grips; with 16, `k.side` and `g.sides` name 2 faces fewer, as
+  expected;
+- the climbing hold's R 1.5 fillet (line 82) fails at `floor_h` = 24.2 mm
+  and `scoop_w` = 50.6 mm, so its doc comments could say where it stops
+  working;
+- example 25's R 2 fillet (line 227) fails with `rail_h` = 27 mm;
+- the name tag's `assert` (line 20) rejects a 5.5 mm text height: the
+  file's own check, reported like any failing statement.
+
+`flex` costs one evaluation per run through the memo kernel: under 1 s
+for most examples, 24 s for the gridfinity baseplate (16 runs) and 26 s
+for example 25 (44 runs).

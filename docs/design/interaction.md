@@ -902,9 +902,9 @@ Opening Fix, Simplify or Parameters closes the others.
 
 | | Mouse | Trackpad | Finger | Pencil |
 |---|---|---|---|---|
-| Orbit | left-drag on empty space or a face* | two-finger scroll | one-finger drag | — (fingers navigate) |
+| Orbit | left-drag on empty space or a face* | click-drag | one-finger drag | — (fingers navigate) |
 | Pan | right/middle-drag, Shift+left | Shift + scroll | two-finger drag | — |
-| Zoom | wheel (to cursor) | pinch | pinch | — |
+| Zoom | wheel (to cursor) | two-finger scroll, pinch | pinch | — |
 | Select | click | click | tap | tap |
 | Add to selection | Shift/Cmd-click | Shift-click | tap (additive) | tap (additive) |
 | Sketch on a face | select it, **Sketch** chip | same | tap, **Sketch** chip | tap, **Sketch** chip |

@@ -7,6 +7,10 @@ yet, so changes are grouped by date until 0.1.0.
 ## [Unreleased]
 
 ### Changed
+- App viewport: scrolling always zooms (to the cursor), whether it comes
+  from a mouse wheel or a trackpad; it no longer orbits the model. A mouse
+  wheel on Linux (WebKitGTK) was sometimes taken for a trackpad and
+  rotated the view. Shift+scroll still pans; drag to orbit.
 - Example `25_rear_light_clamp`: `clip_slot_d` is now the depth of the
   slot the clip's hook sits in (floor to the underside of the lips, 3.5mm),
   not how deep the channel is cut. The floor and the rear face stay where

@@ -28,7 +28,7 @@ use makeshift_kernel::{Kernel, OcctKernel, ShapeId};
 use makeshift_reverse::deviation::{Deviation, DeviationOptions, Direction};
 use makeshift_reverse::facematch::{FaceMatch, surface_desc};
 use makeshift_reverse::fmt::{f3, v3c};
-use makeshift_reverse::{Bvh, Frame, Json, Solid, compare_summary, match_faces};
+use makeshift_reverse::{Frame, Json, Solid, compare_summary, match_faces};
 
 use crate::reference::{self as r, CliError, CliResult, Loaded, Select, ShiftModel};
 use crate::report::Reporter;
@@ -294,12 +294,7 @@ pub(crate) struct Overrides {
 }
 
 pub(crate) fn statement_job(i: usize, d: &ReferenceDecl, o: &Overrides) -> Job {
-    let deg = |x: f64| {
-        let v = x.to_degrees();
-        // `30deg` comes back as 29.999999999999996: keep what was written
-        let r = (v * 1e9).round() / 1e9;
-        if r == 0.0 { 0.0 } else { r }
-    };
+    let [rx, ry, rz] = makeshift_eval::reverse::statement_degrees(d.rotate);
     let (ref_name, ref_path) = match &o.reference {
         Some(p) => (p.display().to_string(), Some(p.clone())),
         None => (d.file.clone(), d.path.clone()),
@@ -321,11 +316,7 @@ pub(crate) fn statement_job(i: usize, d: &ReferenceDecl, o: &Overrides) -> Job {
         solid,
         product,
         ref_body: o.ref_sel.body.clone(),
-        frame: o.frame.unwrap_or(Frame {
-            rx: deg(d.rotate[0]),
-            ry: deg(d.rotate[1]),
-            rz: deg(d.rotate[2]),
-        }),
+        frame: o.frame.unwrap_or(Frame { rx, ry, rz }),
         move_by: o.move_by.unwrap_or(d.move_by),
         tol: o.tol.unwrap_or(d.tol),
         except: d.except_faces(),
@@ -799,16 +790,12 @@ fn heatmap(kernel: &mut OcctKernel, o: &Outcome, path: &Path) -> CliResult<()> {
     let kfail = |e: makeshift_kernel::KernelError| CliError::Io(format!("heatmap: {e}"));
     let lin = o.deflection;
     let km = kernel.mesh_with(o.job.shape, lin, ANGULAR).map_err(kfail)?;
-    let rm = to_mesh(&kernel.mesh_with(rs, lin, ANGULAR).map_err(kfail)?)?;
-    let bvh = Bvh::new(&rm).map_err(|e| CliError::Io(format!("heatmap: {e}")))?;
+    let rm = kernel.mesh_with(rs, lin, ANGULAR).map_err(kfail)?;
     let tol = o.job.tol;
-    let colors: Vec<[u8; 3]> = km
-        .positions
-        .iter()
-        .map(|&p| {
-            let d = bvh.signed_nearest(p).map_or(0.0, |n| n.distance);
-            heat_color(d, tol)
-        })
+    let colors: Vec<[u8; 3]> = makeshift_eval::reverse::vertex_deviation(&rm, &km.positions)
+        .map_err(|e| CliError::Io(format!("heatmap: {e}")))?
+        .into_iter()
+        .map(|d| heat_color(d, tol))
         .collect();
     let mut buf = Vec::new();
     makeshift_kernel::export::write_3mf_vertex_colors(

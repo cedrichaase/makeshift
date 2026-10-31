@@ -10,6 +10,7 @@ makeshift-syntax = { path = "../makeshift-syntax" }
 makeshift-kernel = { path = "../makeshift-kernel" }
 makeshift-fmt = { path = "../makeshift-fmt" }
 makeshift-make = { path = "../makeshift-make" }
+makeshift-reverse = { path = "../makeshift-reverse" }
 rustybuzz = "0.20.1"
 usvg = { version = "0.48.1", default-features = false }
 

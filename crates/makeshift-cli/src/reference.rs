@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use makeshift_eval::render::exported;
 use makeshift_eval::{Options, evaluate};
-use makeshift_kernel::{Kernel, OcctKernel, ShapeId, StepHeader, Transform};
+use makeshift_kernel::{Kernel, OcctKernel, ShapeId, StepHeader};
 use makeshift_reverse::{Face, Frame, Solid, Surface};
 
 use crate::report::Reporter;
@@ -128,11 +128,7 @@ impl Loaded {
 }
 
 /// Whether `path` names a STEP file (`.step` / `.stp`, any case).
-pub fn is_step(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"))
-}
+pub use makeshift_eval::reverse::is_step;
 
 /// Read and select. `overrides` (`-D`) apply to a `.shift` file only.
 pub fn load(
@@ -292,35 +288,13 @@ fn load_shift(
 /// Turn `shape` by `frame` exactly as `rotate by: (rx, ry, rz)`: about world
 /// X, then Y, then Z, through the origin.
 pub fn rotate(kernel: &mut OcctKernel, shape: ShapeId, frame: &Frame) -> CliResult<ShapeId> {
-    let mut s = shape;
-    for (i, a) in [frame.rx, frame.ry, frame.rz].into_iter().enumerate() {
-        if a != 0.0 {
-            let mut axis = [0.0; 3];
-            axis[i] = 1.0;
-            s = kernel
-                .transform(
-                    s,
-                    Transform::Rotate {
-                        origin: [0.0; 3],
-                        axis,
-                        angle: a.to_radians(),
-                    },
-                )
-                .map_err(|e| CliError::Io(format!("rotate: {e}")))?
-                .shape;
-        }
-    }
-    Ok(s)
+    makeshift_eval::reverse::rotate_deg(kernel, shape, [frame.rx, frame.ry, frame.rz])
+        .map_err(|e| CliError::Io(format!("rotate: {e}")))
 }
 
 pub fn translate(kernel: &mut OcctKernel, shape: ShapeId, by: [f64; 3]) -> CliResult<ShapeId> {
-    if by == [0.0; 3] {
-        return Ok(shape);
-    }
-    Ok(kernel
-        .transform(shape, Transform::Translate(by))
-        .map_err(|e| CliError::Io(format!("move: {e}")))?
-        .shape)
+    makeshift_eval::reverse::translate(kernel, shape, by)
+        .map_err(|e| CliError::Io(format!("move: {e}")))
 }
 
 /// Convert a kernel shape into the plain data of `makeshift-reverse`.

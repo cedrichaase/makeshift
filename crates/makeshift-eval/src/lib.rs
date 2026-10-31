@@ -32,6 +32,7 @@ pub mod provenance;
 pub mod reference;
 pub mod refwriter;
 pub mod remedy;
+pub mod reverse;
 pub mod render;
 pub mod sketch;
 pub mod solver;

@@ -40,10 +40,14 @@ param rail_h = 30mm
 # from the reference model. Check them with calipers against your light.
 ## Width of the undercut channel behind the lips
 param clip_slot_w = 16mm
-## Depth of the channel floor below the rear face
+## Total depth of the channel, from its floor to the rear face. The floor
+## stays where it is: more depth makes the lips thicker and the rear face
+## stands further out, less makes them thinner. The lips are this minus
+## `clip_gap` thick (1.2mm at 4.7mm)
 param clip_slot_d = 4.7mm
-## Thickness of the lips the clip hooks behind
-param clip_lip_t = 1.2mm
+## Height of the gap the clip's hook sits in, from the channel floor to the
+## inside of the lips
+param clip_gap = 3.5mm
 ## Gap between the lips
 param clip_opening = 8.5mm
 ## Length of the entry window at the top, where the lips stop
@@ -78,7 +82,15 @@ cap_round = 6.5mm
 # face, which runs from there to the top of the cap's outer face
 rail_x = tube_d / 2 + 8.5mm
 rail_z = 22.892mm
-top_slope = (rail_z - cap_len / 2) / (rail_x + cap_x)
+# Those are the rear face of the reference, whose channel is 4.7mm deep. The
+# channel floor stays there, so the rear face moves along its normal by what
+# `clip_slot_d` differs from the reference
+ref_slot_d = 4.7mm
+face_x = rail_x + (clip_slot_d - ref_slot_d) * cos(tube_angle)
+face_z = rail_z + (clip_slot_d - ref_slot_d) * sin(tube_angle)
+# The thickness of the lips the clip hooks behind
+clip_lip_t = clip_slot_d - clip_gap
+top_slope = (face_z - cap_len / 2) / (face_x + cap_x)
 # The bottom of the cap is tilted from square to the tube by `cap_tilt`.
 # The clamp's foot is tilted from square to the rear face by `foot_tilt`
 cap_tilt = 1.274deg
@@ -90,8 +102,8 @@ def top_z x: length = cap_len / 2 + (x + cap_x) * top_slope
 def bot_z x: length = -cap_len / 2 + (x + cap_x) * bot_slope
 
 # Corners of the rear face, and where the foot meets the cap's bottom line
-rail_top = (rail_x, rail_z)
-rail_bottom = (rail_x + rail_h * sin(tube_angle), rail_z - rail_h * cos(tube_angle))
+rail_top = (face_x, face_z)
+rail_bottom = (face_x + rail_h * sin(tube_angle), face_z - rail_h * cos(tube_angle))
 foot_dz = rail_bottom.y - foot_slope * rail_bottom.x + cap_len / 2 - cap_x * bot_slope
 foot_x = foot_dz / (bot_slope - foot_slope)
 foot_corner = (foot_x, bot_z(x: foot_x))
@@ -153,7 +165,7 @@ body channel
   # walls, so the slot's walls come out as single faces.
   push t.start by: 1mm
   rotate by: (0, -tube_angle, 0)
-  move by: (rail_x, 0, rail_z)
+  move by: (face_x, 0, face_z)
 
 # The hooks sit behind a 20deg lead-in at the flange's tip, then 1mm of
 # flat: the catch is where the clamp's slot begins.
@@ -227,14 +239,15 @@ body clamp
   bend = fillet edge(c.side(foot), c.side(base)) r: 2mm
   subtract channel
   fillet edge(c.side(foot) + c.side(base) + bend.faces, c.start + c.end) r: 1mm
-  fillet c.side(rear).edges r: 0.5mm
+  # (no more than half the lips' thickness, so thin lips still round)
+  fillet c.side(rear).edges r: min(0.5mm, clip_lip_t / 2)
 
   subtract sockets
   subtract tube
 
   # Print pose: on the rear face
   rotate by: (0, 90deg + tube_angle, 0)
-  move by: (0, 0, rail_x * cos(tube_angle) + rail_z * sin(tube_angle))
+  move by: (0, 0, face_x * cos(tube_angle) + face_z * sin(tube_angle))
 
 body cap
   k = extrude cap_side by: width symmetric: true

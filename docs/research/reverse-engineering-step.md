@@ -232,7 +232,7 @@ Four frames were in play: STEP world, the tube frame (world rotated −30°
 about Y), the slot's own frame, and the print poses. Signs cost
 iterations: whether `rotate by: (0, a, 0)` turns the same way as OCCT's
 `gp_Ax1` about +Y (it does), and which way `xy.offset(d)` and
-`yz.offset(d)` move a plane (along its normal; `yz.offset(-clip_lip_t)`
+`yz.offset(d)` move a plane (along its normal; `yz.offset(-clip_lip_t)` (`clip_slot_d - clip_gap`)
 and `xy.offset(-rail_h - 3mm)` were settled by evaluating and measuring).
 
 ### 2.8 Checking small features
@@ -312,8 +312,8 @@ reference model's. Before printing, measure the clip and adjust:
 | Param | Value | What it is |
 |---|---|---|
 | `clip_slot_w` | 16mm | width of the undercut channel behind the lips |
-| `clip_slot_d` | 4.7mm | depth of the channel floor below the rear face |
-| `clip_lip_t` | 1.2mm | thickness of the lips the clip hooks behind |
+| `clip_slot_d` | 4.7mm | total depth of the channel, floor to rear face (the floor stays put, a deeper channel makes the lips thicker) |
+| `clip_gap` | 3.5mm | height of the gap the clip's hook sits in, floor to the inside of the lips (the lips are `clip_slot_d - clip_gap` = 1.2mm) |
 | `clip_opening` | 8.5mm | gap between the lips |
 | `clip_window` | 5.325mm | length of the entry window at the top, where the lips stop (an unround value decoded from the reference) |
 | `clip_r` | 2mm | radius of the window's corners |

@@ -641,3 +641,20 @@ button, select {
 .feature-knob::before { content: ""; position: absolute; inset: -10px; }
 @media (pointer: coarse) { .feature-knob::before { inset: -16px; } }
 .feature-knob[hidden] { display: none; }
+
+/* Reference layer (concept §3.13): ghost, heatmap, section, Alt-inspect */
+.ref-panel {
+  position: absolute; left: 12px; bottom: 12px; z-index: 5; width: 240px; max-height: 60vh; overflow-y: auto;
+  background: rgba(28, 31, 38, 0.94); border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px;
+}
+.ref-panel[hidden] { display: none; }
+.ref-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px; }
+.ref-row { display: flex; align-items: center; gap: 6px; }
+.ref-body { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ref-note { color: var(--muted); font-size: 11px; }
+.ref-toggle.on { border-color: #e0a040; color: #e0a040; }
+.ref-legend { height: 10px; border-radius: 2px; margin-top: 4px; }
+.ref-legend-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+.ref-panel button { padding: 0 8px; min-height: 24px; font-size: 11px; }
+@media (pointer: coarse) { .ref-panel button { min-height: 36px; } }

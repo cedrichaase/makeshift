@@ -6,6 +6,22 @@ yet, so changes are grouped by date until 0.1.0.
 
 ## [Unreleased]
 
+### Added
+- App, reverse engineering (concept §3.13, T15; desktop only, the Rust
+  side `app/src-tauri/src/reference_view.rs` is written but not yet
+  compiled): a body with a `reference` statement gets a **reference
+  ghost** (translucent, unpickable, in the reference colour, placed as the
+  statement and the rigid steps after it put it; toggled per body in the
+  Bodies menu or the new Reference panel, view state only), a **deviation
+  heatmap** (the body coloured blue -tol, white 0, red +tol as
+  `compare --heatmap`, with a legend, the tolerance, the share within it
+  and the worst regions, each with "show" to fly to it), a **section
+  view** (a clipping plane per axis through model and ghost, both outlines
+  drawn on it) and **inspect** (hold Alt over the ghost: it becomes
+  pickable, hovering a face shows its type, radius, angles and a literal,
+  "Copy value" copies it). New command `reference_view(source, body,
+  heat)`; STEP files are read once per content through the memo kernel.
+
 ### Changed
 - `inspect --frame auto` (and `section --frame auto`) score a frame by
   0.4 × the share of planar area it squares, 0.4 × the share of planar

@@ -39,6 +39,8 @@ import {
   Vector3,
   WebGPURenderer,
   Box3,
+  Plane,
+  type Material,
   BufferGeometry as Geo,
   Float32BufferAttribute,
   AdditiveBlending,
@@ -235,6 +237,12 @@ export class Viewport {
   /** One glow quad per camera: the outline pass bakes in the projection. */
   private readonly glow = new Map<Camera, QuadMesh>();
 
+  /** Extra content from outside (the reference layer): ghosts, heatmap, section outlines. */
+  private readonly layers = new Group();
+  /** Section view: the plane clipping the part, and whatever layers register to be clipped with it. */
+  private clip: Plane | null = null;
+  private readonly clippables = new Set<Material>();
+
   private readonly pointers = new Map<number, { x: number; y: number; type: string }>();
   private mode: Mode = "none";
   private drag: Drag | null = null;
@@ -273,6 +281,7 @@ export class Viewport {
     this.scene.add(this.ghost);
     this.scene.add(this.bodyGhost);
     this.scene.add(this.overlays);
+    this.scene.add(this.layers);
 
     const overlay = (color: number, opacity: number) =>
       new Mesh(
@@ -638,6 +647,67 @@ export class Viewport {
 
   private tubeRadius(): number {
     return 1.5 * this.mmPerPx(); // about 3 px wide
+  }
+
+
+  // -------------------------------------------------------------------------
+  // Layers (reference ghost, heatmap, section outlines: view state only)
+
+  /** Add an object drawn with the model and never picked by the viewport's own gestures. */
+  addLayer(o: Object3D): void {
+    this.layers.add(o);
+    this.requestRender();
+  }
+
+  /** The camera, for a layer's own raycasts. */
+  get camera(): Camera {
+    return this.rig.camera;
+  }
+
+  /** The canvas, for a layer's own pointer listeners. */
+  get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+
+  /** The viewport position `clientX, clientY` as normalised device coordinates. */
+  pointerNdc(clientX: number, clientY: number): Vector2 {
+    return this.ndc(clientX, clientY);
+  }
+
+  /** The visible part's geometry (indexed positions), for a section outline; null before a render. */
+  partGeometry(): BufferGeometry | null {
+    return this.part?.geometry ?? null;
+  }
+
+  /** The camera pose, to fly from. */
+  pose(): Pose {
+    return this.rig.pose();
+  }
+
+  /**
+   * Clip the part, its edges and the layers' registered materials by `plane`
+   * (null: no clipping). As three.js: what lies on the negative side of the
+   * plane (`normal . p + constant < 0`) is clipped away.
+   */
+  setClipPlane(plane: Plane | null, materials: Iterable<Material> = []): void {
+    this.clip = plane;
+    for (const m of materials) this.clippables.add(m);
+    const own = [this.partMaterial, this.brepEdgeMaterial, this.meshEdgeMaterial, this.ghostMat, this.ghostLineMat];
+    for (const m of [...own, ...this.clippables]) {
+      m.clippingPlanes = plane ? [plane] : null;
+      m.needsUpdate = true;
+    }
+    this.requestRender();
+  }
+
+  /** The section plane in force, if any. */
+  get clipPlane(): Plane | null {
+    return this.clip;
+  }
+
+  /** Draw again (a layer changed). */
+  redraw(): void {
+    this.requestRender();
   }
 
   // -------------------------------------------------------------------------
